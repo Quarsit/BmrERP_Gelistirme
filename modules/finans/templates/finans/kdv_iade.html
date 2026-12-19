@@ -1,0 +1,142 @@
+{% extends 'base.html' %}
+
+{% block title %}KDV İade & Aylık Özet{% endblock %}
+{% block current_app_label %}KDV İade & Aylık Özet{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>KDV İade</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">KDV İade Dosyaları &amp; Aylık KDV Özeti</h1>
+    <p class="fiori-page-subtitle">Onaylı satış ve gelen faturalardan {{ active_donem }} dönemi için salt-okunur KDV hesabı (TRY).</p>
+  </div>
+  <div class="fiori-page-actions">
+    <form method="get" action="{{ url_for('kdv_iade.kdv_iade_list') }}" style="display:flex; gap:0.4rem; align-items:center;">
+      <input type="month" name="donem" class="fiori-input" value="{{ active_donem }}" aria-label="Dönem">
+      <button type="submit" class="fiori-btn">Dönemi Göster</button>
+      <a class="fiori-btn" href="{{ url_for('kdv_iade.api_kdv_ozet', donem=active_donem) }}">JSON</a>
+    </form>
+  </div>
+</div>
+
+<section class="fiori-card fiori-object-section" style="margin-bottom:0.85rem;">
+  <h2 class="fiori-section-heading">Aylık KDV Özeti — {{ active_donem }}</h2>
+  <div class="fiori-form-grid fiori-form-grid--4">
+    <div class="fiori-field"><span class="fiori-label">Hesaplanan KDV ({{ kdv_ozet.satis_fatura_sayisi }} fatura)</span><strong class="num" style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.hesaplanan_kdv|tr_money('TRY') }}</strong></div>
+    <div class="fiori-field"><span class="fiori-label">İndirilecek KDV ({{ kdv_ozet.gelen_fatura_sayisi }} fatura)</span><strong class="num" style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.indirilecek_kdv|tr_money('TRY') }}</strong></div>
+    <div class="fiori-field"><span class="fiori-label">Ödenecek KDV</span><strong class="num" style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.odenecek_kdv|tr_money('TRY') }}</strong></div>
+    <div class="fiori-field"><span class="fiori-label">Devreden / İade Edilebilir KDV</span><strong class="num" style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.devreden_iade_kdv|tr_money('TRY') }}</strong></div>
+  </div>
+  <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.65rem;">
+    <div class="fiori-field"><span class="fiori-label">Satış Matrahı</span><span style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.satis_matrah|tr_money('TRY') }}</span></div>
+    <div class="fiori-field"><span class="fiori-label">İhracat Matrahı</span><span style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.ihracat_matrah|tr_money('TRY') }}</span></div>
+    <div class="fiori-field"><span class="fiori-label">Tevkifat KDV</span><span style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.tevkifat_kdv|tr_money('TRY') }}</span></div>
+    <div class="fiori-field"><span class="fiori-label">İade Talebi / Ödenen / Bekleyen</span><span style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.iade_talep_toplam|tr_num(2) }} / {{ kdv_ozet.iade_odenen_toplam|tr_num(2) }} / {{ kdv_ozet.iade_bekleyen_toplam|tr_num(2) }}</span></div>
+  </div>
+</section>
+
+{% if can_write('finans') %}
+<form method="post"
+      action="{% if edit_item %}{{ url_for('kdv_iade.kdv_iade_update', dosya_id=edit_item.id) }}{% else %}{{ url_for('kdv_iade.kdv_iade_create') }}{% endif %}"
+      class="fiori-compact">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">{% if edit_item %}İade Dosyasını Düzenle{% else %}Yeni KDV İade Dosyası{% endif %}</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="donem">Dönem <span class="req">*</span></label>
+        <input id="donem" name="donem" type="month" class="fiori-input" required value="{{ edit_item.donem if edit_item else active_donem }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="tur">Tür <span class="req">*</span></label>
+        <select id="tur" name="tur" class="fiori-select" required>
+          {% for kod, lbl in iade_turleri %}<option value="{{ kod }}" {% if edit_item and edit_item.tur == kod %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="tutar">Tutar (TRY) <span class="req">*</span></label>
+        <input id="tutar" name="tutar" class="fiori-input fiori-input--num" inputmode="decimal" required placeholder="0,00" value="{{ edit_item.tutar|tr_num(2) if edit_item else '' }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="durum">Durum <span class="req">*</span></label>
+        <select id="durum" name="durum" class="fiori-select" required>
+          {% for kod, lbl in iade_durumlari %}<option value="{{ kod }}" {% if edit_item and edit_item.durum == kod %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.65rem;">
+      <div class="fiori-field">
+        <label class="fiori-label" for="basvuru_tarihi">Başvuru Tarihi</label>
+        <input id="basvuru_tarihi" name="basvuru_tarihi" type="date" class="fiori-input" value="{{ edit_item.basvuru_tarihi.isoformat() if edit_item and edit_item.basvuru_tarihi else '' }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="odeme_tarihi">Ödeme Tarihi</label>
+        <input id="odeme_tarihi" name="odeme_tarihi" type="date" class="fiori-input" value="{{ edit_item.odeme_tarihi.isoformat() if edit_item and edit_item.odeme_tarihi else '' }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="aciklama">Açıklama</label>
+        <input id="aciklama" name="aciklama" class="fiori-input" value="{{ edit_item.aciklama or '' if edit_item else '' }}">
+      </div>
+    </div>
+    <div style="margin-top:0.7rem; display:flex; gap:0.5rem;">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">{% if edit_item %}Güncelle{% else %}Kaydet{% endif %}</button>
+      {% if edit_item %}<a href="{{ url_for('kdv_iade.kdv_iade_list', donem=active_donem) }}" class="fiori-btn">İptal</a>{% endif %}
+    </div>
+  </section>
+</form>
+{% endif %}
+
+<section class="fiori-card" style="margin-top:0.85rem;">
+  <div class="fiori-toolbar"><span class="fiori-count-badge">{{ dosyalar|length }} dosya</span></div>
+  {% if dosyalar %}
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th>Dönem</th><th>Tür</th><th class="num">Tutar</th><th>Durum</th>
+          <th>Başvuru</th><th>Ödeme</th><th>İşlem</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in dosyalar %}
+        <tr>
+          <td>{{ d.donem }}{% if d.aciklama %}<div class="cell-sub">{{ d.aciklama }}</div>{% endif %}</td>
+          <td>{{ d.tur_etiketi }}</td>
+          <td class="num">{{ d.tutar|tr_money('TRY') }}</td>
+          <td>
+            {% if d.durum == 'ODENDI' %}<span class="fiori-status fiori-status--positive">{{ d.durum_etiketi }}</span>
+            {% elif d.durum == 'REDDEDILDI' %}<span class="fiori-status fiori-status--negative">{{ d.durum_etiketi }}</span>
+            {% else %}<span class="fiori-status fiori-status--info">{{ d.durum_etiketi }}</span>{% endif %}
+          </td>
+          <td>{% if d.basvuru_tarihi %}{{ d.basvuru_tarihi|tr_date }}{% else %}—{% endif %}</td>
+          <td>{% if d.odeme_tarihi %}{{ d.odeme_tarihi|tr_date }}{% else %}—{% endif %}</td>
+          <td>
+            {% if can_write('finans') %}
+            <div style="display:flex; gap:0.3rem;">
+              <a href="{{ url_for('kdv_iade.kdv_iade_list', donem=active_donem, duzenle=d.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+              <form method="post" action="{{ url_for('kdv_iade.kdv_iade_delete', dosya_id=d.id) }}" style="display:inline;" onsubmit="return confirm({{ 'Dosya silinsin mi?'|tojson }});">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <button type="submit" class="fiori-btn fiori-btn--sm">Sil</button>
+              </form>
+            </div>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="fiori-empty">KDV iade dosyası bulunamadı.</div>
+  {% endif %}
+</section>
+{% endblock %}

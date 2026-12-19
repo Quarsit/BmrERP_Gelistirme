@@ -168,6 +168,42 @@ CARD_CATALOG: dict[str, HubCardSpec] = {
         footer="30 Günlük Vade Projeksiyonu",
         permission_key="finans",
     ),
+    "sabit-giderler": HubCardSpec(
+        key="sabit-giderler",
+        title="Sabit Giderler",
+        subtitle="Kira, maaş, enerji, vergi ve aylık tekrarlayan gider tanımları",
+        endpoint="finans.sabit_giderler_list",
+        fallback_url="/finans/sabit-giderler",
+        icon="currency",
+        accent="amber",
+        unit="Aktif Gider",
+        footer="Aylık Sabit Gider Planı",
+        permission_key="finans",
+    ),
+    "nakit-plan": HubCardSpec(
+        key="nakit-plan",
+        title="Nakit Plan Kalemleri",
+        subtitle="Manuel beklenen nakit giriş/çıkış kalemleri ve gerçekleşme takibi",
+        endpoint="finans.nakit_plan_list",
+        fallback_url="/finans/nakit-plan",
+        icon="transfer",
+        accent="blue",
+        unit="Bekleyen Kalem",
+        footer="Manuel Nakit Planlama",
+        permission_key="finans",
+    ),
+    "kdv-iade": HubCardSpec(
+        key="kdv-iade",
+        title="KDV İade & Aylık Özet",
+        subtitle="Aylık Hesaplanan/İndirilecek KDV özeti ve KDV iade dosyaları takibi",
+        endpoint="kdv_iade.kdv_iade_list",
+        fallback_url="/kdv-iade",
+        icon="document",
+        accent="indigo",
+        unit="Açık Dosya",
+        footer="Vergi & KDV İade Takibi",
+        permission_key="finans",
+    ),
     "cek-senetler": HubCardSpec(
         key="cek-senetler",
         title="Çek & Senetler",
@@ -654,6 +690,9 @@ HUB_SPECS: tuple[HubSpec, ...] = (
             "gelen-faturalar",
             "tahsilat-odeme",
             "nakit-akisi",
+            "sabit-giderler",
+            "nakit-plan",
+            "kdv-iade",
             "cek-senetler",
             "iade-reklamasyon-konsinye",
             "stok-maliyetleri",
@@ -1119,6 +1158,12 @@ def resolve_endpoint_card_key(endpoint: str | None, args: dict[str, Any] | None 
         return "gelen-faturalar"
     if ep in ("finans.nakit_akisi", "finans.nakit_akisi_export"):
         return "nakit-akisi"
+    if ep.startswith("finans.sabit_gider"):
+        return "sabit-giderler"
+    if ep.startswith("finans.nakit_plan"):
+        return "nakit-plan"
+    if ep.startswith("kdv_iade."):
+        return "kdv-iade"
     if ep.startswith("finans."):
         return "tahsilat-odeme"
     if ep.startswith("ceksenet."):
@@ -1212,6 +1257,7 @@ def resolve_parent_hub(
         or ep.startswith("fatura.")
         or ep.startswith("gelen_fatura.")
         or ep.startswith("finans.")
+        or ep.startswith("kdv_iade.")
         or ep.startswith("ceksenet.")
         or ep.startswith("stok.maliyet")
         or ep.startswith("master_data.cari")
@@ -1306,9 +1352,17 @@ def resolve_back_fallback_url(endpoint: str | None) -> str:
 
     # Finans & Rapor
     if ep.startswith("finans."):
-        if ep in ("finans.hareketler_list", "finans.nakit_akisi", "finans.nakit_akisi_export"):
+        if ep in (
+            "finans.hareketler_list",
+            "finans.nakit_akisi",
+            "finans.nakit_akisi_export",
+            "finans.sabit_giderler_list",
+            "finans.nakit_plan_list",
+        ):
             return _safe_url("launchpad.hub_view", "/hub/muhasebe-finans", hub_kodu="muhasebe-finans")
         return _safe_url("finans.hareketler_list", "/finans/")
+    if ep.startswith("kdv_iade."):
+        return _safe_url("launchpad.hub_view", "/hub/muhasebe-finans", hub_kodu="muhasebe-finans")
     if ep.startswith("ceksenet."):
         if ep == "ceksenet.ceksenet_list":
             return _safe_url("launchpad.hub_view", "/hub/muhasebe-finans", hub_kodu="muhasebe-finans")
@@ -1553,6 +1607,7 @@ def build_context_subnav(
     # 5) Finans & Rapor Grubu
     elif (
         ep.startswith("finans.")
+        or ep.startswith("kdv_iade.")
         or ep.startswith("gelen_fatura.")
         or ep.startswith("ceksenet.")
         or ep.startswith("rapor.")
@@ -1585,13 +1640,45 @@ def build_context_subnav(
                 "label": "Tahsilat & Ödeme",
                 "url": "/finans/hareketler",
                 "active": ep.startswith("finans.")
-                and ep not in ("finans.nakit_akisi", "finans.nakit_akisi_export"),
+                and ep
+                not in (
+                    "finans.nakit_akisi",
+                    "finans.nakit_akisi_export",
+                    "finans.sabit_giderler_list",
+                    "finans.sabit_gider_create",
+                    "finans.sabit_gider_update",
+                    "finans.sabit_gider_toggle",
+                    "finans.sabit_gider_delete",
+                    "finans.nakit_plan_list",
+                    "finans.nakit_plan_create",
+                    "finans.nakit_plan_update",
+                    "finans.nakit_plan_toggle",
+                    "finans.nakit_plan_delete",
+                ),
                 "visible": _allow_read("finans"),
             },
             {
                 "label": "Nakit Akışı",
                 "url": _safe_url("finans.nakit_akisi", "/finans/nakit-akisi"),
                 "active": ep in ("finans.nakit_akisi", "finans.nakit_akisi_export"),
+                "visible": _allow_read("finans"),
+            },
+            {
+                "label": "Sabit Giderler",
+                "url": _safe_url("finans.sabit_giderler_list", "/finans/sabit-giderler"),
+                "active": ep.startswith("finans.sabit_gider"),
+                "visible": _allow_read("finans"),
+            },
+            {
+                "label": "Nakit Planı",
+                "url": _safe_url("finans.nakit_plan_list", "/finans/nakit-plan"),
+                "active": ep.startswith("finans.nakit_plan"),
+                "visible": _allow_read("finans"),
+            },
+            {
+                "label": "KDV İade",
+                "url": _safe_url("kdv_iade.kdv_iade_list", "/kdv-iade"),
+                "active": ep.startswith("kdv_iade."),
                 "visible": _allow_read("finans"),
             },
             {

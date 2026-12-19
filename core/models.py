@@ -2311,3 +2311,192 @@ class KonsinyeSatislari(Base):
             f"<KonsinyeSatislari #{self.id} kns={self.konsinye_id} "
             f"miktar={self.satilan_miktar} @ {self.birim_fiyat} = {self.satis_tutari}>"
         )
+
+
+# ============================================================================
+# PAKET 2A: SABİT GİDERLER, MANUEL NAKİT PLAN KALEMLERİ & KDV İADE DOSYALARI
+# ============================================================================
+
+SABIT_GIDER_KATEGORILERI: tuple[tuple[str, str], ...] = (
+    ("KIRA", "Kira & İşyeri"),
+    ("MAAS", "Personel Maaş & SGK"),
+    ("ENERJI", "Elektrik / Su / Doğalgaz"),
+    ("VERGI", "Vergi & Mali Yükümlülük"),
+    ("SIGORTA", "Sigorta & Kasko"),
+    ("KREDI", "Kredi / Leasing Taksiti"),
+    ("HABERLESME", "Haberleşme & Yazılım"),
+    ("DIGER", "Diğer Sabit Gider"),
+)
+SABIT_GIDER_KATEGORI_KODLARI: tuple[str, ...] = tuple(k for k, _ in SABIT_GIDER_KATEGORILERI)
+SABIT_GIDER_KATEGORI_ETIKETLERI: dict[str, str] = dict(SABIT_GIDER_KATEGORILERI)
+
+NAKIT_PLAN_YONLERI: tuple[tuple[str, str], ...] = (
+    ("GIRIS", "Nakit Girişi"),
+    ("CIKIS", "Nakit Çıkışı"),
+)
+NAKIT_PLAN_YON_KODLARI: tuple[str, ...] = tuple(k for k, _ in NAKIT_PLAN_YONLERI)
+NAKIT_PLAN_YON_ETIKETLERI: dict[str, str] = dict(NAKIT_PLAN_YONLERI)
+
+KDV_IADE_TURLERI: tuple[tuple[str, str], ...] = (
+    ("IHRACAT", "İhracat KDV İadesi"),
+    ("TEVKIFAT", "Tevkifat Kaynaklı İade"),
+    ("DIGER", "Diğer KDV İadesi"),
+)
+KDV_IADE_TUR_KODLARI: tuple[str, ...] = tuple(k for k, _ in KDV_IADE_TURLERI)
+KDV_IADE_TUR_ETIKETLERI: dict[str, str] = dict(KDV_IADE_TURLERI)
+
+KDV_IADE_DURUMLARI: tuple[tuple[str, str], ...] = (
+    ("HAZIRLANIYOR", "Hazırlanıyor"),
+    ("VERGI_DAIRESINDE", "Vergi Dairesinde"),
+    ("YMM_INCELEMEDE", "YMM İncelemede"),
+    ("ODENDI", "Ödendi / Mahsup Edildi"),
+    ("REDDEDILDI", "Reddedildi"),
+)
+KDV_IADE_DURUM_KODLARI: tuple[str, ...] = tuple(k for k, _ in KDV_IADE_DURUMLARI)
+KDV_IADE_DURUM_ETIKETLERI: dict[str, str] = dict(KDV_IADE_DURUMLARI)
+
+
+class SabitGiderler(TimestampMixin, Base):
+    """Aylık tekrarlayan sabit gider tanımları (nakit akışı vade projeksiyonuna dahil edilir)."""
+
+    __tablename__ = "sabit_giderler"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    firma_id: Mapped[int] = mapped_column(
+        ForeignKey("firmalar.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    ad: Mapped[str] = mapped_column(String(140), nullable=False)
+    kategori: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="DIGER",
+        index=True,
+    )
+    tutar: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+    )
+    para_birimi: Mapped[str] = mapped_column(
+        String(3),
+        nullable=False,
+        default="TRY",
+        index=True,
+    )
+    odeme_gunu: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    kdv_orani: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 2),
+        nullable=True,
+        default=None,
+    )
+    aktif: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    aciklama: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    firma: Mapped[Firmalar] = relationship(Firmalar)
+
+    @property
+    def kategori_etiketi(self) -> str:
+        return SABIT_GIDER_KATEGORI_ETIKETLERI.get(self.kategori, self.kategori)
+
+    def __repr__(self) -> str:
+        return (
+            f"<SabitGiderler #{self.id} {self.ad} {self.tutar} {self.para_birimi} "
+            f"(gün={self.odeme_gunu}, aktif={self.aktif})>"
+        )
+
+
+class NakitPlanKalemleri(TimestampMixin, Base):
+    """Manuel nakit planlama giriş/çıkış kalemleri (gerçekleşmeyenler nakit akışına dahil edilir)."""
+
+    __tablename__ = "nakit_plan_kalemleri"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    firma_id: Mapped[int] = mapped_column(
+        ForeignKey("firmalar.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    tarih: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    yon: Mapped[str] = mapped_column(
+        String(10),
+        nullable=False,
+        default="CIKIS",
+        index=True,
+    )
+    aciklama: Mapped[str] = mapped_column(String(250), nullable=False)
+    tutar: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+    )
+    para_birimi: Mapped[str] = mapped_column(
+        String(3),
+        nullable=False,
+        default="TRY",
+        index=True,
+    )
+    gerceklesti: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+
+    firma: Mapped[Firmalar] = relationship(Firmalar)
+
+    @property
+    def yon_etiketi(self) -> str:
+        return NAKIT_PLAN_YON_ETIKETLERI.get(self.yon, self.yon)
+
+    def __repr__(self) -> str:
+        return (
+            f"<NakitPlanKalemleri #{self.id} {self.tarih} {self.yon} "
+            f"{self.tutar} {self.para_birimi} (gerceklesti={self.gerceklesti})>"
+        )
+
+
+class KdvIadeDosyalari(TimestampMixin, Base):
+    """Dönem bazlı KDV iade dosyaları ve vergi dairesi / YMM süreç takibi."""
+
+    __tablename__ = "kdv_iade_dosyalari"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    firma_id: Mapped[int] = mapped_column(
+        ForeignKey("firmalar.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    donem: Mapped[str] = mapped_column(String(7), nullable=False, index=True)
+    tur: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="IHRACAT",
+        index=True,
+    )
+    tutar: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+    )
+    durum: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="HAZIRLANIYOR",
+        index=True,
+    )
+    basvuru_tarihi: Mapped[date | None] = mapped_column(Date, nullable=True)
+    odeme_tarihi: Mapped[date | None] = mapped_column(Date, nullable=True)
+    aciklama: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    firma: Mapped[Firmalar] = relationship(Firmalar)
+
+    @property
+    def tur_etiketi(self) -> str:
+        return KDV_IADE_TUR_ETIKETLERI.get(self.tur, self.tur)
+
+    @property
+    def durum_etiketi(self) -> str:
+        return KDV_IADE_DURUM_ETIKETLERI.get(self.durum, self.durum)
+
+    def __repr__(self) -> str:
+        return (
+            f"<KdvIadeDosyalari #{self.id} {self.donem} {self.tur} "
+            f"{self.tutar} ({self.durum})>"
+        )

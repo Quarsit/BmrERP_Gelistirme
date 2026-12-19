@@ -50,6 +50,7 @@ class ModuleSpec:
     order: int = 100
     tiles: list[TileSpec] = field(default_factory=list)
     search_providers: list[SearchSpec] = field(default_factory=list)
+    extra_blueprints: list[Blueprint] = field(default_factory=list)
 
 
 class ModuleRegistry:
@@ -65,6 +66,9 @@ class ModuleRegistry:
         for spec in self.list_modules():
             if spec.blueprint.name not in app.blueprints:
                 app.register_blueprint(spec.blueprint)
+            for extra_bp in spec.extra_blueprints:
+                if extra_bp.name not in app.blueprints:
+                    app.register_blueprint(extra_bp)
 
     def list_modules(self) -> list[ModuleSpec]:
         return sorted(self._modules.values(), key=lambda m: (m.order, m.name))

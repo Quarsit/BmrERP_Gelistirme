@@ -341,6 +341,57 @@ def _upgrade_existing_postgres_schema() -> None:
         "ALTER TABLE sevkiyatlar ADD COLUMN IF NOT EXISTS gtip_kodu VARCHAR(32)",
         # Güvenlik sertleştirme: Oturum sürüm takibi (şifre/rol değişikliğinde eski oturumları düşürme)
         "ALTER TABLE kullanicilar ADD COLUMN IF NOT EXISTS oturum_surum INTEGER NOT NULL DEFAULT 1",
+        # Paket 2A: Sabit Giderler, Manuel Nakit Plan Kalemleri ve KDV İade Dosyaları (idempotent)
+        """CREATE TABLE IF NOT EXISTS sabit_giderler (
+            id SERIAL PRIMARY KEY,
+            firma_id INTEGER NOT NULL REFERENCES firmalar(id) ON DELETE RESTRICT,
+            ad VARCHAR(140) NOT NULL,
+            kategori VARCHAR(40) NOT NULL DEFAULT 'DIGER',
+            tutar NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
+            para_birimi VARCHAR(3) NOT NULL DEFAULT 'TRY',
+            odeme_gunu INTEGER NOT NULL DEFAULT 1,
+            kdv_orani NUMERIC(5, 2),
+            aktif BOOLEAN NOT NULL DEFAULT TRUE,
+            aciklama TEXT,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_sabit_giderler_firma_id ON sabit_giderler (firma_id)",
+        "CREATE INDEX IF NOT EXISTS ix_sabit_giderler_kategori ON sabit_giderler (kategori)",
+        "CREATE INDEX IF NOT EXISTS ix_sabit_giderler_aktif ON sabit_giderler (aktif)",
+        """CREATE TABLE IF NOT EXISTS nakit_plan_kalemleri (
+            id SERIAL PRIMARY KEY,
+            firma_id INTEGER NOT NULL REFERENCES firmalar(id) ON DELETE RESTRICT,
+            tarih DATE NOT NULL,
+            yon VARCHAR(10) NOT NULL DEFAULT 'CIKIS',
+            aciklama VARCHAR(250) NOT NULL,
+            tutar NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
+            para_birimi VARCHAR(3) NOT NULL DEFAULT 'TRY',
+            gerceklesti BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_firma_id ON nakit_plan_kalemleri (firma_id)",
+        "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_tarih ON nakit_plan_kalemleri (tarih)",
+        "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_yon ON nakit_plan_kalemleri (yon)",
+        "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_gerceklesti ON nakit_plan_kalemleri (gerceklesti)",
+        """CREATE TABLE IF NOT EXISTS kdv_iade_dosyalari (
+            id SERIAL PRIMARY KEY,
+            firma_id INTEGER NOT NULL REFERENCES firmalar(id) ON DELETE RESTRICT,
+            donem VARCHAR(7) NOT NULL,
+            tur VARCHAR(24) NOT NULL DEFAULT 'IHRACAT',
+            tutar NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
+            durum VARCHAR(24) NOT NULL DEFAULT 'HAZIRLANIYOR',
+            basvuru_tarihi DATE,
+            odeme_tarihi DATE,
+            aciklama TEXT,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_iade_dosyalari_firma_id ON kdv_iade_dosyalari (firma_id)",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_iade_dosyalari_donem ON kdv_iade_dosyalari (donem)",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_iade_dosyalari_tur ON kdv_iade_dosyalari (tur)",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_iade_dosyalari_durum ON kdv_iade_dosyalari (durum)",
     ]
     with engine.begin() as conn:
         for stmt in ddl_statements:

@@ -1,0 +1,175 @@
+{% extends 'base.html' %}
+
+{% block title %}Nakit Plan Kalemleri{% endblock %}
+{% block current_app_label %}Nakit Plan Kalemleri{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Nakit Plan Kalemleri</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Nakit Plan Kalemleri</h1>
+    <p class="fiori-page-subtitle">Gerçekleşmemiş manuel giriş/çıkış kalemleri nakit akışı projeksiyonuna dahil edilir.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('finans.nakit_akisi') }}" class="fiori-btn">Nakit Akışı</a>
+  </div>
+</div>
+
+<section class="fiori-card fiori-filterbar" style="margin-bottom:0.85rem;">
+  <form method="get" action="{{ url_for('finans.nakit_plan_list') }}" class="fiori-form-grid fiori-form-grid--4 fiori-compact">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Ara</label>
+      <input id="f_q" name="q" class="fiori-input" value="{{ filters.q }}" placeholder="Açıklama">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_yon">Yön</label>
+      <select id="f_yon" name="yon" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kod, lbl in yonler %}<option value="{{ kod }}" {% if filters.yon == kod %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        <option value="BEKLEYEN" {% if filters.durum == 'BEKLEYEN' %}selected{% endif %}>Bekleyen</option>
+        <option value="GERCEKLESTI" {% if filters.durum == 'GERCEKLESTI' %}selected{% endif %}>Gerçekleşti</option>
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_pb">Döviz</label>
+      <select id="f_pb" name="para_birimi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for pb in para_birimleri %}<option value="{{ pb }}" {% if filters.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bas">Başlangıç</label>
+      <input id="f_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bit">Bitiş</label>
+      <input id="f_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+    <div class="fiori-field" style="flex-direction:row; gap:0.5rem; align-items:flex-end;">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Filtrele</button>
+      <a href="{{ url_for('finans.nakit_plan_list') }}" class="fiori-btn">Temizle</a>
+    </div>
+  </form>
+</section>
+
+{% if can_write('finans') %}
+<form method="post"
+      action="{% if edit_item %}{{ url_for('finans.nakit_plan_update', kalem_id=edit_item.id) }}{% else %}{{ url_for('finans.nakit_plan_create') }}{% endif %}"
+      class="fiori-compact">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">{% if edit_item %}Kalemi Düzenle{% else %}Yeni Nakit Plan Kalemi{% endif %}</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="tarih">Tarih <span class="req">*</span></label>
+        <input id="tarih" name="tarih" type="date" class="fiori-input" required value="{{ edit_item.tarih.isoformat() if edit_item else today_iso }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="yon">Yön <span class="req">*</span></label>
+        <select id="yon" name="yon" class="fiori-select" required>
+          {% for kod, lbl in yonler %}<option value="{{ kod }}" {% if edit_item and edit_item.yon == kod %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="tutar">Tutar <span class="req">*</span></label>
+        <input id="tutar" name="tutar" class="fiori-input fiori-input--num" inputmode="decimal" required placeholder="0,00" value="{{ edit_item.tutar|tr_num(2) if edit_item else '' }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="para_birimi">Para Birimi <span class="req">*</span></label>
+        <select id="para_birimi" name="para_birimi" class="fiori-select" required>
+          {% for pb in para_birimleri %}<option value="{{ pb }}" {% if edit_item and edit_item.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.65rem;">
+      <div class="fiori-field fiori-field--full" style="grid-column: span 2;">
+        <label class="fiori-label" for="aciklama">Açıklama <span class="req">*</span></label>
+        <input id="aciklama" name="aciklama" class="fiori-input" required maxlength="250" value="{{ edit_item.aciklama if edit_item else '' }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gerceklesti">Durum</label>
+        <select id="gerceklesti" name="gerceklesti" class="fiori-select">
+          <option value="0" {% if not edit_item or not edit_item.gerceklesti %}selected{% endif %}>Bekliyor</option>
+          <option value="1" {% if edit_item and edit_item.gerceklesti %}selected{% endif %}>Gerçekleşti</option>
+        </select>
+      </div>
+    </div>
+    <div style="margin-top:0.7rem; display:flex; gap:0.5rem;">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">{% if edit_item %}Güncelle{% else %}Kaydet{% endif %}</button>
+      {% if edit_item %}<a href="{{ url_for('finans.nakit_plan_list') }}" class="fiori-btn">İptal</a>{% endif %}
+    </div>
+  </section>
+</form>
+{% endif %}
+
+<section class="fiori-card" style="margin-top:0.85rem;">
+  <div class="fiori-toolbar">
+    <span class="fiori-count-badge">{{ items|length }} kayıt</span>
+    <span style="font-size:12px; color:#556b82;">
+      Bekleyen giriş:
+      {% for pb, tot in summary.bekleyen_giris.items() if tot > 0 %}<strong>{{ tot|tr_money(pb) }}</strong> {% else %}—{% endfor %}
+      • Bekleyen çıkış:
+      {% for pb, tot in summary.bekleyen_cikis.items() if tot > 0 %}<strong>{{ tot|tr_money(pb) }}</strong> {% else %}—{% endfor %}
+    </span>
+  </div>
+  {% if items %}
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th>Tarih</th>
+          <th>Yön</th>
+          <th>Açıklama</th>
+          <th class="num">Tutar</th>
+          <th>Durum</th>
+          <th>İşlem</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for k in items %}
+        <tr>
+          <td>{{ k.tarih|tr_date }}</td>
+          <td>{% if k.yon == 'GIRIS' %}<span class="fiori-status fiori-status--positive">Giriş</span>{% else %}<span class="fiori-status fiori-status--negative">Çıkış</span>{% endif %}</td>
+          <td>{{ k.aciklama }}</td>
+          <td class="num">{{ k.tutar|tr_money(k.para_birimi) }}</td>
+          <td>{% if k.gerceklesti %}<span class="fiori-status fiori-status--info">Gerçekleşti</span>{% else %}<span class="fiori-status fiori-status--neutral">Bekliyor</span>{% endif %}</td>
+          <td>
+            {% if can_write('finans') %}
+            <div style="display:flex; gap:0.3rem;">
+              <a href="{{ url_for('finans.nakit_plan_list', duzenle=k.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+              <form method="post" action="{{ url_for('finans.nakit_plan_toggle', kalem_id=k.id) }}" style="display:inline;">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <button type="submit" class="fiori-btn fiori-btn--sm">{% if k.gerceklesti %}Bekliyor Yap{% else %}Gerçekleşti{% endif %}</button>
+              </form>
+              <form method="post" action="{{ url_for('finans.nakit_plan_delete', kalem_id=k.id) }}" style="display:inline;" onsubmit="return confirm({{ 'Kalem silinsin mi?'|tojson }});">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <button type="submit" class="fiori-btn fiori-btn--sm">Sil</button>
+              </form>
+            </div>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="fiori-empty">Kayıtlı nakit plan kalemi bulunamadı.</div>
+  {% endif %}
+</section>
+{% endblock %}

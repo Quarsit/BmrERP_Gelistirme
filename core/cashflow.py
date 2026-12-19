@@ -26,6 +26,8 @@ from core.models import (
     Cariler,
     CekSenetler,
     KasaBanka,
+    NakitPlanKalemleri,
+    SabitGiderler,
 )
 from core.reklamasyon import get_konsinye_blocked_amounts_by_invoice
 from core.utils import format_tr_date
@@ -77,7 +79,7 @@ class CashflowItem:
 
     vade_tarihi: date
     yon: str  # "GIRIS" | "CIKIS"
-    kaynak_turu: str  # "SATIS_FATURASI" | "ALINAN_CEK_SENET" | "SIPARIS" | "GELEN_FATURA" | "VERILEN_CEK_SENET"
+    kaynak_turu: str  # "SATIS_FATURASI" | "ALINAN_CEK_SENET" | "SIPARIS" | "GELEN_FATURA" | "VERILEN_CEK_SENET" | "SABIT_GIDER" | "NAKIT_PLAN"
     kaynak_etiketi: str
     belge_id: int
     belge_no: str
@@ -460,6 +462,112 @@ def _collect_confirmed_orders(
     return items
 
 
+def _collect_sabit_giderler(
+    session: Session,
+    *,
+    firma_id: int | None,
+    start_d: date,
+    end_d: date,
+) -> list[CashflowItem]:
+    """Aktif sabit giderleri seçili tarih aralığındaki her ayın ödeme gününe projekte eder."""
+    stmt = select(SabitGiderler).where(SabitGiderler.aktif.is_(True))
+    if firma_id is not None:
+        stmt = stmt.where(SabitGiderler.firma_id == firma_id)
+    stmt = stmt.order_by(SabitGiderler.odeme_gunu.asc(), SabitGiderler.id.asc())
+
+    giderler = session.scalars(stmt).all()
+    if not giderler or end_d < start_d:
+        return []
+
+    # Dönem içindeki (yıl, ay) çiftlerini sırayla üret
+    months: list[tuple[int, int]] = []
+    cur_y, cur_m = start_d.year, start_d.month
+    end_ym = (end_d.year, end_d.month)
+    while (cur_y, cur_m) <= end_ym:
+        months.append((cur_y, cur_m))
+        if cur_m == 12:
+            cur_y += 1
+            cur_m = 1
+        else:
+            cur_m += 1
+        if len(months) >= 36:
+            break
+
+    items: list[CashflowItem] = []
+    for sg in giderler:
+        tutar = _q2(sg.tutar)
+        if tutar <= Decimal("0.00"):
+            continue
+        pb = (sg.para_birimi or "TRY").upper()
+        gun = max(1, min(31, int(sg.odeme_gunu or 1)))
+        for y, m in months:
+            last_day = calendar.monthrange(y, m)[1]
+            occ_date = date(y, m, min(gun, last_day))
+            if occ_date < start_d or occ_date > end_d:
+                continue
+            aciklama_parcalari = [sg.kategori_etiketi, f"Her ayın {gun}. günü"]
+            if sg.aciklama:
+                aciklama_parcalari.append(sg.aciklama)
+            items.append(
+                CashflowItem(
+                    vade_tarihi=occ_date,
+                    yon="CIKIS",
+                    kaynak_turu="SABIT_GIDER",
+                    kaynak_etiketi="Sabit Gider",
+                    belge_id=sg.id,
+                    belge_no=f"SG-{sg.id}-{y}{m:02d}",
+                    cari_id=None,
+                    cari_unvan=sg.ad,
+                    para_birimi=pb,
+                    tutar=tutar,
+                    detay_url="/finans/sabit-giderler",
+                    durum="SABİT GİDER",
+                    aciklama=" • ".join(aciklama_parcalari),
+                )
+            )
+    return items
+
+
+def _collect_nakit_plan_kalemleri(
+    session: Session,
+    *,
+    firma_id: int | None,
+) -> list[CashflowItem]:
+    """Henüz gerçekleşmemiş (gerceklesti=False) manuel nakit plan kalemlerini toplar."""
+    stmt = select(NakitPlanKalemleri).where(NakitPlanKalemleri.gerceklesti.is_(False))
+    if firma_id is not None:
+        stmt = stmt.where(NakitPlanKalemleri.firma_id == firma_id)
+    stmt = stmt.order_by(NakitPlanKalemleri.tarih.asc(), NakitPlanKalemleri.id.asc())
+
+    items: list[CashflowItem] = []
+    for np in session.scalars(stmt).all():
+        tutar = _q2(np.tutar)
+        if tutar <= Decimal("0.00") or np.tarih is None:
+            continue
+        yon = (np.yon or "CIKIS").upper()
+        if yon not in ("GIRIS", "CIKIS"):
+            yon = "CIKIS"
+        pb = (np.para_birimi or "TRY").upper()
+        items.append(
+            CashflowItem(
+                vade_tarihi=np.tarih,
+                yon=yon,
+                kaynak_turu="NAKIT_PLAN",
+                kaynak_etiketi="Nakit Planı (Giriş)" if yon == "GIRIS" else "Nakit Planı (Çıkış)",
+                belge_id=np.id,
+                belge_no=f"NP-{np.id}",
+                cari_id=None,
+                cari_unvan=np.aciklama,
+                para_birimi=pb,
+                tutar=tutar,
+                detay_url="/finans/nakit-plan",
+                durum="PLANLANDI",
+                aciklama=np.aciklama,
+            )
+        )
+    return items
+
+
 def _build_calendar_months(
     start_d: date,
     end_d: date,
@@ -552,6 +660,15 @@ def build_cashflow_projection(
     all_items.extend(_collect_open_sales_invoices(session, firma_id=firma_id))
     all_items.extend(_collect_open_cek_senetler(session, firma_id=firma_id))
     all_items.extend(_collect_open_gelen_faturalar(session, firma_id=firma_id))
+    all_items.extend(
+        _collect_sabit_giderler(
+            session,
+            firma_id=firma_id,
+            start_d=start_d,
+            end_d=end_d,
+        )
+    )
+    all_items.extend(_collect_nakit_plan_kalemleri(session, firma_id=firma_id))
     if siparis_dahil:
         all_items.extend(_collect_confirmed_orders(session, firma_id=firma_id))
 
@@ -792,4 +909,13 @@ def count_upcoming_cashflow_items(
     items.extend(_collect_open_sales_invoices(session, firma_id=firma_id))
     items.extend(_collect_open_cek_senetler(session, firma_id=firma_id))
     items.extend(_collect_open_gelen_faturalar(session, firma_id=firma_id))
+    items.extend(
+        _collect_sabit_giderler(
+            session,
+            firma_id=firma_id,
+            start_d=ref_today,
+            end_d=end_d,
+        )
+    )
+    items.extend(_collect_nakit_plan_kalemleri(session, firma_id=firma_id))
     return sum(1 for it in items if ref_today <= it.vade_tarihi <= end_d)

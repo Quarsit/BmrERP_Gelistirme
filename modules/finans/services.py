@@ -14,13 +14,21 @@ from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
 from core.inventory import get_sales_invoice_snapshot, list_open_sales_invoices_for_payment
+from core.kdv import parse_donem
 from core.models import (
+    KDV_IADE_DURUM_KODLARI,
+    KDV_IADE_TUR_KODLARI,
     MONEY_QUANT,
+    NAKIT_PLAN_YON_KODLARI,
     PARA_BIRIMLERI,
     RATE_QUANT,
+    SABIT_GIDER_KATEGORI_KODLARI,
     Cariler,
     KasaBanka,
     KasaBankaHareketleri,
+    KdvIadeDosyalari,
+    NakitPlanKalemleri,
+    SabitGiderler,
 )
 from core.tcmb import get_usd_conversion_rate
 from core.utils import code_upper, code_upper_opt, parse_decimal, tr_upper, tr_upper_opt
@@ -436,3 +444,612 @@ def list_form_options(
     )
     faturalar = list_open_sales_invoices_for_payment(session, resolved_firma, cari_id=cari_id)
     return hesaplar, cariler, faturalar
+
+
+# ============================================================================
+# PAKET 2A: SABİT GİDERLER CRUD SERVİSLERİ
+# ============================================================================
+
+
+def _parse_bool_flag(raw: Any, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in ("1", "true", "on", "evet", "yes")
+
+
+def list_sabit_giderler(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+    q: str = "",
+    kategori: str = "",
+    durum: str = "",
+    para_birimi: str = "",
+) -> list[SabitGiderler]:
+    """Aktif firmaya ait sabit gider tanımlarını filtreleyerek listeler."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(SabitGiderler)
+    if resolved_firma is not None:
+        stmt = stmt.where(SabitGiderler.firma_id == resolved_firma)
+
+    clean_q = (q or "").strip()
+    if clean_q:
+        like = f"%{clean_q}%"
+        stmt = stmt.where(
+            or_(
+                SabitGiderler.ad.ilike(like),
+                SabitGiderler.aciklama.ilike(like),
+                SabitGiderler.kategori.ilike(like),
+            )
+        )
+    if kategori and kategori in SABIT_GIDER_KATEGORI_KODLARI:
+        stmt = stmt.where(SabitGiderler.kategori == kategori)
+    if para_birimi and para_birimi in PARA_BIRIMLERI:
+        stmt = stmt.where(SabitGiderler.para_birimi == para_birimi)
+    if durum == "AKTIF":
+        stmt = stmt.where(SabitGiderler.aktif.is_(True))
+    elif durum == "PASIF":
+        stmt = stmt.where(SabitGiderler.aktif.is_(False))
+
+    stmt = stmt.order_by(
+        SabitGiderler.aktif.desc(),
+        SabitGiderler.odeme_gunu.asc(),
+        SabitGiderler.ad.asc(),
+    )
+    return list(session.scalars(stmt).all())
+
+
+def summarize_sabit_giderler(items: list[SabitGiderler]) -> dict[str, Any]:
+    """Aktif sabit giderlerin döviz bazlı aylık toplamlarını kesin Decimal olarak döndürür."""
+    totals: dict[str, Decimal] = {pb: Decimal("0.00") for pb in PARA_BIRIMLERI}
+    aktif_sayisi = 0
+    for it in items:
+        if not it.aktif:
+            continue
+        aktif_sayisi += 1
+        pb = (it.para_birimi or "TRY").upper()
+        if pb not in totals:
+            totals[pb] = Decimal("0.00")
+        totals[pb] = (totals[pb] + Decimal(it.tutar or Decimal("0.00"))).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+    return {
+        "toplam_sayisi": len(items),
+        "aktif_sayisi": aktif_sayisi,
+        "pasif_sayisi": len(items) - aktif_sayisi,
+        "aylik_toplamlar": totals,
+    }
+
+
+def save_sabit_gider(
+    session: Session,
+    form: dict[str, Any],
+    *,
+    gider: SabitGiderler | None = None,
+    firma_id: int | None = None,
+) -> tuple[SabitGiderler | None, list[str]]:
+    """Sabit gider kaydını doğrular ve oluşturur veya günceller."""
+    errors: list[str] = []
+    resolved_firma = (
+        gider.firma_id
+        if gider is not None
+        else (firma_id if firma_id is not None else get_active_firma_id())
+    )
+    if resolved_firma is None:
+        errors.append("Aktif firma seçimi bulunamadı.")
+
+    ad = (form.get("ad") or "").strip()
+    if not ad:
+        errors.append("Sabit gider adı zorunludur.")
+    elif len(ad) > 140:
+        errors.append("Sabit gider adı en fazla 140 karakter olabilir.")
+
+    kategori = (form.get("kategori") or "DIGER").strip().upper()
+    if kategori not in SABIT_GIDER_KATEGORI_KODLARI:
+        errors.append("Geçersiz sabit gider kategorisi seçildi.")
+
+    para_birimi = (form.get("para_birimi") or "TRY").strip().upper()
+    if para_birimi not in PARA_BIRIMLERI:
+        errors.append("Geçersiz para birimi seçildi (TRY / USD / EUR).")
+
+    try:
+        tutar = parse_decimal(form.get("tutar"), default=Decimal("0.00")).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+        if tutar <= Decimal("0.00"):
+            errors.append("Tutar sıfırdan büyük olmalıdır.")
+    except ValueError:
+        tutar = Decimal("0.00")
+        errors.append("Tutar geçerli bir sayı olmalıdır.")
+
+    odeme_gunu_raw = str(form.get("odeme_gunu") or "").strip()
+    try:
+        odeme_gunu = int(odeme_gunu_raw)
+        if odeme_gunu < 1 or odeme_gunu > 31:
+            errors.append("Ödeme günü 1 ile 31 arasında olmalıdır.")
+    except ValueError:
+        odeme_gunu = 1
+        errors.append("Ödeme günü 1 ile 31 arasında tam sayı olmalıdır.")
+
+    kdv_raw = str(form.get("kdv_orani") or "").strip()
+    kdv_orani: Decimal | None = None
+    if kdv_raw != "":
+        try:
+            kdv_orani = parse_decimal(kdv_raw, default=Decimal("0.00")).quantize(
+                MONEY_QUANT, rounding=ROUND_HALF_UP
+            )
+            if kdv_orani < Decimal("0.00") or kdv_orani > Decimal("100.00"):
+                errors.append("KDV oranı %0 ile %100 arasında olmalıdır.")
+        except ValueError:
+            errors.append("KDV oranı geçerli bir sayı olmalıdır.")
+
+    aktif = _parse_bool_flag(form.get("aktif"), default=True)
+    aciklama = (form.get("aciklama") or "").strip() or None
+
+    if errors:
+        return None, errors
+
+    is_new = gider is None
+    if is_new:
+        rec = SabitGiderler(
+            firma_id=int(resolved_firma),
+            ad=ad,
+            kategori=kategori,
+            tutar=tutar,
+            para_birimi=para_birimi,
+            odeme_gunu=odeme_gunu,
+            kdv_orani=kdv_orani,
+            aktif=aktif,
+            aciklama=aciklama,
+        )
+        session.add(rec)
+    else:
+        rec = gider
+        rec.ad = ad
+        rec.kategori = kategori
+        rec.tutar = tutar
+        rec.para_birimi = para_birimi
+        rec.odeme_gunu = odeme_gunu
+        rec.kdv_orani = kdv_orani
+        rec.aktif = aktif
+        rec.aciklama = aciklama
+
+    session.flush()
+    log_audit(
+        session,
+        modul="KASA_BANKA",
+        islem_turu="OLUSTURMA" if is_new else "GUNCELLEME",
+        belge_kodu=f"SG-{rec.id}",
+        firma_id=rec.firma_id,
+        sonraki=f"{rec.ad} • {rec.tutar} {rec.para_birimi} • Ayın {rec.odeme_gunu}. günü",
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return None, [err or "Sabit gider kaydedilemedi."]
+    return rec, []
+
+
+def toggle_sabit_gider_aktif(
+    session: Session,
+    gider: SabitGiderler,
+) -> tuple[bool, list[str]]:
+    """Sabit giderin aktif/pasif durumunu değiştirir."""
+    gider.aktif = not bool(gider.aktif)
+    log_audit(
+        session,
+        modul="KASA_BANKA",
+        islem_turu="GUNCELLEME",
+        belge_kodu=f"SG-{gider.id}",
+        firma_id=gider.firma_id,
+        sonraki=f"{gider.ad} -> {'Aktif' if gider.aktif else 'Pasif'}",
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Durum güncellenemedi."]
+    return True, []
+
+
+def delete_sabit_gider(
+    session: Session,
+    gider: SabitGiderler,
+) -> tuple[bool, list[str]]:
+    """Sabit gider tanımını siler ve denetim izi yazar."""
+    ozet = f"{gider.ad} • {gider.tutar} {gider.para_birimi}"
+    belge_kodu = f"SG-{gider.id}"
+    fid = gider.firma_id
+    session.delete(gider)
+    log_audit(
+        session,
+        modul="KASA_BANKA",
+        islem_turu="SILME",
+        belge_kodu=belge_kodu,
+        firma_id=fid,
+        onceki=ozet,
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Sabit gider silinemedi."]
+    return True, []
+
+
+# ============================================================================
+# PAKET 2A: MANUEL NAKİT PLAN KALEMLERİ CRUD SERVİSLERİ
+# ============================================================================
+
+
+def list_nakit_plan_kalemleri(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+    q: str = "",
+    yon: str = "",
+    durum: str = "",
+    para_birimi: str = "",
+    baslangic: str = "",
+    bitis: str = "",
+) -> list[NakitPlanKalemleri]:
+    """Aktif firmaya ait manuel nakit plan kalemlerini filtreleyerek listeler."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(NakitPlanKalemleri)
+    if resolved_firma is not None:
+        stmt = stmt.where(NakitPlanKalemleri.firma_id == resolved_firma)
+
+    clean_q = (q or "").strip()
+    if clean_q:
+        stmt = stmt.where(NakitPlanKalemleri.aciklama.ilike(f"%{clean_q}%"))
+    if yon and yon in NAKIT_PLAN_YON_KODLARI:
+        stmt = stmt.where(NakitPlanKalemleri.yon == yon)
+    if para_birimi and para_birimi in PARA_BIRIMLERI:
+        stmt = stmt.where(NakitPlanKalemleri.para_birimi == para_birimi)
+    if durum == "BEKLEYEN":
+        stmt = stmt.where(NakitPlanKalemleri.gerceklesti.is_(False))
+    elif durum == "GERCEKLESTI":
+        stmt = stmt.where(NakitPlanKalemleri.gerceklesti.is_(True))
+    if baslangic:
+        try:
+            stmt = stmt.where(NakitPlanKalemleri.tarih >= date.fromisoformat(baslangic))
+        except ValueError:
+            pass
+    if bitis:
+        try:
+            stmt = stmt.where(NakitPlanKalemleri.tarih <= date.fromisoformat(bitis))
+        except ValueError:
+            pass
+
+    stmt = stmt.order_by(
+        NakitPlanKalemleri.gerceklesti.asc(),
+        NakitPlanKalemleri.tarih.asc(),
+        NakitPlanKalemleri.id.desc(),
+    )
+    return list(session.scalars(stmt).all())
+
+
+def summarize_nakit_plan_kalemleri(items: list[NakitPlanKalemleri]) -> dict[str, Any]:
+    """Bekleyen (gerçekleşmemiş) nakit plan kalemlerinin döviz bazlı giriş/çıkış toplamlarını hesaplar."""
+    giris: dict[str, Decimal] = {pb: Decimal("0.00") for pb in PARA_BIRIMLERI}
+    cikis: dict[str, Decimal] = {pb: Decimal("0.00") for pb in PARA_BIRIMLERI}
+    bekleyen_sayisi = 0
+    for it in items:
+        if it.gerceklesti:
+            continue
+        bekleyen_sayisi += 1
+        pb = (it.para_birimi or "TRY").upper()
+        if pb not in giris:
+            giris[pb] = Decimal("0.00")
+            cikis[pb] = Decimal("0.00")
+        t = Decimal(it.tutar or Decimal("0.00")).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        if it.yon == "GIRIS":
+            giris[pb] = (giris[pb] + t).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        else:
+            cikis[pb] = (cikis[pb] + t).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return {
+        "toplam_sayisi": len(items),
+        "bekleyen_sayisi": bekleyen_sayisi,
+        "gerceklesen_sayisi": len(items) - bekleyen_sayisi,
+        "bekleyen_giris": giris,
+        "bekleyen_cikis": cikis,
+    }
+
+
+def save_nakit_plan_kalemi(
+    session: Session,
+    form: dict[str, Any],
+    *,
+    kalem: NakitPlanKalemleri | None = None,
+    firma_id: int | None = None,
+) -> tuple[NakitPlanKalemleri | None, list[str]]:
+    """Manuel nakit plan kalemini doğrular ve oluşturur veya günceller."""
+    errors: list[str] = []
+    resolved_firma = (
+        kalem.firma_id
+        if kalem is not None
+        else (firma_id if firma_id is not None else get_active_firma_id())
+    )
+    if resolved_firma is None:
+        errors.append("Aktif firma seçimi bulunamadı.")
+
+    tarih_raw = (form.get("tarih") or "").strip()
+    try:
+        tarih_val = date.fromisoformat(tarih_raw)
+    except ValueError:
+        tarih_val = date.today()
+        errors.append("Geçerli bir plan tarihi giriniz (YYYY-AA-GG).")
+
+    yon = (form.get("yon") or "CIKIS").strip().upper()
+    if yon not in NAKIT_PLAN_YON_KODLARI:
+        errors.append("Yön alanı GIRIS veya CIKIS olmalıdır.")
+
+    aciklama = (form.get("aciklama") or "").strip()
+    if not aciklama:
+        errors.append("Açıklama zorunludur.")
+    elif len(aciklama) > 250:
+        errors.append("Açıklama en fazla 250 karakter olabilir.")
+
+    para_birimi = (form.get("para_birimi") or "TRY").strip().upper()
+    if para_birimi not in PARA_BIRIMLERI:
+        errors.append("Geçersiz para birimi seçildi (TRY / USD / EUR).")
+
+    try:
+        tutar = parse_decimal(form.get("tutar"), default=Decimal("0.00")).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+        if tutar <= Decimal("0.00"):
+            errors.append("Tutar sıfırdan büyük olmalıdır.")
+    except ValueError:
+        tutar = Decimal("0.00")
+        errors.append("Tutar geçerli bir sayı olmalıdır.")
+
+    gerceklesti = _parse_bool_flag(form.get("gerceklesti"), default=False)
+
+    if errors:
+        return None, errors
+
+    is_new = kalem is None
+    if is_new:
+        rec = NakitPlanKalemleri(
+            firma_id=int(resolved_firma),
+            tarih=tarih_val,
+            yon=yon,
+            aciklama=aciklama,
+            tutar=tutar,
+            para_birimi=para_birimi,
+            gerceklesti=gerceklesti,
+        )
+        session.add(rec)
+    else:
+        rec = kalem
+        rec.tarih = tarih_val
+        rec.yon = yon
+        rec.aciklama = aciklama
+        rec.tutar = tutar
+        rec.para_birimi = para_birimi
+        rec.gerceklesti = gerceklesti
+
+    session.flush()
+    log_audit(
+        session,
+        modul="KASA_BANKA",
+        islem_turu="OLUSTURMA" if is_new else "GUNCELLEME",
+        belge_kodu=f"NP-{rec.id}",
+        firma_id=rec.firma_id,
+        sonraki=f"{rec.tarih} {rec.yon} {rec.tutar} {rec.para_birimi} • {rec.aciklama}",
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return None, [err or "Nakit plan kalemi kaydedilemedi."]
+    return rec, []
+
+
+def toggle_nakit_plan_gerceklesti(
+    session: Session,
+    kalem: NakitPlanKalemleri,
+) -> tuple[bool, list[str]]:
+    """Nakit plan kaleminin gerçekleşti durumunu değiştirir."""
+    kalem.gerceklesti = not bool(kalem.gerceklesti)
+    log_audit(
+        session,
+        modul="KASA_BANKA",
+        islem_turu="GUNCELLEME",
+        belge_kodu=f"NP-{kalem.id}",
+        firma_id=kalem.firma_id,
+        sonraki=f"{kalem.aciklama} -> {'Gerçekleşti' if kalem.gerceklesti else 'Bekliyor'}",
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Nakit plan durumu güncellenemedi."]
+    return True, []
+
+
+def delete_nakit_plan_kalemi(
+    session: Session,
+    kalem: NakitPlanKalemleri,
+) -> tuple[bool, list[str]]:
+    """Nakit plan kalemini siler ve denetim izi yazar."""
+    ozet = f"{kalem.tarih} {kalem.yon} {kalem.tutar} {kalem.para_birimi} • {kalem.aciklama}"
+    belge_kodu = f"NP-{kalem.id}"
+    fid = kalem.firma_id
+    session.delete(kalem)
+    log_audit(
+        session,
+        modul="KASA_BANKA",
+        islem_turu="SILME",
+        belge_kodu=belge_kodu,
+        firma_id=fid,
+        onceki=ozet,
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Nakit plan kalemi silinemedi."]
+    return True, []
+
+
+# ============================================================================
+# PAKET 2A: KDV İADE DOSYALARI CRUD SERVİSLERİ
+# ============================================================================
+
+
+def list_kdv_iade_dosyalari(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+    donem: str = "",
+    tur: str = "",
+    durum: str = "",
+    q: str = "",
+) -> list[KdvIadeDosyalari]:
+    """Aktif firmaya ait KDV iade dosyalarını filtreleyerek listeler."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(KdvIadeDosyalari)
+    if resolved_firma is not None:
+        stmt = stmt.where(KdvIadeDosyalari.firma_id == resolved_firma)
+
+    if donem:
+        stmt = stmt.where(KdvIadeDosyalari.donem == donem.strip())
+    if tur and tur in KDV_IADE_TUR_KODLARI:
+        stmt = stmt.where(KdvIadeDosyalari.tur == tur)
+    if durum and durum in KDV_IADE_DURUM_KODLARI:
+        stmt = stmt.where(KdvIadeDosyalari.durum == durum)
+    clean_q = (q or "").strip()
+    if clean_q:
+        like = f"%{clean_q}%"
+        stmt = stmt.where(
+            or_(
+                KdvIadeDosyalari.donem.ilike(like),
+                KdvIadeDosyalari.aciklama.ilike(like),
+            )
+        )
+
+    stmt = stmt.order_by(KdvIadeDosyalari.donem.desc(), KdvIadeDosyalari.id.desc())
+    return list(session.scalars(stmt).all())
+
+
+def save_kdv_iade_dosyasi(
+    session: Session,
+    form: dict[str, Any],
+    *,
+    dosya: KdvIadeDosyalari | None = None,
+    firma_id: int | None = None,
+) -> tuple[KdvIadeDosyalari | None, list[str]]:
+    """KDV iade dosyasını doğrular ve oluşturur veya günceller."""
+    errors: list[str] = []
+    resolved_firma = (
+        dosya.firma_id
+        if dosya is not None
+        else (firma_id if firma_id is not None else get_active_firma_id())
+    )
+    if resolved_firma is None:
+        errors.append("Aktif firma seçimi bulunamadı.")
+
+    donem_raw = (form.get("donem") or "").strip()
+    donem_val = donem_raw
+    if not donem_raw:
+        errors.append("Dönem alanı zorunludur (YYYY-AA).")
+    else:
+        try:
+            donem_val, _, _ = parse_donem(donem_raw)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    tur = (form.get("tur") or "IHRACAT").strip().upper()
+    if tur not in KDV_IADE_TUR_KODLARI:
+        errors.append("Geçersiz KDV iade türü seçildi.")
+
+    durum = (form.get("durum") or "HAZIRLANIYOR").strip().upper()
+    if durum not in KDV_IADE_DURUM_KODLARI:
+        errors.append("Geçersiz KDV iade durumu seçildi.")
+
+    try:
+        tutar = parse_decimal(form.get("tutar"), default=Decimal("0.00")).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+        if tutar <= Decimal("0.00"):
+            errors.append("İade tutarı sıfırdan büyük olmalıdır.")
+    except ValueError:
+        tutar = Decimal("0.00")
+        errors.append("İade tutarı geçerli bir sayı olmalıdır.")
+
+    basvuru_tarihi: date | None = None
+    basvuru_raw = (form.get("basvuru_tarihi") or "").strip()
+    if basvuru_raw:
+        try:
+            basvuru_tarihi = date.fromisoformat(basvuru_raw)
+        except ValueError:
+            errors.append("Başvuru tarihi geçerli bir tarih olmalıdır.")
+
+    odeme_tarihi: date | None = None
+    odeme_raw = (form.get("odeme_tarihi") or "").strip()
+    if odeme_raw:
+        try:
+            odeme_tarihi = date.fromisoformat(odeme_raw)
+        except ValueError:
+            errors.append("Ödeme tarihi geçerli bir tarih olmalıdır.")
+
+    if basvuru_tarihi and odeme_tarihi and odeme_tarihi < basvuru_tarihi:
+        errors.append("Ödeme tarihi, başvuru tarihinden önce olamaz.")
+
+    aciklama = (form.get("aciklama") or "").strip() or None
+
+    if errors:
+        return None, errors
+
+    is_new = dosya is None
+    if is_new:
+        rec = KdvIadeDosyalari(
+            firma_id=int(resolved_firma),
+            donem=donem_val,
+            tur=tur,
+            tutar=tutar,
+            durum=durum,
+            basvuru_tarihi=basvuru_tarihi,
+            odeme_tarihi=odeme_tarihi,
+            aciklama=aciklama,
+        )
+        session.add(rec)
+    else:
+        rec = dosya
+        rec.donem = donem_val
+        rec.tur = tur
+        rec.tutar = tutar
+        rec.durum = durum
+        rec.basvuru_tarihi = basvuru_tarihi
+        rec.odeme_tarihi = odeme_tarihi
+        rec.aciklama = aciklama
+
+    session.flush()
+    log_audit(
+        session,
+        modul="KASA_BANKA",
+        islem_turu="OLUSTURMA" if is_new else "GUNCELLEME",
+        belge_kodu=f"KDV-{rec.donem}-{rec.id}",
+        firma_id=rec.firma_id,
+        sonraki=f"{rec.donem} {rec.tur} {rec.tutar} TRY ({rec.durum})",
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return None, [err or "KDV iade dosyası kaydedilemedi."]
+    return rec, []
+
+
+def delete_kdv_iade_dosyasi(
+    session: Session,
+    dosya: KdvIadeDosyalari,
+) -> tuple[bool, list[str]]:
+    """KDV iade dosyasını siler ve denetim izi yazar."""
+    ozet = f"{dosya.donem} {dosya.tur} {dosya.tutar} TRY ({dosya.durum})"
+    belge_kodu = f"KDV-{dosya.donem}-{dosya.id}"
+    fid = dosya.firma_id
+    session.delete(dosya)
+    log_audit(
+        session,
+        modul="KASA_BANKA",
+        islem_turu="SILME",
+        belge_kodu=belge_kodu,
+        firma_id=fid,
+        onceki=ozet,
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "KDV iade dosyası silinemedi."]
+    return True, []

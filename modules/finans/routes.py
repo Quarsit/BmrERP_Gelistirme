@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from flask import Blueprint, abort, redirect, render_template, request, url_for
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
 
 from core.accounting import get_invoice_paid_amount
 from core.auth import (
@@ -17,7 +17,18 @@ from core.auth import (
 from core.cashflow import HORIZON_OPTIONS, build_cashflow_projection
 from core.database import get_db
 from core.inventory import get_sales_invoice_snapshot
-from core.models import PARA_BIRIMLERI, KasaBankaHareketleri
+from core.kdv import calculate_monthly_kdv_summary, parse_donem, serialize_kdv_summary_json
+from core.models import (
+    KDV_IADE_DURUMLARI,
+    KDV_IADE_TURLERI,
+    NAKIT_PLAN_YONLERI,
+    PARA_BIRIMLERI,
+    SABIT_GIDER_KATEGORILERI,
+    KasaBankaHareketleri,
+    KdvIadeDosyalari,
+    NakitPlanKalemleri,
+    SabitGiderler,
+)
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
 from core.utils import flash_error, flash_success, format_tr_date, format_tr_number
 from modules.finans import services
@@ -361,3 +372,340 @@ def nakit_akisi_export():
         filter_summary=filter_summary,
         orientation="landscape",
     )
+
+
+# ============================================================================
+# PAKET 2A: SABİT GİDERLER (/finans/sabit-giderler)
+# ============================================================================
+
+
+@finans_bp.route("/sabit-giderler", methods=["GET", "POST"])
+@require_permission("finans", "okuma")
+def sabit_giderler_list():
+    db = get_db()
+    firma_id = get_active_firma_id()
+
+    if request.method == "POST":
+        return sabit_gider_create()
+
+    filters = {
+        "q": request.args.get("q", "").strip(),
+        "kategori": request.args.get("kategori", "").strip().upper(),
+        "durum": request.args.get("durum", "").strip().upper(),
+        "para_birimi": request.args.get("para_birimi", "").strip().upper(),
+    }
+    items = services.list_sabit_giderler(db, firma_id=firma_id, **filters)
+    summary = services.summarize_sabit_giderler(items)
+    edit_id_raw = request.args.get("duzenle", "").strip()
+    edit_item = None
+    if edit_id_raw.isdigit():
+        cand = db.get(SabitGiderler, int(edit_id_raw))
+        if cand is not None and verify_record_company(cand):
+            edit_item = cand
+
+    return render_template(
+        "finans/sabit_giderler.html",
+        items=items,
+        summary=summary,
+        filters=filters,
+        edit_item=edit_item,
+        kategoriler=SABIT_GIDER_KATEGORILERI,
+        para_birimleri=PARA_BIRIMLERI,
+    )
+
+
+@finans_bp.route("/sabit-giderler/yeni", methods=["POST"])
+@require_permission("finans", "yazma")
+def sabit_gider_create():
+    db = get_db()
+    firma_id = get_active_firma_id()
+    rec, errors = services.save_sabit_gider(db, request.form.to_dict(), firma_id=firma_id)
+    if not errors and rec is not None:
+        flash_success(
+            f"Sabit gider eklendi: {rec.ad} ({format_tr_number(rec.tutar, 2)} {rec.para_birimi}, her ayın {rec.odeme_gunu}. günü)."
+        )
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("finans.sabit_giderler_list"))
+
+
+@finans_bp.route("/sabit-giderler/<int:gider_id>/guncelle", methods=["POST"])
+@require_permission("finans", "yazma")
+def sabit_gider_update(gider_id: int):
+    db = get_db()
+    rec = db.get(SabitGiderler, gider_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    updated, errors = services.save_sabit_gider(db, request.form.to_dict(), gider=rec)
+    if not errors and updated is not None:
+        flash_success(f"Sabit gider güncellendi: {updated.ad}.")
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("finans.sabit_giderler_list"))
+
+
+@finans_bp.route("/sabit-giderler/<int:gider_id>/durum", methods=["POST"])
+@require_permission("finans", "yazma")
+def sabit_gider_toggle(gider_id: int):
+    db = get_db()
+    rec = db.get(SabitGiderler, gider_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    ok, errors = services.toggle_sabit_gider_aktif(db, rec)
+    if ok:
+        flash_success(f"'{rec.ad}' durumu {'Aktif' if rec.aktif else 'Pasif'} olarak güncellendi.")
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("finans.sabit_giderler_list"))
+
+
+@finans_bp.route("/sabit-giderler/<int:gider_id>/sil", methods=["POST"])
+@require_permission("finans", "yazma")
+def sabit_gider_delete(gider_id: int):
+    db = get_db()
+    rec = db.get(SabitGiderler, gider_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    ad = rec.ad
+    ok, errors = services.delete_sabit_gider(db, rec)
+    if ok:
+        flash_success(f"Sabit gider silindi: {ad}.")
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("finans.sabit_giderler_list"))
+
+
+# ============================================================================
+# PAKET 2A: MANUEL NAKİT PLAN KALEMLERİ (/finans/nakit-plan)
+# ============================================================================
+
+
+@finans_bp.route("/nakit-plan", methods=["GET", "POST"])
+@require_permission("finans", "okuma")
+def nakit_plan_list():
+    db = get_db()
+    firma_id = get_active_firma_id()
+
+    if request.method == "POST":
+        return nakit_plan_create()
+
+    filters = {
+        "q": request.args.get("q", "").strip(),
+        "yon": request.args.get("yon", "").strip().upper(),
+        "durum": request.args.get("durum", "").strip().upper(),
+        "para_birimi": request.args.get("para_birimi", "").strip().upper(),
+        "baslangic": request.args.get("baslangic", "").strip(),
+        "bitis": request.args.get("bitis", "").strip(),
+    }
+    items = services.list_nakit_plan_kalemleri(db, firma_id=firma_id, **filters)
+    summary = services.summarize_nakit_plan_kalemleri(items)
+    edit_id_raw = request.args.get("duzenle", "").strip()
+    edit_item = None
+    if edit_id_raw.isdigit():
+        cand = db.get(NakitPlanKalemleri, int(edit_id_raw))
+        if cand is not None and verify_record_company(cand):
+            edit_item = cand
+
+    return render_template(
+        "finans/nakit_plan.html",
+        items=items,
+        summary=summary,
+        filters=filters,
+        edit_item=edit_item,
+        yonler=NAKIT_PLAN_YONLERI,
+        para_birimleri=PARA_BIRIMLERI,
+        today_iso=date.today().isoformat(),
+    )
+
+
+@finans_bp.route("/nakit-plan/yeni", methods=["POST"])
+@require_permission("finans", "yazma")
+def nakit_plan_create():
+    db = get_db()
+    firma_id = get_active_firma_id()
+    rec, errors = services.save_nakit_plan_kalemi(db, request.form.to_dict(), firma_id=firma_id)
+    if not errors and rec is not None:
+        flash_success(
+            f"Nakit plan kalemi eklendi: {format_tr_date(rec.tarih)} • {format_tr_number(rec.tutar, 2)} {rec.para_birimi}."
+        )
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("finans.nakit_plan_list"))
+
+
+@finans_bp.route("/nakit-plan/<int:kalem_id>/guncelle", methods=["POST"])
+@require_permission("finans", "yazma")
+def nakit_plan_update(kalem_id: int):
+    db = get_db()
+    rec = db.get(NakitPlanKalemleri, kalem_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    updated, errors = services.save_nakit_plan_kalemi(db, request.form.to_dict(), kalem=rec)
+    if not errors and updated is not None:
+        flash_success("Nakit plan kalemi güncellendi.")
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("finans.nakit_plan_list"))
+
+
+@finans_bp.route("/nakit-plan/<int:kalem_id>/gerceklesti", methods=["POST"])
+@require_permission("finans", "yazma")
+def nakit_plan_toggle(kalem_id: int):
+    db = get_db()
+    rec = db.get(NakitPlanKalemleri, kalem_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    ok, errors = services.toggle_nakit_plan_gerceklesti(db, rec)
+    if ok:
+        durum_lbl = "Gerçekleşti" if rec.gerceklesti else "Bekliyor"
+        flash_success(f"Nakit plan kalemi '{durum_lbl}' olarak işaretlendi.")
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("finans.nakit_plan_list"))
+
+
+@finans_bp.route("/nakit-plan/<int:kalem_id>/sil", methods=["POST"])
+@require_permission("finans", "yazma")
+def nakit_plan_delete(kalem_id: int):
+    db = get_db()
+    rec = db.get(NakitPlanKalemleri, kalem_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    ok, errors = services.delete_nakit_plan_kalemi(db, rec)
+    if ok:
+        flash_success("Nakit plan kalemi silindi.")
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("finans.nakit_plan_list"))
+
+
+# ============================================================================
+# PAKET 2A: KDV İADE DOSYALARI (/kdv-iade) & AYLIK KDV ÖZETİ (/api/kdv-ozet)
+# ============================================================================
+
+kdv_iade_bp = Blueprint(
+    "kdv_iade",
+    __name__,
+    template_folder="templates",
+)
+
+
+@kdv_iade_bp.route("/kdv-iade", methods=["GET", "POST"])
+@require_permission("finans", "okuma")
+def kdv_iade_list():
+    db = get_db()
+    firma_id = get_active_firma_id()
+
+    if request.method == "POST":
+        return kdv_iade_create()
+
+    raw_donem = request.args.get("donem", "").strip()
+    try:
+        active_donem, _, _ = parse_donem(raw_donem or None)
+    except ValueError:
+        flash_error("Geçersiz dönem formatı; geçerli ay gösteriliyor (YYYY-AA).")
+        active_donem, _, _ = parse_donem(None)
+
+    filters = {
+        "donem": raw_donem,
+        "tur": request.args.get("tur", "").strip().upper(),
+        "durum": request.args.get("durum", "").strip().upper(),
+        "q": request.args.get("q", "").strip(),
+    }
+    kdv_ozet = calculate_monthly_kdv_summary(db, firma_id=firma_id, donem=active_donem)
+    dosyalar = services.list_kdv_iade_dosyalari(db, firma_id=firma_id, **filters)
+
+    edit_id_raw = request.args.get("duzenle", "").strip()
+    edit_item = None
+    if edit_id_raw.isdigit():
+        cand = db.get(KdvIadeDosyalari, int(edit_id_raw))
+        if cand is not None and verify_record_company(cand):
+            edit_item = cand
+
+    return render_template(
+        "finans/kdv_iade.html",
+        active_donem=active_donem,
+        kdv_ozet=kdv_ozet,
+        dosyalar=dosyalar,
+        filters=filters,
+        edit_item=edit_item,
+        iade_turleri=KDV_IADE_TURLERI,
+        iade_durumlari=KDV_IADE_DURUMLARI,
+    )
+
+
+@kdv_iade_bp.route("/kdv-iade/yeni", methods=["POST"])
+@require_permission("finans", "yazma")
+def kdv_iade_create():
+    db = get_db()
+    firma_id = get_active_firma_id()
+    form_data = request.form.to_dict()
+    rec, errors = services.save_kdv_iade_dosyasi(db, form_data, firma_id=firma_id)
+    if not errors and rec is not None:
+        flash_success(
+            f"KDV iade dosyası oluşturuldu: {rec.donem} • {rec.tur_etiketi} ({format_tr_number(rec.tutar, 2)} TRY)."
+        )
+        return redirect(url_for("kdv_iade.kdv_iade_list", donem=rec.donem))
+    for err in errors:
+        flash_error(err)
+    return redirect(url_for("kdv_iade.kdv_iade_list", donem=form_data.get("donem") or None))
+
+
+@kdv_iade_bp.route("/kdv-iade/<int:dosya_id>/guncelle", methods=["POST"])
+@require_permission("finans", "yazma")
+def kdv_iade_update(dosya_id: int):
+    db = get_db()
+    rec = db.get(KdvIadeDosyalari, dosya_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    form_data = request.form.to_dict()
+    updated, errors = services.save_kdv_iade_dosyasi(db, form_data, dosya=rec)
+    if not errors and updated is not None:
+        flash_success(f"KDV iade dosyası güncellendi ({updated.donem} • {updated.durum_etiketi}).")
+        return redirect(url_for("kdv_iade.kdv_iade_list", donem=updated.donem))
+    for err in errors:
+        flash_error(err)
+    return redirect(url_for("kdv_iade.kdv_iade_list", donem=rec.donem))
+
+
+@kdv_iade_bp.route("/kdv-iade/<int:dosya_id>/sil", methods=["POST"])
+@require_permission("finans", "yazma")
+def kdv_iade_delete(dosya_id: int):
+    db = get_db()
+    rec = db.get(KdvIadeDosyalari, dosya_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    donem = rec.donem
+    ok, errors = services.delete_kdv_iade_dosyasi(db, rec)
+    if ok:
+        flash_success(f"KDV iade dosyası silindi ({donem}).")
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("kdv_iade.kdv_iade_list", donem=donem))
+
+
+@kdv_iade_bp.route("/api/kdv-ozet", methods=["GET"])
+@require_permission("finans", "okuma")
+def api_kdv_ozet():
+    """Seçili dönem için salt-okunur Aylık KDV Özeti JSON API ucu (?donem=YYYY-AA)."""
+    db = get_db()
+    firma_id = get_active_firma_id()
+    raw_donem = request.args.get("donem", "").strip()
+    try:
+        summary = calculate_monthly_kdv_summary(
+            db,
+            firma_id=firma_id,
+            donem=raw_donem or None,
+        )
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify(serialize_kdv_summary_json(summary))
