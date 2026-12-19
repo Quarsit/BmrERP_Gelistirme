@@ -339,6 +339,8 @@ def _upgrade_existing_postgres_schema() -> None:
         "ALTER TABLE faturalar ADD COLUMN IF NOT EXISTS varis_limani VARCHAR(120)",
         "ALTER TABLE fatura_kalemleri ADD COLUMN IF NOT EXISTS gtip_kodu VARCHAR(32)",
         "ALTER TABLE sevkiyatlar ADD COLUMN IF NOT EXISTS gtip_kodu VARCHAR(32)",
+        # Güvenlik sertleştirme: Oturum sürüm takibi (şifre/rol değişikliğinde eski oturumları düşürme)
+        "ALTER TABLE kullanicilar ADD COLUMN IF NOT EXISTS oturum_surum INTEGER NOT NULL DEFAULT 1",
     ]
     with engine.begin() as conn:
         for stmt in ddl_statements:

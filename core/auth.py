@@ -438,8 +438,30 @@ def init_app_auth(app: Flask) -> None:
         if user is None or not user.aktif:
             session.pop("user_id", None)
             session.pop("aktif_firma_id", None)
+            session.pop("oturum_surum", None)
             next_url = request.full_path if request.query_string else request.path
             return redirect(url_for("auth.login", next=next_url))
+
+        db_session_ver = int(getattr(user, "oturum_surum", 1) or 1)
+        sess_ver = session.get("oturum_surum")
+        ver_mismatch = False
+        if sess_ver is None:
+            if not current_app.config.get("TESTING"):
+                ver_mismatch = True
+        else:
+            try:
+                if int(sess_ver) != db_session_ver:
+                    ver_mismatch = True
+            except (TypeError, ValueError):
+                ver_mismatch = True
+
+        if ver_mismatch:
+            session.clear()
+            flash_error(
+                "Hesap bilgileriniz veya yetkileriniz güncellendiği için oturumunuz sonlandırıldı. "
+                "Lütfen yeniden giriş yapınız."
+            )
+            return redirect(url_for("auth.login"))
 
         g.current_user = user
         authorized_firmalar = get_user_authorized_firmalar(db, user)

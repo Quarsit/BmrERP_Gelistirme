@@ -91,6 +91,7 @@ def change_user_password(
         return errors
 
     user.set_password(new_password)
+    user.oturum_surum = int(getattr(user, "oturum_surum", 1) or 1) + 1
     ok, err = safe_commit(session)
     if not ok:
         return [err or "Şifre güncellenemedi."]
@@ -272,6 +273,11 @@ def validate_and_save_kullanici(
         return None, errors
 
     is_new_user = instance is None
+    prev_aktif = instance.aktif if instance is not None else True
+    prev_sysadmin = instance.sistem_yoneticisi if instance is not None else False
+    prev_birim = instance.birim if instance is not None else None
+    prev_hublar = instance.izinli_hublar if instance is not None else None
+    prev_kartlar = instance.izinli_kartlar if instance is not None else None
     if instance is None:
         instance = Kullanicilar(sifre_hash="")
         session.add(instance)
@@ -296,6 +302,7 @@ def validate_and_save_kullanici(
 
     session.flush()
 
+    roles_changed = False
     # Firma erişimleri ve alt kartlardan türetilen backend modül yetkilerini otomatik senkronize et
     if yetkili_firma_ids is not None or izinli_kartlar is not None:
         effective_cards = (
@@ -323,6 +330,7 @@ def validate_and_save_kullanici(
             ).all()
         )
         existing_by_firma = {y.firma_id: y for y in existing_rows}
+        prev_role_snapshot = {y.firma_id: (y.rol_adi, y.yetkiler_json) for y in existing_rows}
 
         if yetkili_firma_ids is not None:
             valid_firma_ids = set(
@@ -336,6 +344,7 @@ def validate_and_save_kullanici(
             for fid, row in list(existing_by_firma.items()):
                 if fid not in valid_firma_ids:
                     session.delete(row)
+                    roles_changed = True
             # Seçilen firmalara yetki ekle/güncelle
             for fid in sorted(valid_firma_ids):
                 row = existing_by_firma.get(fid)
@@ -346,14 +355,30 @@ def validate_and_save_kullanici(
                         rol_adi=synced_role,
                     )
                     session.add(row)
+                    roles_changed = True
                 else:
                     row.rol_adi = synced_role
                 row.set_yetkiler(derived_perms)
+                if prev_role_snapshot.get(fid) != (row.rol_adi, row.yetkiler_json):
+                    roles_changed = True
         else:
             # Sadece kartlar güncellendiyse mevcut firma satırlarını senkronize et
             for row in existing_rows:
                 row.rol_adi = synced_role
                 row.set_yetkiler(derived_perms)
+                if prev_role_snapshot.get(row.firma_id) != (row.rol_adi, row.yetkiler_json):
+                    roles_changed = True
+
+    if not is_new_user and (
+        bool(sifre)
+        or (prev_aktif and not instance.aktif)
+        or (prev_sysadmin != instance.sistem_yoneticisi)
+        or (prev_birim != instance.birim)
+        or (prev_hublar != instance.izinli_hublar)
+        or (prev_kartlar != instance.izinli_kartlar)
+        or roles_changed
+    ):
+        instance.oturum_surum = int(getattr(instance, "oturum_surum", 1) or 1) + 1
 
     log_audit(
         session,
@@ -428,6 +453,7 @@ def save_kullanici_firma_yetki(
         yazma = is_checked(form.get(f"perm_{mod_key}_yazma"))
         matrix[mod_key] = {"okuma": okuma or yazma, "yazma": yazma}
     yetki.set_yetkiler(matrix)
+    kullanici.oturum_surum = int(getattr(kullanici, "oturum_surum", 1) or 1) + 1
     log_audit(
         session,
         modul="GUVENLIK",
@@ -453,5 +479,8 @@ def delete_kullanici_firma_yetki(
     yetki = session.get(KullaniciFirmaYetkileri, yetki_id)
     if yetki is None or yetki.kullanici_id != kullanici_id:
         return False, "Yetki kaydı bulunamadı."
+    kullanici = session.get(Kullanicilar, kullanici_id)
+    if kullanici is not None:
+        kullanici.oturum_surum = int(getattr(kullanici, "oturum_surum", 1) or 1) + 1
     session.delete(yetki)
     return safe_commit(session)

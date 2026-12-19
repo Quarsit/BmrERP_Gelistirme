@@ -34,6 +34,7 @@ from core.navigation import (
     resolve_parent_hub,
 )
 from core.registry import module_registry
+from core.security import init_app_security
 from core.tcmb import TCMB_START_DATE, start_background_tcmb_sync, sync_tcmb_rates
 from core.utils import register_template_filters
 from modules import register_all_modules
@@ -48,9 +49,16 @@ def create_app() -> Flask:
     )
     app.config["SECRET_KEY"] = Config.SECRET_KEY
     app.config["DEBUG"] = Config.DEBUG
+    app.config["ENV"] = Config.ENV
+    app.config["SESSION_COOKIE_HTTPONLY"] = Config.SESSION_COOKIE_HTTPONLY
+    app.config["SESSION_COOKIE_SAMESITE"] = Config.SESSION_COOKIE_SAMESITE
+    app.config["SESSION_COOKIE_SECURE"] = Config.SESSION_COOKIE_SECURE
+    app.config["PERMANENT_SESSION_LIFETIME"] = Config.PERMANENT_SESSION_LIFETIME
+    app.config["MAX_CONTENT_LENGTH"] = Config.MAX_CONTENT_LENGTH
 
-    # Veritabanı oturum yaşam döngüsü, kimlik doğrulama ve Jinja TR formatlama filtreleri
+    # Veritabanı oturum yaşam döngüsü, güvenlik katmanı, kimlik doğrulama ve Jinja TR formatlama filtreleri
     init_app_db(app)
+    init_app_security(app)
     init_app_auth(app)
     register_template_filters(app)
 

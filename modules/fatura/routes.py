@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -101,9 +100,7 @@ def _build_stock_picker_context(
         "initial_sellable_lots": stock_payload["lots"],
         "initial_stock_facets": stock_payload["facets"],
         "banka_hesaplari": banka_hesaplari,
-        "banka_hesaplari_json": json.dumps(
-            [b.to_bank_details_dict() for b in banka_hesaplari], ensure_ascii=False
-        ),
+        "banka_hesaplari_json": [b.to_bank_details_dict() for b in banka_hesaplari],
         "pol_limanlar": list_active_limanlar(db, yukleme_only=True),
         "pod_limanlar": list_active_limanlar(db, bosaltma_only=True),
         "gtip_kodlari": list_active_gtip_kodlari(db),

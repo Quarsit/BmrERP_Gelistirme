@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+
+def _parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 class Config:
@@ -18,15 +26,27 @@ class Config:
     APP_SUBTITLE: str = "Kurumsal Kaynak Planlama"
     APP_VERSION: str = "0.1.0"
 
-    SECRET_KEY: str = os.getenv("FLASK_SECRET_KEY", "mermer-erp-dev-secret-change-in-production")
+    DEFAULT_SECRET_KEY: str = "mermer-erp-dev-secret-change-in-production"
+    SECRET_KEY: str = os.getenv("FLASK_SECRET_KEY", DEFAULT_SECRET_KEY)
     DATABASE_URL: str = os.getenv(
         "DATABASE_URL",
         "postgresql+psycopg://postgres:postgres@localhost:5432/mermer_erp",
     )
 
-    DEBUG: bool = os.getenv("FLASK_DEBUG", "0").strip().lower() in {"1", "true", "yes", "on"}
+    DEBUG: bool = _parse_bool_env("FLASK_DEBUG", False)
+    ENV: str = (os.getenv("FLASK_ENV") or os.getenv("ENV") or ("development" if DEBUG else "development")).strip().lower()
     HOST: str = os.getenv("FLASK_HOST", "127.0.0.1")
     PORT: int = int(os.getenv("FLASK_PORT", "5000"))
+
+    # Güvenli Oturum Çerezi (Session Cookie) ve İstek Boyut Limiti
+    SESSION_COOKIE_HTTPONLY: bool = True
+    SESSION_COOKIE_SAMESITE: str = "Lax"
+    SESSION_COOKIE_SECURE: bool = _parse_bool_env(
+        "SESSION_COOKIE_SECURE",
+        default=(not DEBUG and ENV == "production"),
+    )
+    PERMANENT_SESSION_LIFETIME: timedelta = timedelta(hours=12)
+    MAX_CONTENT_LENGTH: int = 20 * 1024 * 1024  # 20 MB
 
     SQLALCHEMY_ECHO: bool = os.getenv("SQLALCHEMY_ECHO", "0").strip().lower() in {"1", "true", "yes"}
     UPLOAD_DIR: Path = Path(os.getenv("MERMER_UPLOAD_DIR", str(BASE_DIR / "uploads" / "belgeler")))

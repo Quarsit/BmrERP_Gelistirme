@@ -305,9 +305,7 @@ def _build_form_context(
     banka_hesaplari = list_active_bank_accounts(
         db, firma_id, preferred_currency=form_data.get("para_birimi", "USD")
     )
-    banka_hesaplari_json = json.dumps(
-        [b.to_bank_details_dict() for b in banka_hesaplari], ensure_ascii=False
-    )
+    banka_hesaplari_json = [b.to_bank_details_dict() for b in banka_hesaplari]
 
     sel_cari_id = (
         int(form_data["cari_id"])
@@ -337,7 +335,7 @@ def _build_form_context(
         "tas_cinsleri": list_active_tas_cinsleri(db),
         "yuzey_islemleri": list_active_yuzey_islemleri(db),
         "reservable_lots": reservable_lots,
-        "reservable_plakalar_json": json.dumps(plaka_pool, ensure_ascii=False),
+        "reservable_plakalar_json": plaka_pool,
         "plaka_facets": plaka_facet_res["facets"],
         "plaka_total_count": plaka_facet_res["count"],
         "banka_hesaplari": banka_hesaplari,

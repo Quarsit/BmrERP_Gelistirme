@@ -89,7 +89,7 @@
 </section>
 
 {% if show_matrix_form %}
-  <script id="rolePresetsJson" type="application/json">{{ role_presets_json|safe }}</script>
+  <script id="rolePresetsJson" type="application/json">{{ (role_presets_json or {})|tojson }}</script>
 
   <form method="post" action="{{ url_for('auth.kullanici_yetkiler', user_id=hedef_user.id) }}" novalidate>
     <section class="fiori-card fiori-object-section fiori-section-highlight">

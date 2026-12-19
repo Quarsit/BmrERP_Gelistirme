@@ -14,9 +14,13 @@
     </div>
     <p class="fiori-empty-title" style="font-size: 1.25rem;">403 &mdash; Yetkisiz Erişim</p>
     <p class="fiori-empty-desc">
-      Aktif firma kapsamında bu modül veya işlem için gerekli
-      <strong>{{ 'yazma/düzenleme' if required_action == 'yazma' else 'görüntüleme' }}</strong>
-      yetkisine sahip değilsiniz.
+      {% if error_message %}
+        {{ error_message }}
+      {% else %}
+        Aktif firma kapsamında bu modül veya işlem için gerekli
+        <strong>{{ 'yazma/düzenleme' if required_action == 'yazma' else 'görüntüleme' }}</strong>
+        yetkisine sahip değilsiniz.
+      {% endif %}
     </p>
     <div style="display:flex; justify-content:center; gap:0.6rem; flex-wrap:wrap;">
       <a href="{{ url_for('launchpad.index') }}" class="fiori-btn fiori-btn--emphasized">Ana Sayfaya Dön</a>

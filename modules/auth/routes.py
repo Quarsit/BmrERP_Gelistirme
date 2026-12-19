@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
-
-from flask import Blueprint, abort, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy import select
 
 from core.auth import (
@@ -30,6 +28,7 @@ from core.navigation import (
     HUB_SPECS,
     build_default_hub_card_permissions,
 )
+from core.security import login_attempt_tracker, rotate_csrf_token
 from core.smtp_guvenlik import SmtpKeyMissingError
 from core.utils import flash_error, flash_info, flash_success, generate_next_code
 from modules.auth import services
@@ -55,8 +54,32 @@ def login():
         db = get_db()
         username = request.form.get("kullanici_adi", "")
         password = request.form.get("sifre", "")
+        client_ip = request.remote_addr or "unknown"
+        max_attempts = current_app.config.get("LOGIN_MAX_ATTEMPTS")
+        lockout_seconds = current_app.config.get("LOGIN_LOCKOUT_SECONDS")
+
+        is_locked, remaining_sec = login_attempt_tracker.is_locked(client_ip, username)
+        if is_locked:
+            remaining_min = max(1, (remaining_sec + 59) // 60)
+            flash_error(
+                f"Çok fazla başarısız giriş denemesi. Lütfen {remaining_min} dakika sonra tekrar deneyiniz."
+            )
+            return render_template("auth/login.html", kullanici_adi=username), 429
+
         user, err = services.authenticate_user(db, username, password)
         if err or user is None:
+            locked_now, remaining_sec = login_attempt_tracker.record_failure(
+                client_ip,
+                username,
+                max_attempts=max_attempts,
+                lockout_seconds=lockout_seconds,
+            )
+            if locked_now:
+                remaining_min = max(1, (remaining_sec + 59) // 60)
+                flash_error(
+                    f"Çok fazla başarısız giriş denemesi. Hesap girişi {remaining_min} dakika süreyle geçici olarak kilitlendi."
+                )
+                return render_template("auth/login.html", kullanici_adi=username), 429
             flash_error(err or "Giriş başarısız.")
             return render_template("auth/login.html", kullanici_adi=username), 401
 
@@ -65,8 +88,12 @@ def login():
             flash_error("Hesabınıza atanmış aktif bir firma bulunmuyor. Sistem yöneticisine başvurunuz.")
             return render_template("auth/login.html", kullanici_adi=username), 403
 
+        login_attempt_tracker.reset(client_ip, username)
         session.clear()
+        session.permanent = True
         session["user_id"] = user.id
+        session["oturum_surum"] = int(getattr(user, "oturum_surum", 1) or 1)
+        rotate_csrf_token()
         # Yetkili firma sayısı 1 olsa bile her girişte zorunlu Firma Seçimi ekranına yönlendir
         return redirect(url_for("auth.firma_sec"))
 
@@ -157,6 +184,7 @@ def sifre_degistir():
             confirm_password=request.form.get("yeni_sifre_tekrar", ""),
         )
         if not errors:
+            session["oturum_surum"] = int(getattr(user, "oturum_surum", 1) or 1)
             flash_success("Şifreniz başarıyla güncellendi.")
             return redirect(url_for("launchpad.index"))
         for err in errors:
@@ -379,10 +407,7 @@ def _build_kullanici_rbac_form_context(
         "card_catalog": CARD_CATALOG,
         "selected_hubs": set(selected_hubs),
         "selected_cards": set(selected_cards),
-        "birim_presets_json": json.dumps(
-            {"birimler": birim_presets, "roller": rol_presets},
-            ensure_ascii=False,
-        ),
+        "birim_presets_json": {"birimler": birim_presets, "roller": rol_presets},
     }
 
 

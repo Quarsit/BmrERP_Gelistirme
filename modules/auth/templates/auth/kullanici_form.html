@@ -32,7 +32,7 @@
 
 <form method="post" novalidate class="fiori-compact">
   <input type="hidden" name="hub_matrix_submitted" value="1">
-  <script id="rbacPresetsJson" type="application/json">{{ birim_presets_json|safe }}</script>
+  <script id="rbacPresetsJson" type="application/json">{{ birim_presets_json|tojson }}</script>
 
   <section class="fiori-card fiori-object-section">
     <h2 class="fiori-section-heading">1. Kullanıcı Kimlik, Birim &amp; Firma Erişimi</h2>

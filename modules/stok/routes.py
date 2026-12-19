@@ -1722,7 +1722,6 @@ def hareket_create():
     )
     can_see_cost = can_view_stock_cost()
     lot_pool = _build_movement_lot_pool(lotlar, include_cost=can_see_cost)
-    lot_pool_json = json.dumps(lot_pool, ensure_ascii=False)
     suggested_belge_no = services.generate_next_hareket_belge_no(
         db,
         hareket_tipi="Depolar Arası Transfer",
@@ -1762,8 +1761,8 @@ def hareket_create():
                 tas_cinsleri=tas_cinsleri,
                 stok_kategorileri=STOK_KATEGORILERI,
                 hareket_tipleri=HAREKET_TIPLERI,
-                lot_pool_json=lot_pool_json,
-                initial_basket_json=json.dumps(bulk_items, ensure_ascii=False),
+                lot_pool_json=lot_pool,
+                initial_basket_json=bulk_items,
                 suggested_belge_no=suggested_belge_no,
                 can_see_cost=can_see_cost,
             )
@@ -1789,8 +1788,8 @@ def hareket_create():
             tas_cinsleri=tas_cinsleri,
             stok_kategorileri=STOK_KATEGORILERI,
             hareket_tipleri=HAREKET_TIPLERI,
-            lot_pool_json=lot_pool_json,
-            initial_basket_json="[]",
+            lot_pool_json=lot_pool,
+            initial_basket_json=[],
             suggested_belge_no=suggested_belge_no,
             can_see_cost=can_see_cost,
         )
@@ -1826,8 +1825,8 @@ def hareket_create():
         tas_cinsleri=tas_cinsleri,
         stok_kategorileri=STOK_KATEGORILERI,
         hareket_tipleri=HAREKET_TIPLERI,
-        lot_pool_json=lot_pool_json,
-        initial_basket_json=json.dumps(initial_basket, ensure_ascii=False),
+        lot_pool_json=lot_pool,
+        initial_basket_json=initial_basket,
         suggested_belge_no=suggested_belge_no,
         can_see_cost=can_see_cost,
     )

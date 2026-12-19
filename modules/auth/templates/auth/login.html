@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>Giriş Yap — MermerERP</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,6 +24,7 @@
       {% include 'partials/_flash_messages.html' %}
 
       <form method="post" action="{{ url_for('auth.login', next=request.args.get('next', '')) }}" class="fiori-login-form" novalidate>
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
         <div class="fiori-field">
           <label class="fiori-label" for="kullanici_adi">Kullanıcı Adı veya E-posta <span class="req">*</span></label>
           <input

@@ -470,6 +470,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<script id="faturaBankalarJson" type="application/json">{{ banka_hesaplari_json|safe }}</script>
+<script id="faturaBankalarJson" type="application/json">{{ banka_hesaplari_json|tojson }}</script>
 <script src="{{ url_for('fatura.static', filename='fatura/fatura_stock_picker.js') }}"></script>
 {% endblock %}

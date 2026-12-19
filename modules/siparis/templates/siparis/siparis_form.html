@@ -667,8 +667,8 @@
 </template>
 
 <!-- Stoktan Çoklu Tekil Plaka & Bundle Seçim Modalı -->
-<script id="reservablePlakalarJson" type="application/json">{{ reservable_plakalar_json|safe }}</script>
-<script id="siparisBankalarJson" type="application/json">{{ banka_hesaplari_json|safe }}</script>
+<script id="reservablePlakalarJson" type="application/json">{{ reservable_plakalar_json|tojson }}</script>
+<script id="siparisBankalarJson" type="application/json">{{ banka_hesaplari_json|tojson }}</script>
 
 <div
   id="plakaBundleModal"

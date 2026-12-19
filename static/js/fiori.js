@@ -4,6 +4,124 @@
 (function () {
   "use strict";
 
+  // 00. Merkezi CSRF Koruması (fetch, XMLHttpRequest ve POST formları)
+  const CSRF_MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+  function getCsrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? (meta.getAttribute("content") || "").trim() : "";
+  }
+
+  function isSameOriginUrl(url) {
+    if (!url) return true;
+    try {
+      const parsed = new URL(String(url), window.location.href);
+      return parsed.origin === window.location.origin;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function ensureFormCsrfInput(form) {
+    if (!form || form.tagName !== "FORM") return;
+    const method = (form.getAttribute("method") || form.method || "get").trim().toUpperCase();
+    if (!CSRF_MUTATING_METHODS.has(method)) return;
+    const token = getCsrfToken();
+    if (!token) return;
+
+    let input = form.querySelector('input[name="_csrf"]');
+    if (!input) {
+      input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "_csrf";
+      form.appendChild(input);
+    }
+    input.value = token;
+  }
+
+  function syncAllFormsCsrf() {
+    document.querySelectorAll("form").forEach(ensureFormCsrfInput);
+  }
+
+  if (typeof window.fetch === "function") {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = function csrfAwareFetch(input, init) {
+      const token = getCsrfToken();
+      if (token) {
+        const reqMethod = (
+          (init && init.method) ||
+          (input && typeof input === "object" && "method" in input ? input.method : "GET") ||
+          "GET"
+        ).toUpperCase();
+        const reqUrl =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input && typeof input === "object" && "url" in input
+                ? input.url
+                : "";
+
+        if (CSRF_MUTATING_METHODS.has(reqMethod) && isSameOriginUrl(reqUrl)) {
+          const nextInit = Object.assign({}, init || {});
+          const headers = new Headers(
+            nextInit.headers ||
+              (input && typeof input === "object" && "headers" in input ? input.headers : undefined)
+          );
+          if (!headers.has("X-CSRF-Token")) {
+            headers.set("X-CSRF-Token", token);
+          }
+          nextInit.headers = headers;
+          return nativeFetch(input, nextInit);
+        }
+      }
+      return nativeFetch(input, init);
+    };
+  }
+
+  if (typeof window.XMLHttpRequest === "function") {
+    const nativeOpen = window.XMLHttpRequest.prototype.open;
+    const nativeSend = window.XMLHttpRequest.prototype.send;
+
+    window.XMLHttpRequest.prototype.open = function csrfAwareOpen(method, url) {
+      this._csrfMethod = String(method || "GET").toUpperCase();
+      this._csrfUrl = url;
+      return nativeOpen.apply(this, arguments);
+    };
+
+    window.XMLHttpRequest.prototype.send = function csrfAwareSend() {
+      const token = getCsrfToken();
+      if (token && CSRF_MUTATING_METHODS.has(this._csrfMethod) && isSameOriginUrl(this._csrfUrl)) {
+        try {
+          this.setRequestHeader("X-CSRF-Token", token);
+        } catch (_) {
+          // Zaten gönderilmiş veya geçersiz durumda sessizce geç
+        }
+      }
+      return nativeSend.apply(this, arguments);
+    };
+  }
+
+  const nativeFormSubmit = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function csrfAwareSubmit() {
+    ensureFormCsrfInput(this);
+    return nativeFormSubmit.apply(this, arguments);
+  };
+
+  document.addEventListener(
+    "submit",
+    (event) => {
+      ensureFormCsrfInput(event.target);
+    },
+    true
+  );
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", syncAllFormsCsrf);
+  } else {
+    syncAllFormsCsrf();
+  }
+
   // 0. Sistem Geneli Otomatik Türkçe BÜYÜK HARF (e-posta, şifre, URL hariç)
   function shouldAutoUppercase(el) {
     if (!el) return false;
