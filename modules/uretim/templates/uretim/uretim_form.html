@@ -1,0 +1,198 @@
+{% extends 'base.html' %}
+
+{% block title %}Yeni Kesim Emri{% endblock %}
+{% block current_app_label %}Üretim &amp; Fason İmalat{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('uretim.uretim_list') }}">Üretim &amp; Fason İmalat</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Yeni Kesim Emri</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Yeni Blok Kesim / Fason Emri</h1>
+    <p class="fiori-page-subtitle">Kesime girecek bloğu, kesim atölyesini ve hedef plaka özelliklerini belirleyin.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('uretim.uretim_list') }}" class="fiori-btn">&larr; Kesim Emirleri</a>
+  </div>
+</div>
+
+<form method="post" action="{{ url_for('uretim.uretim_create') }}" id="uretimCreateForm" class="fiori-compact">
+  <!-- Bölüm 1: Kaynak Blok & Bağlı Sipariş -->
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Kaynak Blok &amp; Sipariş Bağlantısı</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_kaynak_blok">Kesime Girecek Blok <span class="req">*</span></label>
+        <select id="u_kaynak_blok" name="kaynak_blok_id" class="fiori-select" required>
+          <option value="">— Stoktaki bloğu seçiniz —</option>
+          {% for blk in blocks %}
+            <option
+              value="{{ blk.id }}"
+              data-code="{{ blk.display_code }}"
+              data-cinsi="{{ blk.cinsi or '-' }}"
+              data-depo="{{ blk.depo_adi or '-' }}"
+              data-hacim="{{ blk.computed_hacim_m3|tr_num(3) }}"
+              data-tonaj="{{ blk.tonaj|tr_num(3) if blk.tonaj else '-' }}"
+              data-density="{{ blk.effective_birim_agirlik|tr_num(2) }}"
+              data-olcu="{{ (blk.boy_cm|tr_num(0) ~ '×' ~ blk.yukseklik_cm|tr_num(0) ~ '×' ~ blk.en_cm|tr_num(0) ~ ' cm') if (blk.boy_cm and blk.yukseklik_cm and blk.en_cm) else '-' }}"
+              data-cost="{{ blk.landed_cost_usd|tr_money('USD') if can_see_cost else '' }}"
+              {% if form_data.kaynak_blok_id == (blk.id|string) %}selected{% endif %}
+            >
+              {{ blk.display_code }} — {{ blk.cinsi or 'BLOK' }}
+              ({{ blk.mevcut_miktar|tr_num(3) }} {{ blk.urun_birim or '' }}{% if blk.computed_hacim_m3 %} / {{ blk.computed_hacim_m3|tr_num(3) }} m³{% endif %})
+              [{{ blk.durum }}]
+            </option>
+          {% endfor %}
+        </select>
+        {% if not blocks %}
+          <span class="fiori-help" style="color:var(--fiori-crit-text);">Kesime uygun (Stokta / Rezerve) BLOK kaydı bulunmuyor.</span>
+        {% endif %}
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_siparis_id">Bağlı Kesin Sipariş <span class="muted-cell" style="font-weight:400;">(opsiyonel)</span></label>
+        <select id="u_siparis_id" name="siparis_id" class="fiori-select">
+          <option value="">— Siparişten bağımsız stok üretimi —</option>
+          {% for ord in orders %}
+            <option value="{{ ord.id }}" {% if form_data.siparis_id == (ord.id|string) %}selected{% endif %}>
+              {{ ord.siparis_no }} — {{ ord.cari_unvan or '-' }} [{{ ord.durum }}]
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <!-- Seçili Blok Teknik Özet Kutusu -->
+    <div id="uBlockInfoBar" class="lot-summary-grid" style="display:none; margin-top:0.7rem;">
+      <div class="lot-metric">
+        <span class="lot-metric-label">Blok &amp; Cinsi</span>
+        <span id="uBlkTitle" class="lot-metric-val">-</span>
+        <span id="uBlkDepo" class="lot-metric-sub">-</span>
+      </div>
+      <div class="lot-metric">
+        <span class="lot-metric-label">Ölçü &amp; Hacim</span>
+        <span id="uBlkVol" class="lot-metric-val">-</span>
+        <span id="uBlkDim" class="lot-metric-sub">-</span>
+      </div>
+      <div class="lot-metric">
+        <span class="lot-metric-label">Tonaj &amp; Yoğunluk</span>
+        <span id="uBlkTon" class="lot-metric-val">-</span>
+        <span id="uBlkDensity" class="lot-metric-sub">-</span>
+      </div>
+      {% if can_see_cost %}
+        <div class="lot-metric lot-metric--highlight">
+          <span class="lot-metric-label">Blok Giydirilmiş Maliyeti</span>
+          <span id="uBlkCost" class="lot-metric-val" style="color:var(--fiori-brand);">-</span>
+          <span class="lot-metric-sub">Üretilen plakalara m² oranında aktarılır</span>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- Bölüm 2: Üretim Tipi, Atölye & Hedef Plaka Özellikleri -->
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">2. Kesim Atölyesi &amp; Hedef Plaka Parametreleri</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_tip">Üretim Tipi <span class="req">*</span></label>
+        <select id="u_tip" name="uretim_tipi" class="fiori-select" required>
+          {% for kod, lbl in uretim_tipleri %}
+            <option value="{{ kod }}" {% if form_data.uretim_tipi == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field" id="uFasonCariWrap" style="display:none;">
+        <label class="fiori-label" for="u_fason_cari">Fason Fabrika / Cari <span class="req">*</span></label>
+        <select id="u_fason_cari" name="fason_cari_id" class="fiori-select">
+          <option value="">— Fason fabrika seçiniz —</option>
+          {% for fc in fason_cariler %}
+            <option value="{{ fc.id }}" {% if form_data.fason_cari_id == (fc.id|string) %}selected{% endif %}>
+              {{ fc.unvan }} ({{ fc.cari_kodu }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_depo">Hedef Plaka Deposu <span class="req">*</span></label>
+        <select id="u_depo" name="hedef_depo_id" class="fiori-select" required>
+          <option value="">— Depo seçiniz —</option>
+          {% for dp in depolar %}
+            <option value="{{ dp.id }}" {% if form_data.hedef_depo_id == (dp.id|string) %}selected{% endif %}>
+              {{ dp.depo_kodu }} - {{ dp.depo_adi }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_tarih">Başlangıç Tarihi <span class="req">*</span></label>
+        <input id="u_tarih" name="baslangic_tarihi" type="date" class="fiori-input" value="{{ form_data.baslangic_tarihi }}" required>
+      </div>
+    </div>
+
+    <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.65rem;">
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_kalinlik">Hedef Kalınlık (cm) <span class="req">*</span></label>
+        <input
+          id="u_kalinlik"
+          name="hedef_kalinlik_cm"
+          type="text"
+          inputmode="decimal"
+          class="fiori-input fiori-input--num"
+          value="{{ form_data.hedef_kalinlik_cm }}"
+          placeholder="2,00"
+          required
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_yuzey">Hedef Yüzey İşlemi <span class="req">*</span></label>
+        <select id="u_yuzey" name="hedef_yuzey" class="fiori-select" required>
+          {% for y in yuzeyler %}
+            <option value="{{ y.ad }}" {% if form_data.hedef_yuzey == y.ad %}selected{% endif %}>{{ y.ad }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_baslangic_no">Plaka Başlangıç No</label>
+        <input
+          id="u_baslangic_no"
+          name="baslangic_plaka_no"
+          type="number"
+          min="0"
+          step="1"
+          class="fiori-input fiori-input--num"
+          value="{{ form_data.get('baslangic_plaka_no', '1') }}"
+          placeholder="1"
+        >
+        <span class="fiori-help">0 girilirse -00'dan başlar.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_aciklama">Üretim / Kesim Notu</label>
+        <input id="u_aciklama" name="aciklama" type="text" class="fiori-input" value="{{ form_data.aciklama or '' }}" placeholder="Örn: Katrak kesim, epoksi + file uygulanacak">
+      </div>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('uretim.uretim_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">Kesim Emrini Aç</button>
+  </div>
+</form>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('uretim.static', filename='uretim/uretim.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,800 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Stok Lotu Düzenle' if is_edit else 'Yeni Stok Girişi' }}{% endblock %}
+{% block current_app_label %}Stok & Lot Yönetimi{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('stok.lotlar_list') }}">Stok & Lot Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ lot.lot_no if is_edit else 'Yeni Stok Girişi' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ lot.lot_no if is_edit else 'Yeni Stok Girişi (Kategori Bazlı Akıllı Form)' }}</h1>
+    <p class="fiori-page-subtitle">
+      {% if is_edit %}
+        Mevcut stok lot bilgilerini, ölçüleri, fatura detaylarını ve durumu güncelleyebilirsiniz.
+      {% else %}
+        BLOK, PLAKA veya EBATLI seçerek ilgili ölçü ve çoklu grup satırlarını tek atomik işlemde stoğa alın.
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('stok.lotlar_list') }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+{% if not is_edit %}
+  {% if not depolar %}
+    <div class="fiori-messagestrip fiori-messagestrip--critical" style="margin-bottom: 1rem;">
+      <div class="fiori-messagestrip-body">
+        <span>
+          Stok girişi yapabilmek için en az bir aktif <strong>Depo</strong> tanımlı olmalıdır.
+          <a href="{{ url_for('stok.depo_create') }}" style="text-decoration: underline; margin-left: 6px;">Depo Ekle &rarr;</a>
+        </span>
+      </div>
+    </div>
+  {% endif %}
+
+  <form method="post" novalidate>
+    <!-- 1. Kategori Seçimi (BLOK / PLAKA / EBATLI) -->
+    <section class="fiori-card fiori-object-section">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem;">
+        <div>
+          <h2 class="fiori-section-heading" style="margin-bottom:0.25rem; border:none; padding:0;">1. Stok Kategorisi Seçimi <span class="req">*</span></h2>
+          <span class="fiori-help">Seçilen kategoriye göre form alanları ve ölçü/grup hesaplamaları otomatik uyarlanır.</span>
+        </div>
+        <input type="hidden" id="kategoriInput" name="kategori" value="{{ form_data.get('kategori', 'BLOK') }}">
+        <div class="fiori-segmented" role="group" aria-label="Stok Kategorisi">
+          {% for kat in stok_kategorileri %}
+            <button
+              type="button"
+              class="fiori-seg-btn {% if form_data.get('kategori', 'BLOK') == kat %}is-active{% endif %}"
+              data-cat-btn="{{ kat }}"
+            >{{ kat }}</button>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Ürün, Üretici ve Kimlik Bilgileri -->
+    <section class="fiori-card fiori-object-section">
+      <h2 class="fiori-section-heading">2. Üretici, Taş Cinsi ve Kimlik Bilgileri</h2>
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field">
+          <label class="fiori-label" for="uretici_id">Üretici / Tedarikçi (Cari)</label>
+          <select id="uretici_id" name="uretici_id" class="fiori-select">
+            <option value="">Seçiniz...</option>
+            {% for c in ureticiler %}
+              <option value="{{ c.id }}" {% if form_data.get('uretici_id')|string == c.id|string %}selected{% endif %}>
+                {{ c.unvan }} ({{ c.cari_tipi }})
+              </option>
+            {% endfor %}
+          </select>
+          <span class="fiori-help">Yalnızca ÜRETİCİ veya TEDARİKÇİ rolüne sahip aktif cariler listelenir.</span>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="mense">Menşe (Ocak / Bölge)</label>
+          <input
+            id="mense"
+            name="mense"
+            type="text"
+            class="fiori-input"
+            value="{{ form_data.get('mense', '') }}"
+            placeholder="ÖRN: DENİZLİ / KAKLIK OCAĞI"
+            maxlength="120"
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="tas_cinsi_id">Cinsi (Taş Cinsi) <span class="req">*</span></label>
+          <select id="tas_cinsi_id" name="tas_cinsi_id" class="fiori-select" required>
+            <option value="">Taş cinsi seçiniz...</option>
+            {% for tas in tas_cinsleri %}
+              <option
+                value="{{ tas.id }}"
+                data-ozgul="{{ tas.ozgul_agirlik|tr_num(2) if tas.ozgul_agirlik else '' }}"
+                {% if form_data.get('tas_cinsi_id')|string == tas.id|string %}selected{% endif %}
+              >
+                {{ tas.ad }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="birim_agirlik">Birim Ağırlık (Ton/m³) <span class="req">*</span></label>
+          <input
+            id="birim_agirlik"
+            name="birim_agirlik"
+            type="text"
+            inputmode="decimal"
+            class="fiori-input fiori-input--num"
+            value="{{ form_data.get('birim_agirlik', '') }}"
+            placeholder="ÖRN: 2,70"
+            required
+          >
+          <span class="fiori-help">Taş cinsi seçilince öne dolar; tüm ton/kg ağırlıkları bu çarpanla hesaplanır.</span>
+        </div>
+
+        <!-- BLOK ve PLAKA için Blok No -->
+        <div class="fiori-field" data-show-cats="BLOK,PLAKA" data-display-mode="flex">
+          <label class="fiori-label" for="blok_no">Blok No</label>
+          <input
+            id="blok_no"
+            name="blok_no"
+            type="text"
+            class="fiori-input fiori-input--code"
+            value="{{ form_data.get('blok_no', '') }}"
+            placeholder="ÖRN: BLK-2026-014"
+            maxlength="60"
+          >
+        </div>
+
+        <!-- EBATLI için Kasa No -->
+        <div class="fiori-field" data-show-cats="EBATLI" data-display-mode="flex">
+          <label class="fiori-label" for="kasa_no">Kasa No</label>
+          <input
+            id="kasa_no"
+            name="kasa_no"
+            type="text"
+            class="fiori-input fiori-input--code"
+            value="{{ form_data.get('kasa_no', '') }}"
+            placeholder="ÖRN: KS-2026-101"
+            maxlength="60"
+          >
+        </div>
+
+        <!-- PLAKA ve EBATLI için Özellik (Yüzey İşlemi) ve Kaynak -->
+        <div class="fiori-field" data-show-cats="PLAKA,EBATLI" data-display-mode="flex">
+          <label class="fiori-label" for="yuzey_islemi_id">Özellik (Yüzey İşlemi) <span class="req">*</span></label>
+          <select id="yuzey_islemi_id" name="yuzey_islemi_id" class="fiori-select">
+            <option value="">Yüzey işlemi seçiniz...</option>
+            {% for y in yuzey_islemleri %}
+              <option value="{{ y.id }}" {% if form_data.get('yuzey_islemi_id')|string == y.id|string %}selected{% endif %}>
+                {{ y.ad }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field" data-show-cats="PLAKA,EBATLI" data-display-mode="flex">
+          <label class="fiori-label" for="kaynak">Kaynak <span class="req">*</span></label>
+          <select id="kaynak" name="kaynak" class="fiori-select">
+            {% for k in stok_kaynaklari %}
+              <option value="{{ k }}" {% if form_data.get('kaynak', 'SATIN ALMA') == k %}selected{% endif %}>{{ k }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="depo_id">Depo Seçimi <span class="req">*</span></label>
+          <select id="depo_id" name="depo_id" class="fiori-select" required>
+            <option value="">Depo seçiniz...</option>
+            {% for d in depolar %}
+              <option value="{{ d.id }}" {% if form_data.get('depo_id')|string == d.id|string %}selected{% endif %}>
+                {{ d.depo_kodu }} — {{ d.depo_adi }} ({{ d.depo_tipi }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="seleksiyon">Seleksiyon / Ton</label>
+          <input
+            id="seleksiyon"
+            name="seleksiyon"
+            type="text"
+            class="fiori-input"
+            value="{{ form_data.get('seleksiyon', '') }}"
+            placeholder="ÖRN: 1. KALİTE / AÇIK KREM"
+            maxlength="80"
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="gtip_kodu">GTİP / HS Kodu</label>
+          {% set cur_gtip = form_data.get('gtip_kodu', '') %}
+          {% set gtip_codes = gtip_kodlari | map(attribute='kod') | list %}
+          <select id="gtip_kodu" name="gtip_kodu" class="fiori-select">
+            <option value="">-- Seçilmedi --</option>
+            {% if cur_gtip and cur_gtip not in gtip_codes %}
+              <option value="{{ cur_gtip }}" selected>{{ cur_gtip }}</option>
+            {% endif %}
+            {% for g in gtip_kodlari %}
+              <option value="{{ g.kod }}" {% if cur_gtip == g.kod %}selected{% endif %}>{{ g.kod }} — {{ g.aciklama }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3A. BLOK Ölçü ve Hacim Bölümü -->
+    <section class="fiori-card fiori-object-section fiori-section-highlight" data-show-cats="BLOK" data-display-mode="block">
+      <h2 class="fiori-section-heading">3. BLOK Ölçüleri, Tonaj ve Otomatik Hacim (m³)</h2>
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <!-- Üst Satır: Boy, Yükseklik, Genişlik -->
+        <div class="fiori-field">
+          <label class="fiori-label" for="blok_boy_cm">Boy (cm)</label>
+          <input
+            id="blok_boy_cm"
+            name="boy_cm"
+            type="text"
+            inputmode="decimal"
+            class="fiori-input fiori-input--num"
+            value="{{ form_data.get('boy_cm', '') }}"
+            placeholder="ÖRN: 300"
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="blok_yukseklik_cm">Yükseklik (cm)</label>
+          <input
+            id="blok_yukseklik_cm"
+            name="yukseklik_cm"
+            type="text"
+            inputmode="decimal"
+            class="fiori-input fiori-input--num"
+            value="{{ form_data.get('yukseklik_cm', '') }}"
+            placeholder="ÖRN: 200"
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="blok_genislik_cm">Genişlik (cm)</label>
+          <input
+            id="blok_genislik_cm"
+            name="genislik_cm"
+            type="text"
+            inputmode="decimal"
+            class="fiori-input fiori-input--num"
+            value="{{ form_data.get('genislik_cm', '') }}"
+            placeholder="ÖRN: 165"
+          >
+        </div>
+
+        <!-- Alt Satır: Tonaj (Sol), Hacim Otomatik (Orta), Fiyatlandırma Birimi (Sağ) -->
+        <div class="fiori-field">
+          <label class="fiori-label" for="tonaj">Tonaj (ton)</label>
+          <input
+            id="tonaj"
+            name="tonaj"
+            type="text"
+            inputmode="decimal"
+            class="fiori-input fiori-input--num"
+            value="{{ form_data.get('tonaj', '') }}"
+            placeholder="ÖRN: 24,850"
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="blok_hacim_m3">Hacim (m³) — Otomatik</label>
+          <input
+            id="blok_hacim_m3"
+            name="hacim_m3"
+            type="text"
+            inputmode="decimal"
+            class="fiori-input fiori-input--num"
+            value="{{ form_data.get('hacim_m3', '') }}"
+            placeholder="0,00"
+            readonly
+          >
+          <span class="fiori-help" id="blokWeightPreview">Boy &times; Yükseklik &times; Genişlik / 1.000.000</span>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fiyatlandirma_birimi">Fiyatlandırma Birimi <span class="req">*</span></label>
+          <select id="fiyatlandirma_birimi" name="fiyatlandirma_birimi" class="fiori-select">
+            {% for fb in fiyatlandirma_birimleri %}
+              <option value="{{ fb }}" {% if form_data.get('fiyatlandirma_birimi', 'TON') == fb %}selected{% endif %}>{{ fb }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3B. PLAKA Seri / Grup Tekil Plaka Girişi -->
+    <section class="fiori-card fiori-object-section fiori-section-highlight" data-show-cats="PLAKA" data-display-mode="block">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.65rem;">
+        <div>
+          <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">3. PLAKA Seri / Grup Girişi (Her Plaka Tekil Stok Kaydı Oluşturur)</h2>
+          <p class="fiori-help" style="margin:0.15rem 0 0 0;">
+            Örn: Blok No <strong>K6490</strong>, Başlangıç No <strong>1</strong> ve alt alta 5 + 5 + 1 adet girildiğinde <strong>K6490-01 .. K6490-11</strong> (11 tekil plaka, her biri ağırlık &amp; m² hesaplı) oluşturulur.
+          </p>
+        </div>
+        <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
+          <label class="fiori-label" for="global_plaka_baslangic_no" style="margin:0;">Başlangıç Plaka No:</label>
+          <input
+            id="global_plaka_baslangic_no"
+            name="plaka_baslangic_no"
+            type="number"
+            min="1"
+            step="1"
+            class="fiori-input fiori-input--num"
+            style="width:88px; height:32px;"
+            value="{{ form_data.get('plaka_baslangic_no', '1') }}"
+            placeholder="1"
+          >
+          <button type="button" id="addPlakaGroupBtn" class="fiori-btn fiori-btn--emphasized fiori-btn--sm">+ Grup Ekle</button>
+        </div>
+      </div>
+
+      <div class="fiori-table-wrap">
+        <table class="fiori-group-table">
+          <thead>
+            <tr>
+              <th class="num">Boy (cm) *</th>
+              <th class="num">Yükseklik (cm) *</th>
+              <th class="num">Kalınlık (cm) *</th>
+              <th class="num">Adet *</th>
+              <th>Plaka Başlangıç No</th>
+              <th class="num">Toplam Miktar (m²)</th>
+              <th style="width:1%;"></th>
+            </tr>
+          </thead>
+          <tbody id="plakaRowsBody">
+            {% for r in plaka_rows %}
+              <tr>
+                <td><input type="text" name="plaka_boy_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ r.boy_cm }}" placeholder="300"></td>
+                <td><input type="text" name="plaka_yukseklik_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ r.yukseklik_cm }}" placeholder="200"></td>
+                <td><input type="text" name="plaka_kalinlik_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ r.kalinlik_cm }}" placeholder="2"></td>
+                <td><input type="number" name="plaka_adet[]" min="1" step="1" class="fiori-input fiori-input--num" value="{{ r.adet }}" placeholder="20"></td>
+                <td><input type="text" name="plaka_baslangic_no[]" class="fiori-input fiori-input--code" value="{{ r.plaka_baslangic_no }}" placeholder="ÖRN: P-001"></td>
+                <td class="num primary-cell" data-row-m2>0,00 m²</td>
+                <td><button type="button" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" data-remove-row>&times;</button></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="3">GENEL TOPLAM</td>
+              <td class="num" id="plakaTotalAdet">0</td>
+              <td class="num muted-cell" id="plakaTotalWeight">0,00 kg</td>
+              <td class="num" id="plakaTotalM2" style="color: var(--fiori-brand);">0,00 m²</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <template id="plakaRowTemplate">
+        <tr>
+          <td><input type="text" name="plaka_boy_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="300"></td>
+          <td><input type="text" name="plaka_yukseklik_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="200"></td>
+          <td><input type="text" name="plaka_kalinlik_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="2"></td>
+          <td><input type="number" name="plaka_adet[]" min="1" step="1" class="fiori-input fiori-input--num" placeholder="20"></td>
+          <td><input type="text" name="plaka_baslangic_no[]" class="fiori-input fiori-input--code" placeholder="ÖRN: P-001"></td>
+          <td class="num primary-cell" data-row-m2>0,00 m²</td>
+          <td><button type="button" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" data-remove-row>&times;</button></td>
+        </tr>
+      </template>
+    </section>
+
+    <!-- 3C. EBATLI Çoklu Kasa Grup Satırları -->
+    <section class="fiori-card fiori-object-section fiori-section-highlight" data-show-cats="EBATLI" data-display-mode="block">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.5rem;">
+        <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">3. EBATLI Kasa Grupları (Boy &times; Yükseklik &times; Kasa İçi &times; Kasa / 10.000)</h2>
+        <button type="button" id="addEbatliGroupBtn" class="fiori-btn fiori-btn--emphasized fiori-btn--sm">+ Grup Ekle</button>
+      </div>
+
+      <div class="fiori-table-wrap">
+        <table class="fiori-group-table">
+          <thead>
+            <tr>
+              <th class="num">Boy (cm) *</th>
+              <th class="num">Yükseklik (cm) *</th>
+              <th class="num">Kalınlık (cm) *</th>
+              <th class="num">Kasa Adedi *</th>
+              <th class="num">Kasa İçi Adet *</th>
+              <th class="num">Toplam Miktar (m²)</th>
+              <th style="width:1%;"></th>
+            </tr>
+          </thead>
+          <tbody id="ebatliRowsBody">
+            {% for r in ebatli_rows %}
+              <tr>
+                <td><input type="text" name="ebat_boy_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ r.boy_cm }}" placeholder="60"></td>
+                <td><input type="text" name="ebat_yukseklik_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ r.yukseklik_cm }}" placeholder="30"></td>
+                <td><input type="text" name="ebat_kalinlik_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ r.kalinlik_cm }}" placeholder="2"></td>
+                <td><input type="number" name="ebat_kasa_adedi[]" min="1" step="1" class="fiori-input fiori-input--num" value="{{ r.kasa_adedi }}" placeholder="4"></td>
+                <td><input type="number" name="ebat_kasa_ici_adet[]" min="1" step="1" class="fiori-input fiori-input--num" value="{{ r.kasa_ici_adet }}" placeholder="50"></td>
+                <td class="num primary-cell" data-row-m2>0,00 m²</td>
+                <td><button type="button" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" data-remove-row>&times;</button></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="2">GENEL TOPLAM</td>
+              <td class="num muted-cell" id="ebatliTotalWeight">0,00 kg</td>
+              <td class="num" id="ebatliTotalKasa">0</td>
+              <td class="num" id="ebatliTotalAdet">0</td>
+              <td class="num" id="ebatliTotalM2" style="color: var(--fiori-brand);">0,00 m²</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <template id="ebatliRowTemplate">
+        <tr>
+          <td><input type="text" name="ebat_boy_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="60"></td>
+          <td><input type="text" name="ebat_yukseklik_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="30"></td>
+          <td><input type="text" name="ebat_kalinlik_cm[]" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="2"></td>
+          <td><input type="number" name="ebat_kasa_adedi[]" min="1" step="1" class="fiori-input fiori-input--num" placeholder="4"></td>
+          <td><input type="number" name="ebat_kasa_ici_adet[]" min="1" step="1" class="fiori-input fiori-input--num" placeholder="50"></td>
+          <td class="num primary-cell" data-row-m2>0,00 m²</td>
+          <td><button type="button" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" data-remove-row>&times;</button></td>
+        </tr>
+      </template>
+    </section>
+
+    <!-- 4. Alış, Fiyatlandırma, Fatura ve Açıklama -->
+    <section class="fiori-card fiori-object-section">
+      <h2 class="fiori-section-heading">4. Alış Koşulları, Fatura ve Notlar</h2>
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field">
+          <label class="fiori-label" for="alis_tipi">Alış Tipi <span class="req">*</span></label>
+          <select id="alis_tipi" name="alis_tipi" class="fiori-select" required>
+            {% for at in alis_tipleri %}
+              <option value="{{ at }}" {% if form_data.get('alis_tipi') == at %}selected{% endif %}>{{ at }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="alis_fiyati">Alış Fiyatı (Birim Fiyat)</label>
+          <input
+            id="alis_fiyati"
+            name="alis_fiyati"
+            type="text"
+            inputmode="decimal"
+            class="fiori-input fiori-input--num"
+            value="{{ form_data.get('alis_fiyati', '') }}"
+            placeholder="0,00"
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="para_birimi">Döviz Cinsi <span class="req">*</span></label>
+          <select id="para_birimi" name="para_birimi" class="fiori-select" required>
+            {% for pb in para_birimleri %}
+              <option value="{{ pb }}" {% if form_data.get('para_birimi', 'TRY') == pb %}selected{% endif %}>{{ pb }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field" id="alisKdvOraniWrap">
+          <label class="fiori-label" for="alis_kdv_orani">KDV Oranı</label>
+          <select id="alis_kdv_orani" name="kdv_orani" class="fiori-select">
+            {% if kdv_oranlari %}
+              {% for ko in kdv_oranlari %}
+                <option
+                  value="{{ ko.oran_str }}"
+                  {% if form_data.get('kdv_orani') == ko.oran_str or (not form_data.get('kdv_orani') and ko.varsayilan) %}selected{% endif %}
+                >%{{ ko.oran_str }}</option>
+              {% endfor %}
+            {% else %}
+              <option value="20" selected>%20</option>
+              <option value="10">%10</option>
+              <option value="0">%0</option>
+            {% endif %}
+          </select>
+          <span class="fiori-help">KDV dahil işaretliyse stoğa yalnızca KDV hariç net tutar işlenir.</span>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fatura_durumu">Fatura Durumu <span class="req">*</span></label>
+          <select id="fatura_durumu" name="fatura_durumu" class="fiori-select" required>
+            {% for fd in fatura_durumlari %}
+              <option value="{{ fd }}" {% if form_data.get('fatura_durumu') == fd %}selected{% endif %}>{{ fd }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fatura_no">Fatura No</label>
+          <input
+            id="fatura_no"
+            name="fatura_no"
+            type="text"
+            class="fiori-input fiori-input--code"
+            value="{{ form_data.get('fatura_no', '') }}"
+            maxlength="60"
+            placeholder="ÖRN: GIB2026000001234"
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fatura_tarihi">Fatura Tarihi</label>
+          <input
+            id="fatura_tarihi"
+            name="fatura_tarihi"
+            type="date"
+            class="fiori-input"
+            value="{{ form_data.get('fatura_tarihi', '') }}"
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="giris_tarihi">Stok Giriş Tarihi</label>
+          <input
+            id="giris_tarihi"
+            name="giris_tarihi"
+            type="date"
+            class="fiori-input"
+            value="{{ form_data.get('giris_tarihi', '') }}"
+          >
+        </div>
+
+        <div class="fiori-field" style="justify-content:center;">
+          <label class="fiori-check-chip">
+            <input type="checkbox" name="nakliye_dahil" {% if form_data.get('nakliye_dahil') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+            <span>Fiyata Nakliye Dahil</span>
+          </label>
+        </div>
+
+        <div class="fiori-field" style="justify-content:center;">
+          <label class="fiori-check-chip">
+            <input type="checkbox" name="kdv_dahil" {% if form_data.get('kdv_dahil') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+            <span>Fiyata KDV Dahil</span>
+          </label>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="notlar">Açıklama (Not)</label>
+          <textarea
+            id="notlar"
+            name="notlar"
+            class="fiori-textarea"
+            placeholder="BLOK DAMAR YAPISI, FİLE/EPOKSİ DURUMU, SEVKİYAT NOTU..."
+          >{{ form_data.get('notlar', '') }}</textarea>
+        </div>
+      </div>
+    </section>
+
+    <div class="fiori-object-footer">
+      <a href="{{ url_for('stok.lotlar_list') }}" class="fiori-btn">İptal</a>
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Stoğa Kaydet</button>
+    </div>
+  </form>
+
+{% else %}
+  <!-- MEVCUT LOT DÜZENLEME (OBJECT PAGE — FATURA TAMAMLAMA DAHİL) -->
+  {% if lot.fatura_bekliyor %}
+    <div class="fiori-messagestrip fiori-messagestrip--critical" style="margin-bottom: 1rem;">
+      <div class="fiori-messagestrip-body">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span>
+          <strong>Fatura Bekliyor:</strong> Bu stok lotu faturasız giriş yapılmıştır. Fatura ulaştığında aşağıdaki
+          <strong>Fatura Tamamlama</strong> bölümünden Fatura Durumu, Fatura No ve Fatura Tarihi bilgilerini güncelleyip kaydedebilirsiniz.
+        </span>
+      </div>
+    </div>
+  {% endif %}
+
+  <form method="post" novalidate>
+    <input type="hidden" name="urun_id" value="{{ form_data.get('urun_id', lot.urun_id) }}">
+
+    <!-- Fatura Tamamlama ve Ticari Bilgiler (Faturasız lotlar için vurgulu) -->
+    <section class="fiori-card fiori-object-section {% if lot.fatura_bekliyor %}fiori-section-highlight{% endif %}">
+      <h2 class="fiori-section-heading">1. Fatura Bilgileri ve Fatura Tamamlama</h2>
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field">
+          <label class="fiori-label" for="fatura_durumu">Fatura Durumu</label>
+          <select id="fatura_durumu" name="fatura_durumu" class="fiori-select">
+            <option value="">Seçiniz...</option>
+            {% for fd in fatura_durumlari %}
+              <option value="{{ fd }}" {% if form_data.get('fatura_durumu') == fd %}selected{% endif %}>{{ fd }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fatura_no">Fatura No</label>
+          <input id="fatura_no" name="fatura_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.get('fatura_no', '') }}" placeholder="ÖRN: GIB2026000001234">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fatura_tarihi">Fatura Tarihi</label>
+          <input id="fatura_tarihi" name="fatura_tarihi" type="date" class="fiori-input" value="{{ form_data.get('fatura_tarihi', '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="alis_tipi">Alış Tipi</label>
+          <select id="alis_tipi" name="alis_tipi" class="fiori-select">
+            <option value="">Seçiniz...</option>
+            {% for at in alis_tipleri %}
+              <option value="{{ at }}" {% if form_data.get('alis_tipi') == at %}selected{% endif %}>{{ at }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field" style="justify-content:center;">
+          <label class="fiori-check-chip">
+            <input type="checkbox" name="nakliye_dahil" {% if form_data.get('nakliye_dahil') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+            <span>Fiyata Nakliye Dahil</span>
+          </label>
+        </div>
+
+        <div class="fiori-field" style="justify-content:center;">
+          <label class="fiori-check-chip">
+            <input type="checkbox" name="kdv_dahil" {% if form_data.get('kdv_dahil') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+            <span>Fiyata KDV Dahil</span>
+          </label>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-switch-wrap">
+            <input type="checkbox" name="fatura_islendi" {% if form_data.get('fatura_islendi') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+            <span><strong>Cari Hareketlere İşlendi (`fatura_islendi`)</strong> &mdash; Faturanın cari hesaba yansıtılma durumunu takip eder.</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <section class="fiori-card fiori-object-section">
+      <h2 class="fiori-section-heading">2. Lot Kimlik, Üretici ve Lokasyon Bilgileri</h2>
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field">
+          <label class="fiori-label" for="lot_no">Lot No <span class="req">*</span></label>
+          <input id="lot_no" name="lot_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.get('lot_no', '') }}" required>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="cinsi">Taş Cinsi</label>
+          <input id="cinsi" name="cinsi" type="text" class="fiori-input" value="{{ form_data.get('cinsi', '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="yuzey_islemi">Özellik (Yüzey İşlemi)</label>
+          <select id="yuzey_islemi" name="yuzey_islemi" class="fiori-select">
+            <option value="">Seçiniz...</option>
+            {% for y in yuzey_islemleri %}
+              <option value="{{ y.ad }}" {% if form_data.get('yuzey_islemi') == y.ad %}selected{% endif %}>{{ y.ad }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="depo_id">Depo <span class="req">*</span></label>
+          <select id="depo_id" name="depo_id" class="fiori-select" required>
+            {% for d in depolar %}
+              <option value="{{ d.id }}" {% if form_data.get('depo_id')|string == d.id|string %}selected{% endif %}>
+                {{ d.depo_kodu }} — {{ d.depo_adi }} ({{ d.depo_tipi }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="tedarikci_id">Üretici / Tedarikçi (Cari)</label>
+          <select id="tedarikci_id" name="tedarikci_id" class="fiori-select">
+            <option value="">Belirtilmedi</option>
+            {% for c in ureticiler %}
+              <option value="{{ c.id }}" {% if form_data.get('tedarikci_id')|string == c.id|string %}selected{% endif %}>
+                {{ c.unvan }} ({{ c.cari_tipi }})
+              </option>
+            {% endfor %}
+          </select>
+          <span class="fiori-help">Yalnızca ÜRETİCİ veya TEDARİKÇİ rolüne sahip cariler listelenir.</span>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="mense">Menşe (Ocak / Bölge)</label>
+          <input id="mense" name="mense" type="text" class="fiori-input" value="{{ form_data.get('mense', '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="blok_no">Blok No</label>
+          <input id="blok_no" name="blok_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.get('blok_no', '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="kasa_no">Kasa No</label>
+          <input id="kasa_no" name="kasa_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.get('kasa_no', '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="durum">Stok Durumu</label>
+          <select id="durum" name="durum" class="fiori-select">
+            {% for dr in lot_durumlari %}
+              <option value="{{ dr }}" {% if form_data.get('durum') == dr %}selected{% endif %}>{{ dr }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section class="fiori-card fiori-object-section">
+      <h2 class="fiori-section-heading">3. Miktar, Ölçü, Maliyet ve Notlar</h2>
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field">
+          <label class="fiori-label" for="boy_cm">Boy (cm)</label>
+          <input id="boy_cm" name="boy_cm" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.get('boy_cm', '') if form_data.get('boy_cm', '') is string else (form_data.get('boy_cm')|tr_input(2) if form_data.get('boy_cm') is not none else '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="yukseklik_cm">Yükseklik (cm)</label>
+          <input id="yukseklik_cm" name="yukseklik_cm" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.get('yukseklik_cm', '') if form_data.get('yukseklik_cm', '') is string else (form_data.get('yukseklik_cm')|tr_input(2) if form_data.get('yukseklik_cm') is not none else '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="kalinlik_cm">Kalınlık (cm)</label>
+          <input id="kalinlik_cm" name="kalinlik_cm" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.get('kalinlik_cm', '') if form_data.get('kalinlik_cm', '') is string else (form_data.get('kalinlik_cm')|tr_input(2) if form_data.get('kalinlik_cm') is not none else '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="mevcut_miktar">Mevcut Miktar ({{ lot.urun.birim if lot.urun else '' }}) <span class="req">*</span></label>
+          <input id="mevcut_miktar" name="mevcut_miktar" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.get('mevcut_miktar', '') if form_data.get('mevcut_miktar', '') is string else form_data.get('mevcut_miktar')|tr_input(3) }}" required>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="adet">Adet</label>
+          <input id="adet" name="adet" type="number" min="0" class="fiori-input fiori-input--num" value="{{ form_data.get('adet', '0') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="birim_maliyet">Birim Maliyet</label>
+          <input id="birim_maliyet" name="birim_maliyet" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.get('birim_maliyet', '') if form_data.get('birim_maliyet', '') is string else form_data.get('birim_maliyet')|tr_input(2) }}" placeholder="0,00">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="para_birimi">Para Birimi</label>
+          <select id="para_birimi" name="para_birimi" class="fiori-select">
+            {% for pb in para_birimleri %}
+              <option value="{{ pb }}" {% if form_data.get('para_birimi', 'TRY') == pb %}selected{% endif %}>{{ pb }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="en_cm">Genişlik / En (cm)</label>
+          <input id="en_cm" name="en_cm" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.get('en_cm', '') if form_data.get('en_cm', '') is string else (form_data.get('en_cm')|tr_input(2) if form_data.get('en_cm') is not none else '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="seleksiyon">Seleksiyon / Ton</label>
+          <input id="seleksiyon" name="seleksiyon" type="text" class="fiori-input" value="{{ form_data.get('seleksiyon', '') }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="edit_gtip_kodu">GTİP / HS Kodu</label>
+          {% set cur_gtip = form_data.get('gtip_kodu', '') %}
+          {% set gtip_codes = gtip_kodlari | map(attribute='kod') | list %}
+          <select id="edit_gtip_kodu" name="gtip_kodu" class="fiori-select">
+            <option value="">-- Seçilmedi --</option>
+            {% if cur_gtip and cur_gtip not in gtip_codes %}
+              <option value="{{ cur_gtip }}" selected>{{ cur_gtip }}</option>
+            {% endif %}
+            {% for g in gtip_kodlari %}
+              <option value="{{ g.kod }}" {% if cur_gtip == g.kod %}selected{% endif %}>{{ g.kod }} — {{ g.aciklama }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="notlar">Notlar</label>
+          <textarea id="notlar" name="notlar" class="fiori-textarea">{{ form_data.get('notlar', '') }}</textarea>
+        </div>
+      </div>
+    </section>
+
+    <div class="fiori-object-footer">
+      <a href="{{ url_for('stok.lotlar_list') }}" class="fiori-btn">İptal</a>
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Değişiklikleri Kaydet</button>
+    </div>
+  </form>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('stok.static', filename='stok/stok.js') }}"></script>
+{% endblock %}

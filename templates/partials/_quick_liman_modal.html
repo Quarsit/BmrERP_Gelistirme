@@ -1,0 +1,52 @@
+<!-- Hızlı Liman Ekleme Modalı (POST /api/limanlar — sayfa yenilemeden dropdown günceller) -->
+<div id="quickLimanModal" class="fiori-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="quickLimanModalTitle" hidden style="display:none;">
+  <div class="fiori-modal" style="max-width:480px; width:100%;">
+    <div class="fiori-modal-header">
+      <h3 id="quickLimanModalTitle" class="fiori-modal-title">Yeni Liman Ekle</h3>
+      <button type="button" class="fiori-modal-close" data-close-quick-liman aria-label="Kapat">&times;</button>
+    </div>
+    <form id="quickLimanForm" novalidate>
+      <div class="fiori-modal-body" style="display:flex; flex-direction:column; gap:0.75rem;">
+        <div id="quickLimanError" class="fiori-messagestrip fiori-messagestrip--negative" hidden style="display:none;"></div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="ql_ad">Liman Adı <span class="req">*</span></label>
+          <input
+            id="ql_ad"
+            name="ad"
+            type="text"
+            class="fiori-input"
+            data-no-uppercase="true"
+            placeholder="Örn: İzmir Alsancak Port, Houston Port"
+            maxlength="120"
+            required
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="ql_ulke">Ülke <span class="req">*</span></label>
+          <select id="ql_ulke" name="ulke" class="fiori-select" required>
+            {% for u in ulkeler %}
+              <option value="{{ u.ad_tr }}" {% if u.ad_tr == 'Türkiye' %}selected{% endif %}>{{ u.ad_tr }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div style="display:flex; gap:1.25rem; flex-wrap:wrap; padding-top:0.2rem;">
+          <label class="fiori-switch-wrap">
+            <input id="ql_yukleme" type="checkbox" name="yukleme_limani">
+            <span>Yükleme Limanı (POL)</span>
+          </label>
+          <label class="fiori-switch-wrap">
+            <input id="ql_bosaltma" type="checkbox" name="bosaltma_limani">
+            <span>Boşaltma Limanı (POD)</span>
+          </label>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn" data-close-quick-liman>Vazgeç</button>
+        <button type="submit" id="ql_submit" class="fiori-btn fiori-btn--emphasized">Kaydet ve Seç</button>
+      </div>
+    </form>
+  </div>
+</div>

@@ -1,0 +1,159 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Ürün Kartı Düzenle' if is_edit else 'Yeni Ürün Kartı' }}{% endblock %}
+{% block current_app_label %}Ürün Kartları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('master_data.urunler_list') }}">Ürün Kartları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ urun.urun_kodu if is_edit else 'Yeni Kayıt' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ urun.urun_adi if is_edit else 'Yeni Ürün / Stok Kartı' }}</h1>
+    <p class="fiori-page-subtitle">
+      {% if is_edit %}
+        Ürün Kodu: <strong>{{ urun.urun_kodu }}</strong> &mdash; Ürün teknik özelliklerini güncelleyebilirsiniz.
+      {% else %}
+        Dinamik Taş Cinsleri ve Yüzey İşlemleri listelerinden beslenen ürün kartı tanımlayın.
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('master_data.urunler_list') }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+<form method="post" novalidate>
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Temel Ürün Bilgileri</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="urun_kodu">Ürün / Stok Kodu <span class="req">*</span></label>
+        <input
+          id="urun_kodu"
+          name="urun_kodu"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('urun_kodu', '') }}"
+          required
+          maxlength="32"
+        >
+        <span class="fiori-help">Benzersiz stok kodu (ör. URN-0001).</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="kategori">Kategori <span class="req">*</span></label>
+        <select id="kategori" name="kategori" class="fiori-select" required>
+          {% for kat in kategoriler %}
+            <option value="{{ kat }}" {% if form_data.get('kategori') == kat %}selected{% endif %}>{{ kat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="urun_adi">Taş Cinsi / Ürün Adı <span class="req">*</span></label>
+        <input
+          id="urun_adi"
+          name="urun_adi"
+          type="text"
+          list="tasCinsleriList"
+          class="fiori-input"
+          value="{{ form_data.get('urun_adi', '') }}"
+          required
+          maxlength="200"
+          placeholder="DİNAMİK TAŞ CİNSİ SEÇİN VEYA YAZIN..."
+        >
+        <datalist id="tasCinsleriList">
+          {% for tas in tas_cinsleri %}
+            <option value="{{ tas.ad }}">
+          {% endfor %}
+        </datalist>
+        <span class="fiori-help">
+          <a href="{{ url_for('master_data.tas_cinsleri_list') }}">Taş Cinsleri listesini yönet &rarr;</a>
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Teknik Özellikler ve Ölçü</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="birim">Ölçü Birimi <span class="req">*</span></label>
+        <select id="birim" name="birim" class="fiori-select" required>
+          {% for b in birimler %}
+            <option value="{{ b }}" {% if form_data.get('birim') == b %}selected{% endif %}>{{ b }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="yuzey_islemi">Yüzey İşlemi (Özellik)</label>
+        <select id="yuzey_islemi" name="yuzey_islemi" class="fiori-select">
+          <option value="">Seçiniz / Yok</option>
+          {% for y in yuzey_islemleri %}
+            <option value="{{ y.ad }}" {% if form_data.get('yuzey_islemi') == y.ad %}selected{% endif %}>{{ y.ad }}</option>
+          {% endfor %}
+        </select>
+        <span class="fiori-help">
+          <a href="{{ url_for('master_data.yuzey_islemleri_list') }}">Yüzey İşlemlerini yönet &rarr;</a>
+        </span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="kalinlik_ebat">Standart Kalınlık / Ebat</label>
+        <input
+          id="kalinlik_ebat"
+          name="kalinlik_ebat"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('kalinlik_ebat', '') }}"
+          maxlength="120"
+          placeholder="ÖRN: 2 CM | 30X60X2 CM | SERBEST BOY"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="gtip_kodu">GTİP / HS Kodu</label>
+        {% set cur_gtip = form_data.get('gtip_kodu', '') %}
+        {% set gtip_codes = gtip_kodlari | map(attribute='kod') | list %}
+        <select id="gtip_kodu" name="gtip_kodu" class="fiori-select">
+          <option value="">-- Seçilmedi --</option>
+          {% if cur_gtip and cur_gtip not in gtip_codes %}
+            <option value="{{ cur_gtip }}" selected>{{ cur_gtip }}</option>
+          {% endif %}
+          {% for g in gtip_kodlari %}
+            <option value="{{ g.kod }}" {% if cur_gtip == g.kod %}selected{% endif %}>{{ g.kod }} — {{ g.aciklama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label">Kayıt Durumu</label>
+        <label class="fiori-switch-wrap">
+          <input
+            type="checkbox"
+            name="aktif"
+            {% if form_data.get('aktif') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}
+          >
+          <span>Aktif ürün kartı</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('master_data.urunler_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Değişiklikleri Kaydet' if is_edit else 'Ürün Kartını Kaydet' }}
+    </button>
+  </div>
+</form>
+{% endblock %}

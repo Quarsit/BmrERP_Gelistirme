@@ -1,0 +1,417 @@
+{% extends 'base.html' %}
+
+{% block title %}Yedekleme & Kurtarma — Admin Panosu{% endblock %}
+{% block current_app_label %}Yedekleme & Kurtarma{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='admin-panosu') }}">Admin Panosu</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Yedekleme &amp; Kurtarma</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Yedekleme &amp; Felaket Kurtarma</h1>
+    <p class="fiori-page-subtitle">Sistem kaynak kodunu ve PostgreSQL + belge eklerini ayrı ayrı yedekleyin, rclone ile buluta eşitleyin ve SHA-256 doğrulamalı geri yükleme yapın.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('sistem.denetim_kayitlari', modul='SISTEM') }}" class="fiori-btn">Denetim İzleri</a>
+    <form method="post" action="{{ url_for('sistem.admin_yedekleme_sistem') }}" style="display:inline;">
+      <button type="submit" class="fiori-btn">Sistem Yedeği Al</button>
+    </form>
+    <form method="post" action="{{ url_for('sistem.admin_yedekleme_veri') }}" style="display:inline;">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized" title="Şimdi Yedek Al" {% if not pg_dump_available %}disabled{% endif %}>
+        Veri Yedeği Al (DB + Ekler)
+      </button>
+    </form>
+    <form method="post" action="{{ url_for('sistem.admin_yedekleme_bulut_esitle') }}" style="display:inline;">
+      <button type="submit" class="fiori-btn" {% if not cloud_status.rclone_available or not cloud_status.rclone_remote %}disabled{% endif %}>
+        Bulutla Eşitle
+      </button>
+    </form>
+  </div>
+</div>
+
+{% if not cloud_status.rclone_available %}
+<div class="fiori-msg fiori-msg--critical" role="alert" style="margin-bottom: 0.75rem;">
+  <strong>Bulut Uyarısı (rclone):</strong> {{ cloud_status.warning }}
+</div>
+{% elif cloud_status.cloud_enabled and not cloud_status.rclone_remote %}
+<div class="fiori-msg fiori-msg--critical" role="alert" style="margin-bottom: 0.75rem;">
+  <strong>Bulut Ayarı Eksik:</strong> {{ cloud_status.warning }}
+</div>
+{% endif %}
+
+<!-- Özet KPI Kartları -->
+<section class="fiori-card fiori-object-section fiori-compact">
+  <div class="fiori-form-grid fiori-form-grid--4">
+    <div class="lot-metric">
+      <span class="lot-metric-label">Yerel Yedek Arşivi</span>
+      <span class="lot-metric-val">{{ backup_count }} <span style="font-size:0.85rem;font-weight:500;">({{ total_size_label }})</span></span>
+      <span class="lot-metric-sub" title="{{ backup_dir }}">{{ backup_dir }}</span>
+    </div>
+
+    <div class="lot-metric">
+      <span class="lot-metric-label">Son Yedek Tarihi</span>
+      <span class="lot-metric-val">
+        {% if latest_backup %}
+          {{ latest_backup.created_at.strftime('%d.%m.%Y %H:%M') }}
+        {% else %}
+          Henüz alınmadı
+        {% endif %}
+      </span>
+      <span class="lot-metric-sub">{{ latest_backup.filename if latest_backup else 'Şimdi Yedek Al ile ilk yedeği oluşturun' }}</span>
+    </div>
+
+    <div class="lot-metric">
+      <span class="lot-metric-label">PostgreSQL Araçları</span>
+      <span class="lot-metric-val">
+        {% if pg_dump_available %}
+          <span class="fiori-status fiori-status--positive">pg_dump Hazır</span>
+        {% else %}
+          <span class="fiori-status fiori-status--negative">pg_dump Yok</span>
+        {% endif %}
+        {% if psql_available %}
+          <span class="fiori-status fiori-status--positive">psql Hazır</span>
+        {% else %}
+          <span class="fiori-status fiori-status--neutral">psql Yok</span>
+        {% endif %}
+      </span>
+      <span class="lot-metric-sub">Yedekleme &amp; geri yükleme araçları</span>
+    </div>
+
+    <div class="lot-metric">
+      <span class="lot-metric-label">Bulut (rclone) &amp; Saklama</span>
+      <span class="lot-metric-val">
+        {% if cloud_status.ready %}
+          <span class="fiori-status fiori-status--positive">Aktif</span>
+        {% elif not cloud_status.rclone_available %}
+          <span class="fiori-status fiori-status--negative">rclone Yok</span>
+        {% else %}
+          <span class="fiori-status fiori-status--neutral">Pasif</span>
+        {% endif %}
+        <span style="font-size:0.82rem;font-weight:500;margin-left:4px;">{{ settings.retention_days }} gün</span>
+      </span>
+      <span class="lot-metric-sub">{{ settings.rclone_remote or 'Uzak hedef tanımlı değil' }}</span>
+    </div>
+  </div>
+</section>
+
+<!-- Yedekleme & Bulut Ayarları (Kompakt 4 Sütunlu Form) -->
+<section class="fiori-card fiori-object-section fiori-compact">
+  <h2 class="fiori-section-heading">Yedekleme &amp; Bulut Ayarları (rclone)</h2>
+  <form method="post" action="{{ url_for('sistem.admin_yedekleme_ayarlar') }}" class="fiori-form-grid fiori-form-grid--4" style="align-items:end;">
+    <div class="fiori-field">
+      <label class="fiori-label" for="cloud_enabled">Bulut Senkronizasyonu</label>
+      <select id="cloud_enabled" name="cloud_enabled" class="fiori-select">
+        <option value="0" {% if not settings.cloud_enabled %}selected{% endif %}>Kapalı (Yalnız Yerel)</option>
+        <option value="1" {% if settings.cloud_enabled %}selected{% endif %}>Açık (Otomatik rclone copy)</option>
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="rclone_remote">rclone Uzak Adresi</label>
+      <input
+        id="rclone_remote"
+        name="rclone_remote"
+        type="text"
+        class="fiori-input"
+        value="{{ settings.rclone_remote }}"
+        placeholder="gdrive:MermerERP_Backups"
+      >
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="retention_days">Saklama Süresi (Gün)</label>
+      <input
+        id="retention_days"
+        name="retention_days"
+        type="number"
+        min="1"
+        max="3650"
+        class="fiori-input fiori-input--num"
+        value="{{ settings.retention_days }}"
+      >
+    </div>
+
+    <div class="fiori-field" style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Ayarları Kaydet</button>
+      <button
+        type="submit"
+        form="retentionCleanupForm"
+        class="fiori-btn"
+        onclick="return confirm('{{ settings.retention_days }} günden eski yerel yedekler silinecek. Devam edilsin mi?');"
+      >
+        Eskileri Temizle
+      </button>
+    </div>
+  </form>
+  <form id="retentionCleanupForm" method="post" action="{{ url_for('sistem.admin_yedekleme_temizle') }}" style="display:none;"></form>
+</section>
+
+<!-- Yerel & Bulut Sekmeli Yedek Listesi -->
+<section class="fiori-card">
+  <div class="fiori-toolbar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
+    <div style="display:flex;gap:0.4rem;align-items:center;">
+      <a
+        href="{{ url_for('sistem.admin_yedekleme', tab='yerel') }}"
+        class="fiori-btn {% if active_tab == 'yerel' %}fiori-btn--emphasized{% endif %}"
+      >
+        Yerel Yedekler <span class="fiori-count-badge">{{ backup_count }}</span>
+      </a>
+      <a
+        href="{{ url_for('sistem.admin_yedekleme', tab='bulut') }}"
+        class="fiori-btn {% if active_tab == 'bulut' %}fiori-btn--emphasized{% endif %}"
+      >
+        Bulut Yedekleri <span class="fiori-count-badge">{{ cloud_backup_count }}</span>
+      </a>
+    </div>
+    <span class="muted-cell" style="font-size:11.5px;">
+      Felaket kurtarma kurulum scriptleri: <code>kur.ps1</code> (Windows) &middot; <code>kur.sh</code> (Pardus/Linux) &middot; <code>scripts/auto_backup.py</code>
+    </span>
+  </div>
+
+  {% if active_tab == 'yerel' %}
+    {% if local_backups %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Dosya Adı / Konum</th>
+              <th>Tür</th>
+              <th>Yedek Tarihi</th>
+              <th class="num">Boyut</th>
+              <th>SHA-256 Durumu</th>
+              <th style="text-align:right;">İşlemler</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for b in local_backups %}
+              <tr>
+                <td>
+                  <div class="primary-cell code-cell">{{ b.filename }}</div>
+                  <div class="cell-sub">{{ b.rel_path }}</div>
+                </td>
+                <td>
+                  {% if b.backup_type == 'SISTEM' %}
+                    <span class="fiori-status fiori-status--info">{{ b.type_label }}</span>
+                  {% elif b.backup_type == 'DB' %}
+                    <span class="fiori-status fiori-status--positive">{{ b.type_label }}</span>
+                  {% elif b.backup_type == 'UPLOADS' %}
+                    <span class="fiori-status fiori-status--neutral">{{ b.type_label }}</span>
+                  {% elif b.backup_type == 'PRE_RESTORE' %}
+                    <span class="fiori-status fiori-status--critical">{{ b.type_label }}</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--neutral">{{ b.type_label }}</span>
+                  {% endif %}
+                </td>
+                <td class="muted-cell" style="white-space:nowrap;">{{ b.created_at.strftime('%d.%m.%Y %H:%M:%S') }}</td>
+                <td class="num primary-cell" style="white-space:nowrap;">{{ b.size_label }}</td>
+                <td>
+                  {% if b.sha256_status == 'valid' %}
+                    <span class="fiori-status fiori-status--positive">Doğrulandı</span>
+                    {% if b.sha256_short %}<div class="cell-sub code-cell">{{ b.sha256_short }}…</div>{% endif %}
+                  {% elif b.sha256_status == 'invalid' %}
+                    <span class="fiori-status fiori-status--negative">Bozuk!</span>
+                    {% if b.sha256_detail %}<div class="cell-sub">{{ b.sha256_detail }}</div>{% endif %}
+                  {% else %}
+                    <span class="fiori-status fiori-status--neutral">Checksum Yok</span>
+                  {% endif %}
+                </td>
+                <td style="text-align:right;white-space:nowrap;">
+                  <a href="{{ url_for('sistem.admin_yedekleme_indir', rel_path=b.rel_path) }}" class="fiori-btn fiori-btn--sm">İndir</a>
+                  {% if b.restorable %}
+                    <button
+                      type="button"
+                      class="fiori-btn fiori-btn--sm"
+                      onclick="openRestoreModal('local', '{{ b.rel_path }}', '{{ b.filename }}', '{{ b.type_label }}')"
+                    >
+                      Geri Yükle
+                    </button>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">
+        <p class="fiori-empty-title">Henüz alınmış yerel yedek bulunmuyor</p>
+        <p class="fiori-empty-desc">Üst çubuktaki "Sistem Yedeği Al" veya "Veri Yedeği Al (DB + Ekler)" butonlarıyla ilk yedeğinizi alabilirsiniz.</p>
+      </div>
+    {% endif %}
+  {% else %}
+    {% if cloud_error %}
+      <div class="fiori-empty">
+        <p class="fiori-empty-title">Bulut Yedekleri Listelenemedi</p>
+        <p class="fiori-empty-desc">{{ cloud_error }}</p>
+      </div>
+    {% elif cloud_backups %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Dosya Adı / Uzak Yol</th>
+              <th>Tür</th>
+              <th>Yedek Tarihi</th>
+              <th class="num">Boyut</th>
+              <th>SHA-256 Durumu</th>
+              <th style="text-align:right;">İşlemler</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for b in cloud_backups %}
+              <tr>
+                <td>
+                  <div class="primary-cell code-cell">{{ b.filename }}</div>
+                  <div class="cell-sub">{{ settings.rclone_remote }}/{{ b.rel_path }}</div>
+                </td>
+                <td>
+                  {% if b.backup_type == 'SISTEM' %}
+                    <span class="fiori-status fiori-status--info">{{ b.type_label }}</span>
+                  {% elif b.backup_type == 'DB' %}
+                    <span class="fiori-status fiori-status--positive">{{ b.type_label }}</span>
+                  {% elif b.backup_type == 'UPLOADS' %}
+                    <span class="fiori-status fiori-status--neutral">{{ b.type_label }}</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--neutral">{{ b.type_label }}</span>
+                  {% endif %}
+                </td>
+                <td class="muted-cell" style="white-space:nowrap;">{{ b.created_at.strftime('%d.%m.%Y %H:%M:%S') }}</td>
+                <td class="num primary-cell" style="white-space:nowrap;">{{ b.size_label }}</td>
+                <td>
+                  {% if b.sha256_status == 'present' %}
+                    <span class="fiori-status fiori-status--info">.sha256 Mevcut</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--neutral">Checksum Yok</span>
+                  {% endif %}
+                </td>
+                <td style="text-align:right;white-space:nowrap;">
+                  {% if b.restorable %}
+                    <button
+                      type="button"
+                      class="fiori-btn fiori-btn--sm"
+                      onclick="openRestoreModal('cloud', '{{ b.rel_path }}', '{{ b.filename }}', '{{ b.type_label }}')"
+                    >
+                      İndir &amp; Geri Yükle
+                    </button>
+                  {% else %}
+                    <span class="muted-cell" style="font-size:11.5px;">Bare-metal (kur.ps1 / kur.sh)</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">
+        <p class="fiori-empty-title">Bulutta henüz yedek dosyası bulunmuyor</p>
+        <p class="fiori-empty-desc">"Bulutla Eşitle" butonuna basarak yerel yedeklerinizi {{ settings.rclone_remote }} konumuna yükleyebilirsiniz.</p>
+      </div>
+    {% endif %}
+  {% endif %}
+</section>
+
+<!-- Çift Onaylı Geri Yükleme Modalı (Yalnız ADMIN) -->
+<div id="restoreModalBackdrop" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:1000;align-items:center;justify-content:center;padding:1rem;">
+  <div class="fiori-card" style="max-width:520px;width:100%;padding:1.25rem;box-shadow:0 20px 50px rgba(0,0,0,0.25);">
+    <h2 class="fiori-section-heading" style="margin-top:0;color:#b91c1c;">Kritik İşlem: Geri Yükleme (Çift Onay)</h2>
+    <p style="font-size:13px;line-height:1.5;margin:0.5rem 0 0.75rem;">
+      Seçilen yedek: <strong id="restoreModalFilename" class="code-cell"></strong>
+      (<span id="restoreModalType"></span> &middot; <span id="restoreModalSource"></span>)
+    </p>
+    <ul style="font-size:12px;color:#475569;margin:0 0 0.9rem 1.1rem;padding:0;line-height:1.55;">
+      <li>Bulut yedeği seçildiyse önce yerel dizine indirilir.</li>
+      <li>Dosyanın <strong>SHA-256</strong> bütünlük özeti doğrulanır (uyuşmazsa iptal edilir).</li>
+      <li>Mevcut veritabanının otomatik <code>pre_restore_*.sql.gz</code> güvenlik yedeği alınır.</li>
+      <li>İşlem tamamlandığında <strong>Denetim Kayıtları</strong> tablosuna işlenir.</li>
+    </ul>
+
+    <form method="post" action="{{ url_for('sistem.admin_yedekleme_geri_yukle') }}" id="restoreModalForm">
+      <input type="hidden" name="source" id="restoreSourceInput" value="local">
+      <input type="hidden" name="rel_path" id="restoreRelPathInput" value="">
+
+      <div class="fiori-field" style="margin-bottom:0.75rem;">
+        <label style="display:flex;align-items:flex-start;gap:0.5rem;font-size:12.5px;cursor:pointer;">
+          <input type="checkbox" name="confirm_check" id="restoreConfirmCheck" value="1" required>
+          <span>Mevcut verilerin üzerine yazılacağını ve öncesinde <code>pre_restore</code> güvenlik yedeği alınacağını onaylıyorum.</span>
+        </label>
+      </div>
+
+      <div class="fiori-field" style="margin-bottom:1rem;">
+        <label class="fiori-label" for="restoreConfirmText">Onaylamak için kutuya <strong>GERI YUKLE</strong> yazın <span class="req">*</span></label>
+        <input
+          type="text"
+          id="restoreConfirmText"
+          name="confirm_text"
+          class="fiori-input"
+          autocomplete="off"
+          placeholder="GERI YUKLE"
+          required
+        >
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+        <button type="button" class="fiori-btn" onclick="closeRestoreModal()">İptal</button>
+        <button type="submit" id="restoreSubmitBtn" class="fiori-btn fiori-btn--emphasized" style="background:#b91c1c;border-color:#b91c1c;" disabled>
+          Onayla ve Geri Yükle
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  var backdrop = document.getElementById('restoreModalBackdrop');
+  var sourceInput = document.getElementById('restoreSourceInput');
+  var relPathInput = document.getElementById('restoreRelPathInput');
+  var fnLabel = document.getElementById('restoreModalFilename');
+  var typeLabel = document.getElementById('restoreModalType');
+  var srcLabel = document.getElementById('restoreModalSource');
+  var checkEl = document.getElementById('restoreConfirmCheck');
+  var textEl = document.getElementById('restoreConfirmText');
+  var submitBtn = document.getElementById('restoreSubmitBtn');
+
+  function syncSubmitState() {
+    var okCheck = checkEl && checkEl.checked;
+    var okText = textEl && textEl.value.trim().toUpperCase() === 'GERI YUKLE';
+    if (submitBtn) {
+      submitBtn.disabled = !(okCheck && okText);
+    }
+  }
+
+  window.openRestoreModal = function (source, relPath, filename, backupType) {
+    sourceInput.value = source;
+    relPathInput.value = relPath;
+    fnLabel.textContent = filename;
+    typeLabel.textContent = backupType;
+    srcLabel.textContent = source === 'cloud' ? 'Bulut (rclone)' : 'Yerel';
+    checkEl.checked = false;
+    textEl.value = '';
+    syncSubmitState();
+    backdrop.style.display = 'flex';
+    textEl.focus();
+  };
+
+  window.closeRestoreModal = function () {
+    backdrop.style.display = 'none';
+  };
+
+  if (checkEl) checkEl.addEventListener('change', syncSubmitState);
+  if (textEl) textEl.addEventListener('input', syncSubmitState);
+  if (backdrop) {
+    backdrop.addEventListener('click', function (ev) {
+      if (ev.target === backdrop) closeRestoreModal();
+    });
+  }
+})();
+</script>
+{% endblock %}

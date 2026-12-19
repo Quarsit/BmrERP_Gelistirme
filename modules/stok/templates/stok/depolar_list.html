@@ -1,0 +1,130 @@
+{% extends 'base.html' %}
+
+{% block title %}Depo Tanımları{% endblock %}
+{% block current_app_label %}Depo Tanımları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('stok.lotlar_list') }}">Stok &amp; Depo Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Depo Tanımları</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Depo ve Lokasyon Tanımları</h1>
+    <p class="fiori-page-subtitle">Merkez depoları, ocak sahalarını, fason atölyeleri ve liman/serbest bölge sahalarını yönetin.</p>
+  </div>
+  <div class="fiori-page-actions">
+    {% if can_write('stok') %}
+      <a href="{{ url_for('stok.depo_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Depo Tanımı</a>
+    {% endif %}
+  </div>
+</div>
+
+{% set has_active_filters = filters.q or filters.depo_tipi or filters.durum %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('stok.depolar_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Depo kodu veya adı...">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_tip">Depo Tipi</label>
+      <select id="f_tip" name="depo_tipi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for tip in depo_tipleri %}
+          <option value="{{ tip }}" {% if filters.depo_tipi == tip %}selected{% endif %}>{{ tip }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        <option value="aktif" {% if filters.durum == 'aktif' %}selected{% endif %}>Aktif</option>
+        <option value="pasif" {% if filters.durum == 'pasif' %}selected{% endif %}>Pasif</option>
+      </select>
+    </div>
+
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('stok.depolar_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Depolar <span class="fiori-count-badge">{{ depolar|length }}</span>
+    </h2>
+  </div>
+
+  {% if depolar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table">
+        <thead>
+          <tr>
+            <th>Depo Kodu</th>
+            <th>Depo Adı</th>
+            <th>Tipi</th>
+            <th>İlişkili Cari (Fason / Tedarikçi)</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in depolar %}
+            <tr>
+              <td class="code-cell">{{ d.depo_kodu }}</td>
+              <td class="primary-cell">{{ d.depo_adi }}</td>
+              <td>
+                {% if d.depo_tipi == 'Fason Atölye' %}
+                  <span class="fiori-status fiori-status--critical">{{ d.depo_tipi }}</span>
+                {% else %}
+                  <span class="fiori-status fiori-status--info">{{ d.depo_tipi }}</span>
+                {% endif %}
+              </td>
+              <td class="muted-cell">
+                {% if d.cari %}
+                  {{ d.cari.cari_kodu }} — {{ d.cari.unvan }}
+                {% else %}
+                  -
+                {% endif %}
+              </td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if d.aktif else 'fiori-status--negative' }}">
+                  {{ 'Aktif' if d.aktif else 'Pasif' }}
+                </span>
+              </td>
+              <td class="actions-col">
+                {% if can_write('stok') %}
+                  <a href="{{ url_for('stok.depo_edit', depo_id=d.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+                {% else %}
+                  <span class="muted-cell">Salt Okunur</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kayıtlı depo bulunamadı</p>
+      <p class="fiori-empty-desc">Henüz depo veya lokasyon tanımlanmadı.</p>
+      {% if can_write('stok') %}
+        <a href="{{ url_for('stok.depo_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Depo Ekle</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

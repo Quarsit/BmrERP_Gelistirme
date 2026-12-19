@@ -1,0 +1,125 @@
+<!-- Ekstre Seçenekleri Modalı (Her zaman %100 Türkçe Arayüz) -->
+{% set _default_doc_lang = resolve_cari_doc_lang(cari) %}
+<div id="cariEkstreModal" class="fiori-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cariEkstreModalTitle" style="display:none;">
+  <div class="fiori-modal-dialog" style="max-width:580px;">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 id="cariEkstreModalTitle" class="fiori-modal-title">Ekstre Seçenekleri</h2>
+        <p style="margin:2px 0 0; font-size:0.78rem; color:#64748b;">{{ cari.cari_kodu }} &mdash; {{ cari.unvan }}</p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-ekstre-modal" aria-label="Kapat">&times;</button>
+    </div>
+
+    <form
+      id="cariEkstreOptionsForm"
+      method="get"
+      action="{{ url_for('cari.cari_ekstre_print', cari_id=cari.id) }}"
+      target="_blank"
+      data-excel-url="{{ url_for('cari.cari_ekstre_export', cari_id=cari.id) }}"
+      class="fiori-compact"
+    >
+      <input type="hidden" name="convert" value="1">
+      <input type="hidden" id="eks_lang" name="lang" value="{{ _default_doc_lang }}">
+
+      <div class="fiori-modal-body" style="display:flex; flex-direction:column; gap:0.85rem;">
+        <!-- 1. Para Birimi & Belge Dili -->
+        <div style="display:grid; grid-template-columns:1fr auto; gap:0.75rem; align-items:end; flex-wrap:wrap;">
+          <div class="fiori-field">
+            <span class="fiori-label">Para Birimi</span>
+            <div class="doc-lang-toggle" role="radiogroup" aria-label="Para Birimi" style="width:fit-content;">
+              {% for pb in ('USD', 'EUR', 'TRY') %}
+                <label
+                  class="doc-lang-btn js-eks-pb-pill {{ 'doc-lang-btn--active' if (cari.para_birimi or 'TRY') == pb else 'doc-lang-btn--inactive' }}"
+                  style="cursor:pointer; margin:0;"
+                >
+                  <input
+                    type="radio"
+                    name="para_birimi"
+                    value="{{ pb }}"
+                    {% if (cari.para_birimi or 'TRY') == pb %}checked{% endif %}
+                    style="display:none;"
+                  >
+                  <span>{{ pb }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div class="fiori-field">
+            <div class="doc-lang-control" role="group" aria-label="Belge Dili">
+              <span class="doc-lang-label">Belge Dili:</span>
+              <div class="doc-lang-toggle">
+                <button
+                  type="button"
+                  data-eks-lang="tr"
+                  class="doc-lang-btn js-eks-lang-btn {{ 'doc-lang-btn--active' if _default_doc_lang == 'tr' else 'doc-lang-btn--inactive' }}"
+                  style="border:none; cursor:pointer;"
+                >TR</button>
+                <button
+                  type="button"
+                  data-eks-lang="en"
+                  class="doc-lang-btn js-eks-lang-btn {{ 'doc-lang-btn--active' if _default_doc_lang == 'en' else 'doc-lang-btn--inactive' }}"
+                  style="border:none; cursor:pointer;"
+                >EN</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Tarih Aralığı + Hızlı Seçim Çipleri -->
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem; flex-wrap:wrap;">
+            <span class="fiori-label" style="margin:0;">Tarih Aralığı</span>
+            <div style="display:flex; gap:0.3rem; flex-wrap:wrap;">
+              <button type="button" class="fiori-btn fiori-btn--sm js-eks-date-preset" data-date-preset="this_month">Bu ay</button>
+              <button type="button" class="fiori-btn fiori-btn--sm js-eks-date-preset" data-date-preset="last_month">Geçen ay</button>
+              <button type="button" class="fiori-btn fiori-btn--sm js-eks-date-preset" data-date-preset="this_year">Bu yıl</button>
+              <button type="button" class="fiori-btn fiori-btn--sm js-eks-date-preset" data-date-preset="all">Tümü</button>
+            </div>
+          </div>
+          <div class="fiori-form-grid" style="grid-template-columns:1fr 1fr; gap:0.6rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="eks_baslangic">Başlangıç Tarihi</label>
+              <input id="eks_baslangic" name="baslangic" type="date" class="fiori-input">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="eks_bitis">Bitiş Tarihi</label>
+              <input id="eks_bitis" name="bitis" type="date" class="fiori-input">
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. İşlem Türü (boş = tümü) -->
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
+            <span class="fiori-label" style="margin:0;">İşlem Türü <span style="font-weight:400; color:#64748b;">(boş = tümü)</span></span>
+            <div style="display:flex; gap:0.35rem;">
+              <button type="button" id="jsEkstreSelectAllTypes" class="fiori-btn fiori-btn--sm fiori-btn--transparent">Tümünü seç</button>
+              <button type="button" id="jsEkstreClearTypes" class="fiori-btn fiori-btn--sm fiori-btn--transparent">Temizle</button>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:0.35rem 0.65rem; background:#f8fafc; border:1px solid var(--fiori-border, #dce3ea); border-radius:6px; padding:0.6rem 0.75rem; max-height:165px; overflow-y:auto;">
+            {% for kod, lbl in ekstre_hareket_tipleri %}
+              <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.8rem; cursor:pointer; color:#1e293b;">
+                <input type="checkbox" name="hareket_tipi" value="{{ kod }}" class="js-eks-type-cb" style="width:14px; height:14px; accent-color:#0a6ed1;">
+                <span>{{ lbl }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <!-- 4. Alt Bilgi Notu -->
+        <div style="font-size:0.78rem; color:#475569; background:#f1f5f9; border-left:3px solid #0a6ed1; padding:0.45rem 0.65rem; border-radius:4px;">
+          Seçili döviz dışındaki hareketler işlem günü kuruyla çevrilir.
+        </div>
+      </div>
+
+      <!-- Yalnızca 3 Alt Buton: Vazgeç | Excel indir | Ekstreyi Aç -->
+      <div class="fiori-modal-footer" style="display:flex; justify-content:flex-end; gap:0.5rem;">
+        <button type="button" class="fiori-btn js-close-ekstre-modal">Vazgeç</button>
+        <button type="button" id="jsEkstreDownloadExcel" class="fiori-btn fiori-btn--export fiori-btn--excel">Excel indir</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Ekstreyi Aç</button>
+      </div>
+    </form>
+  </div>
+</div>

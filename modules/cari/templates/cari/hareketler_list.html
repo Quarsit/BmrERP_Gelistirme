@@ -1,0 +1,269 @@
+{% extends 'base.html' %}
+
+{% block title %}Cari Hareketler{% endblock %}
+{% block current_app_label %}Cari Hareketler{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('master_data.cariler_list') }}">Cari Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Cari Hareketler</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Genel Cari Hareketler</h1>
+    <p class="fiori-page-subtitle">Tüm carilerin borç/alacak, tahsilat, ödeme, çek, avans, vade/kur farkı, virman ve mahsup defteri.</p>
+  </div>
+  <div class="fiori-page-actions" style="flex-wrap:wrap;">
+    <a
+      href="{{ url_for('cari.hareketler_export', format='excel', cari_id=filters.cari_id or None, islem_alt_tipi=filters.islem_alt_tipi or None, yon=filters.yon or None, para_birimi=filters.para_birimi or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None, evrak_no=filters.evrak_no or None, q=filters.q or None, durum=filters.durum or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('cari.hareketler_export', format='pdf', cari_id=filters.cari_id or None, islem_alt_tipi=filters.islem_alt_tipi or None, yon=filters.yon or None, para_birimi=filters.para_birimi or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None, evrak_no=filters.evrak_no or None, q=filters.q or None, durum=filters.durum or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+    >PDF İndir</a>
+    {% if can_write('finans') %}
+      <button type="button" class="fiori-btn fiori-btn--emphasized js-open-cari-hareket-modal">+ Hareket Ekle</button>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Döviz Bazlı KPI Özeti -->
+{% if summary_by_pb %}
+  <section class="fiori-kpi-strip" aria-label="Cari Hareket Özeti">
+    {% for s in summary_by_pb %}
+      <div class="fiori-kpi-card">
+        <span class="fiori-kpi-label">Net Hareket ({{ s.para_birimi }})</span>
+        <span class="fiori-kpi-value" style="color:{{ 'var(--fiori-neg-text)' if s.net > 0 else ('var(--fiori-pos-text)' if s.net < 0 else 'var(--fiori-text)') }};">
+          {{ s.net_mutlak|tr_money(s.para_birimi) }}
+        </span>
+        <span class="fiori-kpi-sub">
+          <strong>{{ s.net_yon }}</strong> &bull; Borç: {{ s.toplam_borc|tr_num(2) }} / Alacak: {{ s.toplam_alacak|tr_num(2) }}
+        </span>
+      </div>
+    {% endfor %}
+  </section>
+{% endif %}
+
+<!-- Otomatik Filtre Çubuğu -->
+{% set has_active_filters = filters.cari_id or filters.islem_alt_tipi or filters.yon or filters.para_birimi or filters.baslangic or filters.bitis or filters.evrak_no or filters.q or (filters.durum and filters.durum != 'AKTİF') %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('cari.hareketler_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_cari">Cari Hesap</label>
+      <select id="f_cari" name="cari_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for c in tum_cariler %}
+          <option value="{{ c.id }}" {% if filters.cari_id == (c.id|string) %}selected{% endif %}>{{ c.unvan }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_tip">İşlem Tipi</label>
+      <select id="f_tip" name="islem_alt_tipi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for grp in all_islem_gruplari %}
+          <optgroup label="{{ grp.grup }}">
+            {% for item in grp['items'] %}
+              <option value="{{ item.kod }}" {% if filters.islem_alt_tipi == item.kod %}selected{% endif %}>{{ item.etiket }}</option>
+            {% endfor %}
+          </optgroup>
+        {% endfor %}
+        <optgroup label="Diğer Maliyetler">
+          <option value="MASRAF_FATURASI" {% if filters.islem_alt_tipi == 'MASRAF_FATURASI' %}selected{% endif %}>Masraf Faturası</option>
+          <option value="FASON_FATURASI" {% if filters.islem_alt_tipi == 'FASON_FATURASI' %}selected{% endif %}>Fason Faturası</option>
+        </optgroup>
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_yon">Yön</label>
+      <select id="f_yon" name="yon" class="fiori-select">
+        <option value="">Tümü</option>
+        <option value="BORC" {% if filters.yon == 'BORC' %}selected{% endif %}>BORÇ</option>
+        <option value="ALACAK" {% if filters.yon == 'ALACAK' %}selected{% endif %}>ALACAK</option>
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_pb">Döviz</label>
+      <select id="f_pb" name="para_birimi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for pb in para_birimleri %}
+          <option value="{{ pb }}" {% if filters.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bas">Başlangıç</label>
+      <input id="f_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bit">Bitiş</label>
+      <input id="f_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_evrak">Evrak No</label>
+      <input id="f_evrak" name="evrak_no" type="text" class="fiori-input fiori-input--code" value="{{ filters.evrak_no }}" placeholder="Fatura, dekont, çek no...">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="AKTİF" {% if filters.durum == 'AKTİF' %}selected{% endif %}>Aktif</option>
+        <option value="İPTAL" {% if filters.durum == 'İPTAL' %}selected{% endif %}>İptal</option>
+        <option value="TUMU" {% if filters.durum == 'TUMU' %}selected{% endif %}>Tümü</option>
+      </select>
+    </div>
+
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('cari.hareketler_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Liste Tablosu -->
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Cari Hareket Defteri <span class="fiori-count-badge">{{ items|length }}</span>
+    </h2>
+  </div>
+
+  {% if items %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Tarih</th>
+            <th>Cari Hesap</th>
+            <th>İşlem Tipi</th>
+            <th>Evrak No / Açıklama</th>
+            <th class="num">Borç</th>
+            <th class="num">Alacak</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+            {% set h = item.hareket %}
+            {% set breakdown_id = 'bd-lst-' ~ loop.index %}
+            {% set breakdown_colspan = 7 %}
+            <tr {% if item.kalemler %}class="js-expandable-row" data-breakdown-target="{{ breakdown_id }}"{% endif %} {% if not h.aktif %}style="opacity:0.65;"{% endif %}>
+              <td style="white-space:nowrap;">
+                <div class="primary-cell">{{ h.tarih|tr_date }}</div>
+                {% if h.vade_tarihi %}
+                  <div class="cell-sub">Vade: {{ h.vade_tarihi|tr_date }}</div>
+                {% endif %}
+              </td>
+              <td>
+                {% if h.cari %}
+                  <a href="{{ url_for('cari.cari_detail', cari_id=h.cari.id) }}" class="primary-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ h.cari.unvan }}</a>
+                  <div class="cell-sub cell-sub--code">{{ h.cari.cari_kodu }}</div>
+                {% else %}
+                  <span class="muted-cell">-</span>
+                {% endif %}
+              </td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--negative' if item.yon == 'BORC' else 'fiori-status--positive' }}">
+                  {{ item.tip_etiketi }}
+                </span>
+                {% if not h.aktif %}
+                  <span class="fiori-status fiori-status--neutral" style="margin-left:3px;">İPTAL</span>
+                {% endif %}
+                {% if not h.kur_farkina_tabi and h.resolved_alt_tipi not in ('KUR_FARKI_BORC', 'KUR_FARKI_ALACAK') %}
+                  <div><span class="fiori-status fiori-status--neutral" style="font-size:0.66rem;padding:1px 5px;margin-top:2px;">Kur Farkı Muaf</span></div>
+                {% endif %}
+              </td>
+              <td>
+                <div class="primary-cell" style="font-weight:500;">{{ item.display_aciklama or h.aciklama }}</div>
+                <div class="cell-sub">
+                  {% if h.belge_no %}<span class="cell-sub--code">{{ h.belge_no }}</span>{% endif %}
+                  {% if item.kasa_banka_adi %}
+                    {% if h.belge_no %} &bull; {% endif %}{{ item.kasa_banka_adi }}
+                  {% endif %}
+                  {% if item.karsi_cari_unvan %}
+                    {% if h.belge_no or item.kasa_banka_adi %} &bull; {% endif %}Karşı: {{ item.karsi_cari_unvan }}
+                  {% endif %}
+                  {% if item.kur_etiketi %}
+                    {% if h.belge_no or item.kasa_banka_adi or item.karsi_cari_unvan %} &bull; {% endif %}
+                    <span class="cari-rate-pill">{{ item.kur_etiketi }}</span>
+                  {% endif %}
+                  {% if item.kalemler %}
+                    <button
+                      type="button"
+                      class="cari-breakdown-toggle js-toggle-breakdown"
+                      data-breakdown-target="{{ breakdown_id }}"
+                      aria-expanded="false"
+                    >Detay / Kalemler ({{ item.kalem_sayisi }}) &#9662;</button>
+                  {% endif %}
+                </div>
+              </td>
+              <td class="num" style="white-space:nowrap; font-weight:600; color:var(--fiori-neg-text);">
+                {% if item.borc > 0 %}
+                  <div>{{ item.borc|tr_money(h.para_birimi) }}</div>
+                  {% if item.kalem_ozet %}<div class="cell-sub">&middot; {{ item.kalem_ozet }}</div>{% endif %}
+                {% else %}-{% endif %}
+              </td>
+              <td class="num" style="white-space:nowrap; font-weight:600; color:var(--fiori-pos-text);">
+                {% if item.alacak > 0 %}
+                  <div>{{ item.alacak|tr_money(h.para_birimi) }}</div>
+                  {% if item.kalem_ozet %}<div class="cell-sub">&middot; {{ item.kalem_ozet }}</div>{% endif %}
+                {% else %}-{% endif %}
+              </td>
+              <td class="actions-col" style="white-space:nowrap;">
+                {% if item.editable and can_write('finans') %}
+                  <button
+                    type="button"
+                    class="fiori-btn fiori-btn--transparent fiori-btn--sm js-edit-cari-hareket"
+                    data-hareket='{{ item.modal_data|tojson }}'
+                  >Düzenle</button>
+                  <button
+                    type="button"
+                    class="fiori-btn fiori-btn--sm js-cancel-cari-hareket"
+                    style="color:var(--fiori-neg-text); border-color:var(--fiori-neg-border);"
+                    data-hareket-id="{{ h.id }}"
+                    data-summary="{{ item.tip_etiketi }} ({{ (item.borc if item.borc > 0 else item.alacak)|tr_money(h.para_birimi) }})"
+                  >İptal</button>
+                {% elif item.source_link %}
+                  <a
+                    href="{{ item.source_link.url }}"
+                    class="fiori-btn fiori-btn--transparent fiori-btn--sm"
+                    title="Kaynak belgeye git veya düzenle"
+                  >{{ item.source_link.label }} &rarr;</a>
+                {% elif h.cari %}
+                  <a href="{{ url_for('cari.cari_detail', cari_id=h.cari.id) }}" class="fiori-btn fiori-btn--sm">Kart</a>
+                {% endif %}
+              </td>
+            </tr>
+            {% include 'cari/_hareket_breakdown_row.html' %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Filtreye uygun cari hareket bulunamadı</p>
+      <p class="fiori-empty-desc">Farklı filtre kriterleri deneyebilir veya "+ Hareket Ekle" ile yeni hareket oluşturabilirsiniz.</p>
+    </div>
+  {% endif %}
+</section>
+
+{% include 'cari/_hareket_modal.html' %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('cari.static', filename='cari/cari_hareket_modal.js') }}"></script>
+{% endblock %}

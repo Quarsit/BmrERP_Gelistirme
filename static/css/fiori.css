@@ -1,0 +1,4589 @@
+/* ==========================================================================
+   MermerERP — SAP Fiori Morning Horizon Design System
+   Kurumsal, ferah, modüler ve responsive ERP arayüz kabuğu
+   ========================================================================== */
+
+:root {
+  /* Yazı Tipleri (Google Fonts + Güvenli Sistem Fallback) */
+  --govde: "Instrument Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --baslik: "Archivo", "Instrument Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 8 Basamaklı Yazı Boyutu Ölçeği (html = 15px) */
+  --fs-1: .72rem;   /* 10.8px — tablo başlıkları (BÜYÜK HARF) */
+  --fs-2: .78rem;   /* 11.7px — ikincil satır, küçük not, mini düğme */
+  --fs-3: .84rem;   /* 12.6px — süzgeçler, çipler, arama, rozetler */
+  --fs-4: .90rem;   /* 13.5px — tablo hücresi, form alanı, düğme */
+  --fs-5: 1.00rem;  /* 15.0px — onay başlığı, vurgulu satır */
+  --fs-6: 1.15rem;  /* 17.2px — modal başlığı */
+  --fs-7: 1.35rem;  /* 20.2px — panel başlığı, bakiye */
+  --fs-8: 1.60rem;  /* 24.0px — sayfa başlığı, KPI değeri */
+
+  /* Zemin ve Yazı Renkleri (Yüksek Kontrastlı Sıcak Taş & Mürekkep) */
+  --taban: #F6F6F3;
+  --yuzey: #FFFFFF;
+  --murekkep: #191C1A;
+  --soluk: #68706C;
+  --cizgi: #E5E5DF;
+  --cizgi-koyu: #D6D6CE;
+  --notr-bg: #EFEFEA;
+
+  /* Anlamlı Rozet & Durum Renkleri */
+  --verde: #0C4F38;
+  --verde-hover: #093D2B;
+  --verde-bg: #E3EFE8;
+
+  --uyari: #A66B08;
+  --uyari-yazi: #7A5A1E;
+  --uyari-bg: #FBF2DF;
+
+  --hata: #B23A2E;
+  --hata-hover: #8F2D23;
+  --hata-bg: #FAEAE7;
+
+  --bilgi: #2A5C8D;
+  --bilgi-bg: #E7EFF6;
+
+  --mor: #5B3F8C;
+  --mor-bg: #EFEAF6;
+
+  --lacivert: #1F2F6B;
+  --lacivert-bg: #E6E9F3;
+
+  --kiremit: #8C4A2F;
+  --kiremit-bg: #F6ECE7;
+
+  --alis: #B85400;
+  --alis-bg: #FBF0E6;
+
+  --excel: #1D6F42;
+  --excel-bg: #E6F3EC;
+
+  /* Geometri & Gölge */
+  --r: 10px;
+  --r-kucuk: 7px;
+  --r-modal: 14px;
+  --kontrol-y: 36px;
+  --golge: 0 1px 3px rgba(25, 28, 26, 0.06), 0 1px 2px rgba(25, 28, 26, 0.04);
+  --golge-yukari: 0 12px 32px rgba(25, 28, 26, 0.14), 0 2px 8px rgba(25, 28, 26, 0.06);
+
+  /* Mevcut Fiori Token Eşlemeleri */
+  --fiori-canvas: var(--taban);
+  --fiori-surface: var(--yuzey);
+  --fiori-surface-subtle: var(--notr-bg);
+  --fiori-surface-hover: #ECECE6;
+  --fiori-border: var(--cizgi);
+  --fiori-border-strong: var(--cizgi-koyu);
+
+  --fiori-brand: var(--verde);
+  --fiori-brand-hover: var(--verde-hover);
+  --fiori-brand-active: #072E20;
+  --fiori-brand-tint: var(--verde-bg);
+
+  --fiori-text: var(--murekkep);
+  --fiori-text-secondary: var(--soluk);
+  --fiori-text-muted: var(--soluk);
+
+  --fiori-pos-text: var(--verde);
+  --fiori-pos-bg: var(--verde-bg);
+  --fiori-pos-border: #B7D5C6;
+
+  --fiori-neg-text: var(--hata);
+  --fiori-neg-bg: var(--hata-bg);
+  --fiori-neg-border: #E5B8B3;
+
+  --fiori-crit-text: var(--uyari-yazi);
+  --fiori-crit-bg: var(--uyari-bg);
+  --fiori-crit-border: #E8CF96;
+
+  --fiori-info-text: var(--bilgi);
+  --fiori-info-bg: var(--bilgi-bg);
+  --fiori-info-border: #BDD4E8;
+
+  /* Tile Accent Colors */
+  --tile-blue: var(--bilgi);
+  --tile-teal: var(--verde);
+  --tile-indigo: var(--lacivert);
+  --tile-amber: var(--alis);
+
+  /* Layout & Elevation */
+  --shell-height: 52px;
+  --radius-sm: var(--r-kucuk);
+  --radius-md: var(--r-kucuk);
+  --radius-lg: var(--r);
+  --shadow-shell: 0 1px 4px rgba(25, 28, 26, 0.07);
+  --shadow-card: var(--golge);
+  --shadow-tile-hover: 0 8px 22px rgba(12, 79, 56, 0.12), 0 0 0 1px rgba(12, 79, 56, 0.28);
+  --shadow-popover: var(--golge-yukari);
+
+  --font-family: var(--govde);
+  --font-mono: var(--mono);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-size: 15px;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: var(--govde);
+  font-size: var(--fs-4);
+  line-height: 1.45;
+  color: var(--murekkep);
+  background-color: var(--taban);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--fiori-brand);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--fiori-brand-hover);
+}
+
+/* ==========================================================================
+   SAP Fiori Shell Bar
+   ========================================================================== */
+
+.fiori-shellbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  height: var(--shell-height);
+  background: var(--fiori-surface);
+  border-bottom: 1px solid var(--fiori-border);
+  box-shadow: var(--shadow-shell);
+}
+
+.fiori-shellbar-inner {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  margin: 0 auto;
+  padding-inline: clamp(16px, 2vw, 32px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.shellbar-left {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.shellbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius-md);
+  color: var(--fiori-text);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+  transition: background-color 0.15s ease;
+}
+
+.shellbar-brand:hover {
+  background: var(--fiori-surface-subtle);
+  color: var(--fiori-text);
+}
+
+.shellbar-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #0070f2 0%, #0040b0 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 6px rgba(0, 112, 242, 0.28);
+}
+
+.shellbar-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--fiori-border);
+}
+
+.shellbar-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 30px;
+  padding: 0 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--fiori-border);
+  background: var(--fiori-surface-subtle);
+  color: var(--fiori-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.shellbar-back-btn:hover {
+  background: #eaf3ff;
+  border-color: #b8d7fc;
+  color: var(--fiori-brand-hover);
+}
+
+.shellbar-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.3rem;
+  height: 17px;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--fiori-text-muted);
+  background: var(--fiori-surface);
+  border: 1px solid var(--fiori-border);
+  border-radius: 4px;
+  margin-left: 0.15rem;
+}
+
+/* Context Sub-Navigation Bar (Modül İçi Hızlı Geçiş Sekmeleri) */
+.fiori-subnav {
+  background: var(--fiori-surface);
+  border-bottom: 1px solid var(--fiori-border);
+  position: sticky;
+  top: var(--shell-height);
+  z-index: 90;
+}
+
+.fiori-subnav-inner {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  padding-inline: clamp(16px, 2vw, 32px);
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.fiori-subnav-group {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fiori-text-muted);
+  white-space: nowrap;
+}
+
+.fiori-subnav-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--fiori-border);
+  flex-shrink: 0;
+}
+
+.fiori-subnav-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0.2rem;
+  min-height: 38px;
+}
+
+.fiori-subnav-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--fiori-text-secondary);
+  white-space: nowrap;
+  border-bottom: 2.5px solid transparent;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.fiori-subnav-tab:hover {
+  color: var(--fiori-brand-hover);
+  background: var(--fiori-surface-subtle);
+}
+
+.fiori-subnav-tab.is-active,
+.fiori-subnav-tab.active {
+  color: var(--fiori-brand-hover);
+  font-weight: 700;
+  border-bottom-color: var(--fiori-brand);
+  background: rgba(0, 112, 242, 0.04);
+}
+
+/* Module Switcher Dropdown */
+.module-switcher {
+  position: relative;
+}
+
+.module-switcher-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 34px;
+  padding: 0 0.7rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.module-switcher-btn:hover,
+.module-switcher-btn[aria-expanded="true"] {
+  background: var(--fiori-brand-tint);
+  border-color: #cde2fc;
+  color: var(--fiori-brand-hover);
+}
+
+.module-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: 310px;
+  max-width: calc(100vw - 24px);
+  max-height: min(75vh, 520px);
+  overflow-y: auto;
+  background: var(--fiori-surface);
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+  padding: 0.5rem;
+  display: none;
+  z-index: 200;
+}
+
+.module-popover.is-open {
+  display: block;
+}
+
+.module-popover-group {
+  padding: 0.35rem 0.5rem 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fiori-text-muted);
+}
+
+.module-popover-link {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-md);
+  color: var(--fiori-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: background-color 0.12s ease;
+}
+
+.module-popover-link:hover {
+  background: var(--fiori-surface-hover);
+  color: var(--fiori-brand-hover);
+}
+
+.module-popover-link.is-active {
+  background: var(--fiori-brand-tint);
+  color: var(--fiori-brand);
+  font-weight: 600;
+}
+
+.module-popover-sep {
+  height: 1px;
+  background: var(--fiori-border);
+  margin: 0.35rem 0.25rem;
+}
+
+/* Tüm İşlemler Mega-Menü Butonu ve Geniş Paneli */
+.all-actions-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 32px;
+  padding: 0 0.7rem;
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-md);
+  background: var(--fiori-surface-subtle);
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.all-actions-btn:hover,
+.all-actions-btn[aria-expanded="true"] {
+  background: var(--fiori-brand-tint);
+  border-color: var(--fiori-pos-border);
+  color: var(--fiori-brand-hover);
+}
+
+.all-actions-backdrop {
+  position: fixed;
+  inset: var(--shell-height) 0 0 0;
+  background: rgba(25, 28, 26, 0.14);
+  z-index: 190;
+}
+
+.all-actions-panel {
+  position: fixed;
+  top: calc(var(--shell-height) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(960px, calc(100vw - 24px));
+  max-width: 960px;
+  max-height: 75vh;
+  overflow-y: auto;
+  background: var(--fiori-surface);
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+  padding: 0 1rem 1rem;
+  display: none;
+  z-index: 210;
+}
+
+.all-actions-panel.is-open {
+  display: block;
+}
+
+.all-actions-header {
+  position: sticky;
+  top: 0;
+  background: var(--fiori-surface);
+  padding: 0.85rem 0 0.7rem;
+  margin-bottom: 0.85rem;
+  border-bottom: 1px solid var(--fiori-border);
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  z-index: 2;
+}
+
+.all-actions-search-wrap {
+  position: relative;
+  flex: 1 1 auto;
+}
+
+.all-actions-search-icon {
+  position: absolute;
+  left: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--fiori-text-muted);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.all-actions-search-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 0.85rem 0 2.15rem;
+  border: 1px solid var(--fiori-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--fiori-surface-subtle);
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.86rem;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.all-actions-search-input:focus {
+  outline: none;
+  background: var(--fiori-surface);
+  border-color: var(--fiori-brand);
+  box-shadow: 0 0 0 3px rgba(12, 79, 56, 0.14);
+}
+
+.all-actions-close {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-md);
+  background: var(--fiori-surface);
+  color: var(--fiori-text-secondary);
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.all-actions-close:hover {
+  background: var(--fiori-surface-hover);
+  color: var(--fiori-text);
+}
+
+.all-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 0.9rem 1.15rem;
+  align-items: start;
+}
+
+.all-actions-col {
+  min-width: 0;
+}
+
+.all-actions-group-title {
+  display: block;
+  padding: 0 0.45rem 0.35rem;
+  margin-bottom: 0.35rem;
+  border-bottom: 1px solid var(--fiori-border);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fiori-brand-hover);
+}
+
+.all-actions-group-title:hover {
+  color: var(--fiori-brand);
+  text-decoration: underline;
+}
+
+.all-actions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.all-actions-link {
+  display: block;
+  padding: 0.36rem 0.5rem;
+  border-radius: var(--radius-sm);
+  color: var(--fiori-text);
+  font-size: 0.84rem;
+  font-weight: 500;
+  line-height: 1.3;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.all-actions-link:hover {
+  background: var(--fiori-surface-hover);
+  color: var(--fiori-brand-hover);
+}
+
+.all-actions-link.is-active {
+  background: var(--fiori-brand-tint);
+  color: var(--fiori-brand);
+  font-weight: 600;
+}
+
+.all-actions-empty {
+  padding: 1.5rem 0.75rem;
+  text-align: center;
+  color: var(--fiori-text-muted);
+  font-size: 0.875rem;
+}
+
+/* Global Search Bar */
+.shellbar-search {
+  flex: 1 1 320px;
+  max-width: 440px;
+  position: relative;
+}
+
+.shellbar-search-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 2.5rem 0 2.2rem;
+  border: 1px solid var(--fiori-border-strong);
+  border-radius: 18px;
+  background: var(--fiori-surface-subtle);
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.875rem;
+  transition: all 0.15s ease;
+}
+
+.shellbar-search-input::placeholder {
+  color: var(--fiori-text-muted);
+}
+
+.shellbar-search-input:focus {
+  outline: none;
+  background: var(--fiori-surface);
+  border-color: var(--fiori-brand);
+  box-shadow: 0 0 0 2px rgba(0, 112, 242, 0.18);
+}
+
+.shellbar-search-icon {
+  position: absolute;
+  left: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--fiori-text-muted);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.shellbar-search-kbd {
+  position: absolute;
+  right: 0.65rem;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 6px;
+  border: 1px solid var(--fiori-border);
+  border-radius: 4px;
+  background: var(--fiori-surface);
+  color: var(--fiori-text-muted);
+  font-size: 0.7rem;
+  font-family: var(--font-mono);
+  pointer-events: none;
+}
+
+/* Shellbar Right */
+.shellbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.shellbar-env-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  background: var(--fiori-surface-subtle);
+  border: 1px solid var(--fiori-border);
+  color: var(--fiori-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fiori-pos-text);
+}
+
+.status-dot.is-offline {
+  background: var(--fiori-neg-text);
+}
+
+.shellbar-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #e3efff;
+  border: 1px solid #b8d7fc;
+  color: var(--fiori-brand-hover);
+  font-size: 0.75rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ==========================================================================
+   Main Container & Page Framing
+   ========================================================================== */
+
+.fiori-main {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  padding-top: 0.95rem;
+  padding-bottom: 2rem;
+  padding-inline: clamp(16px, 2vw, 32px);
+}
+
+.fiori-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-breadcrumb a {
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-breadcrumb a:hover {
+  color: var(--fiori-brand);
+  text-decoration: underline;
+}
+
+.fiori-breadcrumb-sep {
+  color: var(--fiori-text-muted);
+}
+
+/* Page Header */
+.fiori-page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1.15rem;
+}
+
+.fiori-page-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+  letter-spacing: -0.015em;
+}
+
+.fiori-page-subtitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.875rem;
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+/* ==========================================================================
+   Fiori MessageStrip (Flash Messages)
+   ========================================================================== */
+
+.fiori-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 1rem;
+}
+
+.fiori-messagestrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--fiori-info-border);
+  background: var(--fiori-info-bg);
+  color: var(--fiori-info-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.fiori-messagestrip--positive {
+  background: var(--fiori-pos-bg);
+  border-color: var(--fiori-pos-border);
+  color: var(--fiori-pos-text);
+}
+
+.fiori-messagestrip--negative {
+  background: var(--fiori-neg-bg);
+  border-color: var(--fiori-neg-border);
+  color: var(--fiori-neg-text);
+}
+
+.fiori-messagestrip--critical {
+  background: var(--fiori-crit-bg);
+  border-color: var(--fiori-crit-border);
+  color: var(--fiori-crit-text);
+}
+
+.fiori-messagestrip--information {
+  background: var(--fiori-info-bg);
+  border-color: var(--fiori-info-border);
+  color: var(--fiori-info-text);
+}
+
+.fiori-messagestrip-body {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.fiori-messagestrip-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.15rem 0.35rem;
+  border-radius: 4px;
+  opacity: 0.75;
+}
+
+.fiori-messagestrip-close:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+/* ==========================================================================
+   Fiori Launchpad & Tiles
+   ========================================================================== */
+
+.launchpad-hero {
+  background: var(--fiori-surface);
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.launchpad-hero h1 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+}
+
+.launchpad-hero p {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  color: var(--fiori-text-secondary);
+}
+
+.launchpad-rate-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.rate-chip {
+  background: var(--fiori-surface-subtle);
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-md);
+  padding: 0.45rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  min-width: 148px;
+}
+
+.rate-chip-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--fiori-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.rate-chip-val {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.launchpad-section {
+  margin-bottom: 1.75rem;
+}
+
+.launchpad-section-title {
+  margin: 0 0 0.85rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fiori-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: clamp(10px, 1.1vw, 16px);
+  align-items: stretch;
+}
+
+.fiori-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  gap: 0.45rem;
+  padding: clamp(12px, 1.1vw, 18px);
+  background: var(--fiori-surface);
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  color: var(--fiori-text);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.fiori-tile:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-tile-hover);
+  border-color: rgba(0, 112, 242, 0.45);
+  color: var(--fiori-text);
+}
+
+.fiori-tile-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.fiori-tile-top > div {
+  min-width: 0;
+}
+
+.fiori-tile-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+.fiori-tile-subtitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--fiori-text-secondary);
+  overflow-wrap: break-word;
+}
+
+.fiori-tile-icon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fiori-brand-tint);
+  color: var(--tile-blue);
+}
+
+.fiori-tile-icon--teal {
+  background: #e6f6f8;
+  color: var(--tile-teal);
+}
+
+.fiori-tile-icon--indigo {
+  background: #edf1f5;
+  color: var(--tile-indigo);
+}
+
+.fiori-tile-icon--amber {
+  background: #fff3e6;
+  color: var(--tile-amber);
+}
+
+.fiori-tile-kpi {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0.55rem 0 0.25rem;
+}
+
+.fiori-tile-number {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--fiori-brand);
+  font-variant-numeric: tabular-nums;
+}
+
+.fiori-tile-unit {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-tile-footer {
+  margin-top: auto;
+  font-size: 0.76rem;
+  color: var(--fiori-text-muted);
+  border-top: 1px solid #eef2f6;
+  padding-top: 0.55rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.fiori-tile-footer span:last-child {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Buttons (SAP Fiori Horizon Button Semantics)
+   ========================================================================== */
+
+.fiori-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 36px;
+  padding: 0 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--fiori-border-strong);
+  background: var(--fiori-surface);
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+
+.fiori-btn:hover {
+  background: var(--fiori-surface-hover);
+  border-color: var(--fiori-brand);
+  color: var(--fiori-brand-hover);
+}
+
+.fiori-btn--emphasized {
+  background: var(--fiori-brand);
+  border-color: var(--fiori-brand);
+  color: #ffffff;
+}
+
+.fiori-btn--emphasized:hover {
+  background: var(--fiori-brand-hover);
+  border-color: var(--fiori-brand-hover);
+  color: #ffffff;
+}
+
+.fiori-btn--transparent {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fiori-brand);
+}
+
+.fiori-btn--transparent:hover {
+  background: var(--fiori-brand-tint);
+  border-color: transparent;
+  color: var(--fiori-brand-hover);
+}
+
+.fiori-btn--sm {
+  height: 30px;
+  padding: 0 0.65rem;
+  font-size: 0.8rem;
+}
+
+/* ==========================================================================
+   Fiori Cards, Filter Bar & List Report Tables
+   ========================================================================== */
+
+.fiori-card {
+  background: var(--fiori-surface);
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  margin-bottom: 1rem;
+  overflow: hidden;
+}
+
+.fiori-filterbar {
+  padding: 1rem 1.15rem;
+}
+
+.fiori-filterbar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.8rem;
+  align-items: end;
+}
+
+.fiori-filterbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fiori-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.85rem 1.15rem;
+  border-bottom: 1px solid var(--fiori-border);
+  background: var(--fiori-surface);
+}
+
+.fiori-toolbar-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fiori-count-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+  background: var(--fiori-surface-subtle);
+  border: 1px solid var(--fiori-border);
+  color: var(--fiori-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.fiori-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.fiori-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.fiori-table thead th {
+  text-align: left;
+  padding: 0.72rem 1rem;
+  background: var(--fiori-surface-subtle);
+  border-bottom: 1px solid var(--fiori-border);
+  color: var(--fiori-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.fiori-table tbody td {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid #edf1f5;
+  color: var(--fiori-text);
+  vertical-align: middle;
+}
+
+.fiori-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.fiori-table tbody tr:hover {
+  background: var(--fiori-surface-hover);
+}
+
+/* Sayısal sütunlar kesinlikle sağa hizalı ve tabular-nums */
+.fiori-table th.num,
+.fiori-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fiori-table th.actions-col,
+.fiori-table td.actions-col {
+  text-align: right;
+  white-space: nowrap;
+  width: 1%;
+}
+
+.code-cell {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--fiori-brand-hover);
+  white-space: nowrap;
+}
+
+.primary-cell {
+  font-weight: 600;
+  color: var(--fiori-text);
+}
+
+.muted-cell {
+  color: var(--fiori-text-secondary);
+  font-size: 0.83rem;
+}
+
+.currency-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.48rem;
+  border-radius: 5px;
+  background: #edf2f7;
+  color: var(--fiori-text);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+/* Object Status Badges */
+.fiori-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fiori-status--positive {
+  background: var(--fiori-pos-bg);
+  color: var(--fiori-pos-text);
+  border: 1px solid var(--fiori-pos-border);
+}
+
+.fiori-status--negative {
+  background: var(--fiori-neg-bg);
+  color: var(--fiori-neg-text);
+  border: 1px solid var(--fiori-neg-border);
+}
+
+.fiori-status--info {
+  background: var(--fiori-info-bg);
+  color: var(--fiori-info-text);
+  border: 1px solid var(--fiori-info-border);
+}
+
+.fiori-status--neutral {
+  background: #f0f3f6;
+  color: var(--fiori-text-secondary);
+  border: 1px solid var(--fiori-border);
+}
+
+.fiori-status--critical {
+  background: var(--fiori-crit-bg);
+  color: var(--fiori-crit-text);
+  border: 1px solid var(--fiori-crit-border);
+}
+
+/* KPI Özet Şeridi (List Report üst özet kartları) */
+.fiori-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.fiori-kpi-card {
+  background: var(--fiori-surface);
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 0.9rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.fiori-kpi-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fiori-text-muted);
+}
+
+.fiori-kpi-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.fiori-kpi-sub {
+  font-size: 0.78rem;
+  color: var(--fiori-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fiori-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 0.55rem 0.72rem;
+  border: 1px solid var(--fiori-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--fiori-surface);
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.88rem;
+  resize: vertical;
+}
+
+.fiori-textarea:focus {
+  outline: none;
+  border-color: var(--fiori-brand);
+  box-shadow: 0 0 0 2px rgba(0, 112, 242, 0.18);
+}
+
+.fiori-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--fiori-info-bg);
+  border: 1px solid var(--fiori-info-border);
+  color: var(--fiori-info-text);
+  font-size: 0.86rem;
+  margin-top: 0.85rem;
+}
+
+.fiori-section-highlight {
+  border-color: rgba(0, 112, 242, 0.45);
+  box-shadow: 0 0 0 2px rgba(0, 112, 242, 0.08);
+}
+
+/* ==========================================================================
+   Sistem Geneli Otomatik BÜYÜK HARF (e-posta, şifre, URL hariç)
+   ========================================================================== */
+
+input[type="text"]:not([data-no-uppercase="true"]),
+input[type="search"]:not([data-no-uppercase="true"]),
+textarea:not([data-no-uppercase="true"]) {
+  text-transform: uppercase;
+}
+
+input[type="email"],
+input[type="password"],
+input[type="url"],
+[data-no-uppercase="true"] {
+  text-transform: none;
+}
+
+/* Çoklu Rol / Onay Kutusu Grupları */
+.fiori-checkbox-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.fiori-check-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--fiori-border-strong);
+  background: var(--fiori-surface);
+  color: var(--fiori-text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.14s ease;
+}
+
+.fiori-check-chip:hover {
+  border-color: var(--fiori-brand);
+  background: var(--fiori-brand-tint);
+}
+
+.fiori-check-chip input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--fiori-brand);
+  cursor: pointer;
+}
+
+.fiori-badge-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+/* Kategori Seçim Şeridi (SAP Fiori Segmented Button) */
+.fiori-segmented {
+  display: inline-flex;
+  border: 1px solid var(--fiori-border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--fiori-surface-subtle);
+}
+
+.fiori-seg-btn {
+  padding: 0.55rem 1.35rem;
+  border: none;
+  border-right: 1px solid var(--fiori-border);
+  background: transparent;
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.fiori-seg-btn:last-child {
+  border-right: none;
+}
+
+.fiori-seg-btn:hover {
+  background: var(--fiori-brand-tint);
+  color: var(--fiori-brand-hover);
+}
+
+.fiori-seg-btn.is-active {
+  background: var(--fiori-brand);
+  color: #ffffff;
+}
+
+/* Dinamik Çoklu Ölçü / Kasa Grup Tablosu */
+.fiori-group-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.65rem;
+}
+
+.fiori-group-table th {
+  text-align: left;
+  padding: 0.55rem 0.6rem;
+  background: var(--fiori-surface-subtle);
+  border-bottom: 1px solid var(--fiori-border);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--fiori-text-secondary);
+  white-space: nowrap;
+}
+
+.fiori-group-table th.num,
+.fiori-group-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fiori-group-table td {
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid #edf1f5;
+  vertical-align: middle;
+}
+
+.fiori-group-table tfoot td {
+  padding: 0.75rem 0.6rem;
+  background: var(--fiori-surface-subtle);
+  border-top: 2px solid var(--fiori-border);
+  font-weight: 700;
+}
+
+.fiori-btn--danger-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fiori-neg-text);
+}
+
+.fiori-btn--danger-ghost:hover {
+  background: var(--fiori-neg-bg);
+  border-color: var(--fiori-neg-border);
+  color: var(--fiori-neg-text);
+}
+
+.fiori-btn--danger {
+  background: #c50000;
+  border-color: #b00000;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.fiori-btn--danger:hover:not(:disabled) {
+  background: #a30000;
+  border-color: #8c0000;
+  color: #ffffff;
+}
+
+.fiori-btn--danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fiori-table th.select-col,
+.fiori-table td.select-col {
+  width: 34px;
+  text-align: center;
+  padding-left: 8px;
+  padding-right: 4px;
+}
+
+.fiori-table .select-col input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--fiori-brand);
+  cursor: pointer;
+}
+
+.fiori-inline-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+}
+
+.fiori-inline-add .fiori-field {
+  flex: 1 1 260px;
+}
+
+.fiori-subtle-section {
+  background: var(--fiori-surface-subtle);
+}
+
+/* Shell Bar Firma Switcher & Login Ekranı */
+.company-switcher {
+  position: relative;
+}
+
+.shellbar-company-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 32px;
+  padding: 0 0.72rem;
+  border-radius: 999px;
+  background: var(--fiori-surface-subtle);
+  border: 1px solid var(--fiori-border);
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  max-width: 260px;
+  transition: all 0.14s ease;
+}
+
+.shellbar-company-pill:hover {
+  border-color: var(--fiori-brand);
+  background: var(--fiori-brand-tint);
+  color: var(--fiori-brand-hover);
+}
+
+.shellbar-company-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.module-popover--right {
+  left: auto;
+  right: 0;
+  width: 290px;
+}
+
+.fiori-login-body {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, #eef4fc 0%, #f5f6f7 55%, #e9eef5 100%);
+  padding: 1.5rem;
+}
+
+.fiori-login-wrap {
+  width: 100%;
+  max-width: 420px;
+}
+
+.fiori-login-card {
+  padding: 1.85rem 1.75rem;
+  box-shadow: 0 12px 34px rgba(29, 45, 62, 0.12), 0 0 1px rgba(29, 45, 62, 0.12);
+}
+
+.fiori-login-header {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin-bottom: 1.35rem;
+}
+
+.fiori-login-title {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+}
+
+.fiori-login-subtitle {
+  margin: 0.15rem 0 0;
+  font-size: 0.82rem;
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+.fiori-login-foot {
+  text-align: center;
+  margin-top: 1rem;
+  font-size: 0.78rem;
+  color: var(--fiori-text-muted);
+}
+
+.fiori-empty {
+  padding: 3rem 1.5rem;
+  text-align: center;
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-empty-title {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+}
+
+.fiori-empty-desc {
+  margin: 0 0 1rem;
+  font-size: 0.875rem;
+}
+
+/* ==========================================================================
+   Fiori Object Page (Forms)
+   ========================================================================== */
+
+.fiori-object-section {
+  padding: 1.25rem 1.35rem;
+}
+
+.fiori-section-heading {
+  margin: 0 0 1rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--fiori-border);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+}
+
+.fiori-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 1.35rem;
+}
+
+.fiori-form-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.fiori-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.fiori-field--full {
+  grid-column: 1 / -1;
+}
+
+.fiori-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-label .req {
+  color: var(--fiori-neg-text);
+  margin-left: 2px;
+}
+
+.fiori-input,
+.fiori-select {
+  width: 100%;
+  height: 36px;
+  padding: 0 0.72rem;
+  border: 1px solid var(--fiori-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--fiori-surface);
+  color: var(--fiori-text);
+  font-family: inherit;
+  font-size: 0.88rem;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.fiori-input:focus,
+.fiori-select:focus {
+  outline: none;
+  border-color: var(--fiori-brand);
+  box-shadow: 0 0 0 2px rgba(0, 112, 242, 0.18);
+}
+
+.fiori-input:disabled,
+.fiori-select:disabled {
+  background: var(--fiori-surface-subtle);
+  color: var(--fiori-text-muted);
+  cursor: not-allowed;
+}
+
+.fiori-input--num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
+
+.fiori-input--code {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.fiori-help {
+  font-size: 0.75rem;
+  color: var(--fiori-text-muted);
+}
+
+.fiori-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  height: 36px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.fiori-switch-wrap input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--fiori-brand);
+  cursor: pointer;
+}
+
+/* Object Page Sticky Footer Bar */
+.fiori-object-footer {
+  position: sticky;
+  bottom: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  padding: 0.8rem 1.25rem;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 6px 20px rgba(29, 45, 62, 0.12);
+  margin-top: 1.25rem;
+}
+
+/* Global Footer */
+.fiori-footer-note {
+  margin-top: 2rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--fiori-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  color: var(--fiori-text-muted);
+}
+
+/* ==========================================================================
+   Responsive Adjustments
+   ========================================================================== */
+
+@media (max-width: 900px) {
+  .fiori-form-grid,
+  .fiori-form-grid--3 {
+    grid-template-columns: 1fr;
+  }
+
+  .shellbar-env-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .fiori-shellbar-inner {
+    gap: 0.5rem;
+  }
+
+  .shellbar-search {
+    display: none;
+  }
+
+  .fiori-main {
+    padding-top: 0.85rem;
+    padding-bottom: 1.75rem;
+  }
+}
+
+
+/* ==========================================================================
+   SAP Fiori Compact Density & Sekmeli Tanımlamalar Bileşenleri (fiori-ux-audit)
+   ========================================================================== */
+
+.fiori-compact .fiori-object-section {
+  padding: 0.95rem 1.1rem;
+  margin-bottom: 0.85rem;
+}
+
+.fiori-compact .fiori-section-heading {
+  font-size: 0.95rem;
+  margin-bottom: 0.65rem;
+  padding-bottom: 0.4rem;
+}
+
+.fiori-compact .fiori-form-grid {
+  gap: 0.6rem 0.75rem;
+}
+
+.fiori-compact .fiori-label {
+  font-size: 0.78rem;
+  margin-bottom: 0.2rem;
+}
+
+.fiori-compact .fiori-input,
+.fiori-compact .fiori-select {
+  height: 33px;
+  padding: 0.28rem 0.6rem;
+  font-size: 0.86rem;
+}
+
+.fiori-compact .fiori-textarea {
+  padding: 0.4rem 0.6rem;
+  font-size: 0.86rem;
+  min-height: 54px;
+}
+
+.fiori-compact .fiori-help {
+  font-size: 0.73rem;
+  margin-top: 0.15rem;
+}
+
+.fiori-form-grid--3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem 0.75rem;
+}
+
+.fiori-form-grid--4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem 0.75rem;
+}
+
+.fiori-field--span2 {
+  grid-column: span 2;
+}
+
+.fiori-field--span3 {
+  grid-column: span 3;
+}
+
+.fiori-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--fiori-border);
+  margin-bottom: 1rem;
+  background: var(--fiori-surface);
+  padding: 0.5rem 0.75rem 0 0.75rem;
+  border-radius: 10px 10px 0 0;
+  border: 1px solid var(--fiori-border);
+}
+
+.fiori-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.6rem 0.95rem;
+  color: var(--fiori-text-secondary);
+  text-decoration: none;
+  font-size: 0.86rem;
+  font-weight: 600;
+  border-bottom: 2.5px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.fiori-tab:hover {
+  color: var(--fiori-brand);
+  background: var(--fiori-surface-subtle);
+}
+
+.fiori-tab.is-active {
+  color: var(--fiori-brand);
+  border-bottom-color: var(--fiori-brand);
+}
+
+@media (max-width: 1024px) {
+  .fiori-form-grid--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fiori-form-grid--3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fiori-field--span3 {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 640px) {
+  .fiori-form-grid--4,
+  .fiori-form-grid--3 {
+    grid-template-columns: 1fr;
+  }
+  .fiori-field--span2,
+  .fiori-field--span3 {
+    grid-column: span 1;
+  }
+}
+
+/* ==========================================================================
+   Kompakt Raporlama (Excel/PDF) ve Otomatik Filtre Aksiyon Butonları
+   ========================================================================== */
+
+.fiori-btn--export {
+  height: 34px;
+  padding: 0 0.78rem;
+  font-size: 0.82rem;
+  gap: 0.35rem;
+}
+
+.fiori-btn--excel {
+  color: #166534;
+  border-color: #b7dfc4;
+  background: #f3faf5;
+}
+
+.fiori-btn--excel:hover {
+  background: #e2f5e8;
+  border-color: #166534;
+  color: #14532d;
+}
+
+.fiori-btn--pdf {
+  color: #991b1b;
+  border-color: #f3c1c1;
+  background: #fff5f5;
+}
+
+.fiori-btn--pdf:hover {
+  background: #fee2e2;
+  border-color: #991b1b;
+  color: #7f1d1d;
+}
+
+.fiori-filter-clear-btn {
+  height: 36px;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Yüksek Yoğunluklu Kompakt Tablo, Kart-Satır Ayrımı & Çift Satırlı Hücreler
+   ========================================================================== */
+
+.fiori-table-wrap {
+  background: #f4f6f9;
+  padding: 4px 10px 8px;
+}
+
+.fiori-table {
+  font-size: 13px;
+  border-collapse: separate;
+  border-spacing: 0 5px;
+}
+
+.fiori-table thead th {
+  padding: 6px 10px;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  background: transparent;
+  border-bottom: 1px solid #dce3ea;
+}
+
+.fiori-table tbody tr {
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.045);
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.fiori-table tbody td {
+  padding: 6px 10px;
+  vertical-align: middle;
+  line-height: 1.28;
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.fiori-table tbody tr:nth-child(even) td {
+  background: #f8fafc;
+}
+
+.fiori-table tbody td:first-child {
+  border-left: 1px solid #e2e8f0;
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+.fiori-table tbody td:last-child {
+  border-right: 1px solid #e2e8f0;
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+.fiori-table tbody tr:last-child td {
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.fiori-table tbody tr:hover {
+  background: transparent;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+}
+
+.fiori-table tbody tr:hover td {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.fiori-table tfoot td {
+  padding: 7px 10px;
+  background: #edf4ff;
+  border-top: 1px solid #cbd5e1;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.fiori-table tfoot td:first-child {
+  border-left: 1px solid #cbd5e1;
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+.fiori-table tfoot td:last-child {
+  border-right: 1px solid #cbd5e1;
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+.fiori-table .primary-cell {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fiori-text);
+  line-height: 1.25;
+}
+
+.fiori-table .code-cell {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.fiori-table .cell-sub,
+.fiori-table .muted-cell {
+  font-size: 11.5px;
+  color: var(--fiori-text-muted);
+  line-height: 1.22;
+}
+
+.fiori-table .cell-sub {
+  margin-top: 2px;
+}
+
+.fiori-table .cell-sub--code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-table .fiori-status {
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.25;
+  min-height: 20px;
+}
+
+.fiori-table .currency-badge {
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.fiori-table .fiori-btn--sm {
+  height: 25px;
+  padding: 0 0.52rem;
+  font-size: 11.5px;
+  border-radius: 5px;
+}
+
+.fiori-table .actions-col {
+  white-space: nowrap;
+}
+
+.fiori-table .fiori-badge-list {
+  gap: 0.25rem;
+}
+
+/* Kompakt Filter Bar & Page Header Yoğunluğu */
+.fiori-page-header {
+  margin-bottom: 0.75rem;
+  gap: 0.75rem;
+}
+
+.fiori-page-title {
+  font-size: 1.35rem;
+}
+
+.fiori-filterbar {
+  padding: 0.65rem 0.95rem;
+  margin-bottom: 0.75rem;
+}
+
+.fiori-filterbar-grid {
+  gap: 0.55rem 0.75rem;
+}
+
+.fiori-toolbar {
+  padding: 0.6rem 0.95rem;
+}
+
+/* ==========================================================================
+   Tam Genişlik Fiori Launchpad — Tek Kesintisiz Grid & Operasyon Özet Şeridi
+   ========================================================================== */
+
+.launchpad-hero--compact {
+  padding: 0.8rem 1.15rem;
+  margin-bottom: 0.75rem;
+  gap: 0.75rem;
+}
+
+.launchpad-hero--compact h1 {
+  font-size: 1.2rem;
+}
+
+.launchpad-hero--compact p {
+  font-size: 0.82rem;
+  margin-top: 0.12rem;
+}
+
+.launchpad-hero--compact .rate-chip {
+  padding: 0.3rem 0.65rem;
+  min-width: 136px;
+}
+
+.launchpad-hero--compact .rate-chip-label {
+  font-size: 0.68rem;
+}
+
+.launchpad-hero--compact .rate-chip-val {
+  font-size: 0.88rem;
+}
+
+.launchpad-ops-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: clamp(10px, 1.1vw, 16px);
+  margin-bottom: 0.9rem;
+}
+
+.launchpad-ops-item {
+  background: var(--fiori-surface);
+  border: 1px solid var(--fiori-border);
+  border-left: 3px solid var(--fiori-brand);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  box-shadow: var(--shadow-card);
+  color: var(--fiori-text);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.launchpad-ops-item:hover {
+  transform: translateY(-1px);
+  border-color: var(--fiori-brand);
+  color: var(--fiori-text);
+}
+
+.launchpad-ops-item--teal {
+  border-left-color: var(--tile-teal);
+}
+
+.launchpad-ops-item--amber {
+  border-left-color: var(--tile-amber);
+}
+
+.launchpad-ops-item--indigo {
+  border-left-color: var(--tile-indigo);
+}
+
+.launchpad-ops-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fiori-text-muted);
+}
+
+.launchpad-ops-sub {
+  display: block;
+  font-size: 11.5px;
+  color: var(--fiori-text-secondary);
+  margin-top: 1px;
+}
+
+.launchpad-ops-val {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--fiori-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.launchpad-group {
+  margin-bottom: 1.2rem;
+}
+
+.launchpad-group-header {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.55rem;
+}
+
+.launchpad-group-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+  letter-spacing: -0.01em;
+}
+
+.launchpad-unified-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: clamp(10px, 1.1vw, 16px);
+  align-items: stretch;
+}
+
+.launchpad-unified-grid .fiori-tile {
+  height: 100%;
+  padding: clamp(12px, 1.1vw, 18px);
+}
+
+.fiori-tile-category {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  margin-bottom: 0.4rem;
+  border-radius: 4px;
+  background: var(--fiori-surface-subtle);
+  border: 1px solid var(--fiori-border);
+  color: var(--fiori-text-secondary);
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.fiori-tile-category--blue {
+  background: #edf5ff;
+  border-color: #c5defc;
+  color: #0057d2;
+}
+
+.fiori-tile-category--teal {
+  background: #e6f6f8;
+  border-color: #b7e1e7;
+  color: #046c7a;
+}
+
+.fiori-tile-category--indigo {
+  background: #edf1f5;
+  border-color: #cfd8e3;
+  color: #364b60;
+}
+
+.fiori-tile-category--amber {
+  background: #fff4e5;
+  border-color: #f3d2a2;
+  color: #9a4400;
+}
+
+.launchpad-unified-grid .fiori-tile-title {
+  font-size: 0.95rem;
+}
+
+.launchpad-unified-grid .fiori-tile-subtitle {
+  font-size: 0.77rem;
+  line-height: 1.3;
+}
+
+.launchpad-unified-grid .fiori-tile-kpi {
+  margin: 0.65rem 0 0.45rem;
+}
+
+.launchpad-unified-grid .fiori-tile-number {
+  font-size: 1.75rem;
+}
+
+/* ==========================================================================
+   Stok Detay Ekranı, Giydirilmiş Maliyet Özeti, Kaynak Zinciri & Timeline
+   ========================================================================== */
+
+.lot-detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.lot-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.lot-metric {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  padding: 0.55rem 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.lot-metric--highlight {
+  background: #ebf5ff;
+  border-color: #b4d6fa;
+}
+
+.lot-metric-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--fiori-text-muted);
+}
+
+.lot-metric-val {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--fiori-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.lot-metric-sub {
+  font-size: 11.5px;
+  color: var(--fiori-text-secondary);
+}
+
+.lineage-chain {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.lineage-node {
+  background: #f8fafc;
+  border: 1px solid #dce3ea;
+  border-radius: 8px;
+  padding: 0.55rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 170px;
+}
+
+.lineage-node--current {
+  background: #ebf5ff;
+  border-color: var(--fiori-brand);
+}
+
+.lineage-arrow {
+  display: inline-flex;
+  align-items: center;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--fiori-text-muted);
+}
+
+/* Kronolojik Yaşam Döngüsü Zaman Çizelgesi */
+.fiori-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0.15rem 0 0 0.85rem;
+  border-left: 2px solid #dce3ea;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.fiori-timeline-item {
+  position: relative;
+  padding-left: 0.65rem;
+}
+
+.fiori-timeline-dot {
+  position: absolute;
+  left: -1.32rem;
+  top: 0.28rem;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--fiori-brand);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px #cbd5e1;
+}
+
+.fiori-timeline-item--positive .fiori-timeline-dot {
+  background: var(--fiori-pos-text);
+}
+
+.fiori-timeline-item--critical .fiori-timeline-dot {
+  background: var(--fiori-crit-text);
+}
+
+.fiori-timeline-item--negative .fiori-timeline-dot {
+  background: var(--fiori-neg-text);
+}
+
+.fiori-timeline-item--neutral .fiori-timeline-dot {
+  background: var(--fiori-text-muted);
+}
+
+.fiori-timeline-content {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  padding: 0.5rem 0.7rem;
+}
+
+.fiori-timeline-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.fiori-timeline-title {
+  font-size: 12.5px;
+  color: var(--fiori-text);
+}
+
+.fiori-timeline-date {
+  font-size: 11px;
+  color: var(--fiori-text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fiori-timeline-desc {
+  margin: 0.2rem 0 0;
+  font-size: 12px;
+  color: var(--fiori-text-secondary);
+  line-height: 1.35;
+}
+
+.fiori-timeline-meta {
+  margin-top: 0.35rem;
+}
+
+/* Fiori Modal Diyalog */
+.fiori-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: rgba(29, 45, 62, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.fiori-modal-backdrop[hidden] {
+  display: none !important;
+}
+
+.fiori-modal-dialog,
+.fiori-modal,
+.modal-card,
+.modal-content {
+  width: 100%;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--sap-surface, #ffffff) !important;
+  border: 1px solid #d9d9d9;
+  border-radius: 12px;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.25);
+  overflow: hidden;
+  color: var(--fiori-text);
+}
+
+.fiori-modal-dialog > form,
+.fiori-modal > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--sap-surface, #ffffff);
+}
+
+.fiori-modal-header {
+  padding: 0.85rem 1.1rem;
+  border-bottom: 1px solid var(--fiori-border);
+  background: var(--sap-surface, #ffffff);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-shrink: 0;
+}
+
+.fiori-modal-close {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fiori-text-secondary);
+  font-size: 1.35rem;
+  line-height: 1;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.fiori-modal-close:hover {
+  background: var(--fiori-surface-subtle);
+  color: var(--fiori-text);
+}
+
+.fiori-modal-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--fiori-text);
+}
+
+.fiori-modal-subtitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--fiori-text-secondary);
+}
+
+.fiori-modal-body {
+  padding: 0.95rem 1.1rem;
+  background: var(--sap-surface, #ffffff);
+  overflow-y: auto;
+}
+
+.fiori-modal-footer {
+  padding: 0.75rem 1.1rem;
+  border-top: 1px solid var(--fiori-border);
+  background: var(--fiori-surface-subtle);
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.fiori-btn--cost {
+  color: #0057d2;
+  border-color: #9ec5fa;
+  background: #edf5ff;
+  font-weight: 600;
+}
+
+.fiori-btn--cost:hover {
+  background: #dcebff;
+  border-color: #0070f2;
+  color: #0047ad;
+}
+
+.quick-lot-picker {
+  border: 1px solid #d5e2f2;
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  padding: 0.6rem 0.7rem;
+}
+
+.quick-lot-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.45rem;
+}
+
+.quick-lot-picker-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  margin-bottom: 0.45rem;
+}
+
+.quick-lot-picker-tools .fiori-input {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.quick-lot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-bottom: 0.45rem;
+}
+
+.quick-lot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e6f0ff;
+  border: 1px solid #b4d6fa;
+  font-size: 0.74rem;
+  color: #1d3a5c;
+}
+
+.quick-lot-chip-rm {
+  border: none;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.quick-lot-chip-rm:hover {
+  color: var(--fiori-neg-text);
+}
+
+.quick-lot-list {
+  max-height: 162px;
+  overflow-y: auto;
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+}
+
+.quick-lot-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.38rem 0.6rem;
+  border-bottom: 1px solid #edf1f5;
+  cursor: pointer;
+  font-size: 0.8rem;
+  transition: background-color 0.12s ease;
+}
+
+.quick-lot-option:last-child {
+  border-bottom: none;
+}
+
+.quick-lot-option:hover {
+  background: #f1f5f9;
+}
+
+.quick-lot-option input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--fiori-brand);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.quick-lot-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.quick-lot-desc {
+  color: var(--fiori-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-lot-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.77rem;
+}
+
+.quick-lot-alloc-preview {
+  margin-top: 0.45rem;
+  padding: 0.42rem 0.7rem;
+  border-radius: var(--radius-md);
+  background: #eef6ff;
+  border: 1px dashed #9ec5fa;
+  font-size: 0.76rem;
+  color: #1d3a5c;
+  line-height: 1.4;
+}
+
+.cost-modal-info {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  background: #edf5ff;
+  border-color: #c5defc;
+  color: #1d3a5c;
+  padding: 0.55rem 0.75rem;
+}
+
+.cost-modal-supplier-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(165px, 1fr);
+  gap: 0.65rem 0.75rem;
+  align-items: end;
+}
+
+.cost-modal-checkbox-field {
+  justify-content: flex-end;
+}
+
+.cost-preview-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  border: 1px solid #d5e2f2;
+  font-size: 0.8rem;
+}
+
+.cost-preview-item {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.cost-preview-label {
+  color: var(--fiori-text-secondary);
+}
+
+.cost-preview-val {
+  color: var(--fiori-brand);
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-preview-sub {
+  font-size: 0.75rem;
+  color: var(--fiori-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-preview-sep {
+  color: #cbd5e1;
+  font-weight: 700;
+}
+
+@media (max-width: 1024px) {
+  .lot-detail-layout {
+    grid-template-columns: 1fr;
+  }
+  .lot-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .lot-summary-grid,
+  .cost-modal-supplier-row {
+    grid-template-columns: 1fr;
+  }
+  .cost-preview-sep {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   4 Adımlı Akıllı Excel İçe Aktarma Sihirbazı (Stok & Üretim)
+   ========================================================================== */
+
+.excel-wizard-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin-bottom: 0.85rem;
+}
+
+.excel-step-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-md);
+  background: var(--fiori-surface-subtle);
+  color: var(--fiori-text-secondary);
+  font-family: inherit;
+  font-size: 0.77rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.excel-step-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.excel-step-pill.is-active {
+  background: var(--fiori-brand-tint);
+  border-color: var(--fiori-brand);
+  color: var(--fiori-brand-hover);
+}
+
+.excel-step-pill.is-done {
+  background: var(--fiori-pos-bg);
+  border-color: var(--fiori-pos-border);
+  color: var(--fiori-pos-text);
+}
+
+.excel-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.08);
+  font-size: 0.72rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.excel-step-pill.is-active .excel-step-num {
+  background: var(--fiori-brand);
+  color: #ffffff;
+}
+
+.excel-step-pill.is-done .excel-step-num {
+  background: var(--fiori-pos-text);
+  color: #ffffff;
+}
+
+.excel-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 1.5rem 1rem;
+  border: 2px dashed var(--fiori-border-strong);
+  border-radius: var(--radius-lg);
+  background: #f8fafc;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.excel-dropzone:hover,
+.excel-dropzone.is-dragover {
+  border-color: var(--fiori-brand);
+  background: var(--fiori-brand-tint);
+}
+
+.excel-file-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--fiori-pos-bg);
+  border: 1px solid var(--fiori-pos-border);
+  color: var(--fiori-pos-text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+}
+
+.excel-mapping-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.excel-preview-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  border: 1px solid #d5e2f2;
+  font-size: 0.8rem;
+  margin-bottom: 0.65rem;
+}
+
+.excel-error-box {
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-md);
+  background: var(--fiori-neg-bg);
+  border: 1px solid var(--fiori-neg-border);
+  color: var(--fiori-neg-text);
+  font-size: 0.8rem;
+  margin-bottom: 0.75rem;
+}
+
+.excel-error-box ul {
+  margin: 0.25rem 0 0 1.1rem;
+  padding: 0;
+}
+
+.excel-step-pane {
+  display: none;
+}
+
+.excel-step-pane.is-active {
+  display: block;
+}
+
+.excel-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 1.1rem;
+  border-top: 1px solid var(--fiori-border);
+  background: var(--fiori-surface-subtle);
+}
+
+@media (max-width: 768px) {
+  .excel-wizard-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .excel-mapping-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   Cari Kart Detayı, Çok Yönlü Cari Hareket Modalı, Temaslar & Kişiler
+   ========================================================================== */
+
+.fiori-modal-dialog--lg {
+  max-width: 780px;
+}
+
+.fiori-modal-dialog--xl {
+  max-width: 980px;
+}
+
+.fiori-modal-dialog--sm {
+  max-width: 480px;
+}
+
+.fatura-live-totals {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.4rem;
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  border: 1px solid #dbe4ef;
+}
+
+.fatura-live-total-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fatura-live-total-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--fiori-text-muted);
+}
+
+.fatura-live-total-item--grand strong {
+  font-size: 1.05rem;
+  color: var(--fiori-brand);
+}
+
+.fsp-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.55rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  border: 1px solid #dbe4ef;
+}
+
+.fsp-table-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+}
+
+.fsp-table-scroll tr.is-disabled-row {
+  opacity: 0.58;
+}
+
+.fsp-modal-footer {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.fsp-summary-pill {
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  background: #eef5ff;
+  border: 1px solid #c5defc;
+  color: #164b8a;
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.fsp-price-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.fsp-common-price-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--fiori-text-secondary);
+}
+
+@media (max-width: 900px) {
+  .fsp-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .fsp-filter-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cari-detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.95fr) minmax(300px, 1fr);
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.cari-detail-main,
+.cari-detail-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.cari-balance-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.7rem;
+  border-bottom: 1px solid var(--fiori-border);
+}
+
+.cari-overdue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  background: var(--fiori-neg-bg);
+  border: 1px solid var(--fiori-neg-border);
+  color: var(--fiori-neg-text);
+}
+
+.cari-overdue-pill--ok {
+  background: var(--fiori-surface-subtle);
+  border-color: var(--fiori-border);
+  color: var(--fiori-text-secondary);
+}
+
+.cari-balance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.65rem;
+}
+
+.cari-balance-box {
+  background: #f8fafc;
+  border: 1px solid #dbe4ef;
+  border-radius: 8px;
+  padding: 0.7rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.cari-balance-box-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.cari-balance-net {
+  font-size: 1.35rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.cari-balance-breakdown {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  padding-top: 0.4rem;
+  border-top: 1px dashed #d5e0ec;
+  font-size: 0.78rem;
+}
+
+.cari-balance-breakdown > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.cari-info-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--fiori-border);
+}
+
+.cari-meta-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--fiori-text-muted);
+}
+
+.cari-meta-val {
+  font-size: 0.83rem;
+  font-weight: 500;
+  color: var(--fiori-text);
+  word-break: break-word;
+}
+
+.cari-rate-pill {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #eef5ff;
+  border: 1px solid #c9dffb;
+  color: #164b8a;
+  font-variant-numeric: tabular-nums;
+}
+
+.cari-direction-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.8rem;
+  border-radius: var(--radius-md);
+  font-size: 0.82rem;
+  border: 1px solid transparent;
+}
+
+.cari-direction-banner--borc {
+  background: var(--fiori-neg-bg);
+  border-color: var(--fiori-neg-border);
+  color: var(--fiori-neg-text);
+}
+
+.cari-direction-banner--alacak {
+  background: var(--fiori-pos-bg);
+  border-color: var(--fiori-pos-border);
+  color: var(--fiori-pos-text);
+}
+
+.cari-modal-subbox {
+  margin-top: 0.65rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  border: 1px solid #dce5f0;
+}
+
+.cari-modal-subbox--accent {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.cari-modal-subbox--warn {
+  background: #fff8eb;
+  border-color: #f3d2a2;
+}
+
+.cari-kur-info {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  border: 1px solid var(--fiori-border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--fiori-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cari-kur-info.is-contract {
+  background: #fff8eb;
+  border-color: #f3d2a2;
+  color: #9a4400;
+}
+
+.cari-side-body {
+  padding: 0.75rem 0.9rem;
+}
+
+.cari-timeline,
+.cari-contact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.cari-timeline-item,
+.cari-contact-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  padding: 0.55rem 0.7rem;
+}
+
+.cari-timeline-top,
+.cari-contact-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.cari-timeline-text {
+  margin: 0.3rem 0 0.2rem;
+  font-size: 0.82rem;
+  color: var(--fiori-text);
+  line-height: 1.38;
+  white-space: pre-wrap;
+}
+
+.cari-contact-meta {
+  margin-top: 0.3rem;
+  font-size: 0.79rem;
+  color: var(--fiori-text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+@media (max-width: 1024px) {
+  .cari-detail-layout {
+    grid-template-columns: 1fr;
+  }
+  .cari-info-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .cari-info-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Açılır Fatura / Belge Kalem Kırılımı Paneli */
+tr.js-expandable-row {
+  cursor: pointer;
+}
+
+.cari-breakdown-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: 0.35rem;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid #b4d6fa;
+  background: #edf5ff;
+  color: #0057d2;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.cari-breakdown-toggle:hover,
+.cari-breakdown-toggle.is-open {
+  background: #dcebff;
+  border-color: var(--fiori-brand);
+}
+
+.cari-breakdown-row > td {
+  padding: 0 0.55rem 0.6rem !important;
+  background: transparent !important;
+  border: none !important;
+}
+
+.cari-breakdown-panel {
+  border: 1px solid #c5defc;
+  border-radius: 7px;
+  background: #f8fbff;
+  overflow: hidden;
+}
+
+.cari-breakdown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.42rem 0.7rem;
+  background: #edf5ff;
+  border-bottom: 1px solid #d5e5fb;
+  font-size: 0.78rem;
+  color: #164b8a;
+}
+
+.cari-breakdown-scroll {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.cari-breakdown-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.79rem;
+}
+
+.cari-breakdown-table th {
+  text-align: left;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--fiori-text-muted);
+  border-bottom: 1px solid #dbe6f5;
+  background: #f3f8ff;
+}
+
+.cari-breakdown-table td {
+  padding: 5px 9px;
+  border-bottom: 1px solid #e7eff9;
+  color: var(--fiori-text);
+}
+
+.cari-breakdown-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.cari-breakdown-table th.num,
+.cari-breakdown-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cari-breakdown-lot-link {
+  color: var(--fiori-brand-hover);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.cari-breakdown-lot-link:hover {
+  text-decoration: underline;
+}
+
+/* ==========================================================================
+   6-Hub Launchpad Grid & Hub Hızlı Kısayol Çubuğu
+   ========================================================================== */
+
+.launchpad-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: clamp(10px, 1.1vw, 16px);
+  align-items: stretch;
+}
+
+.fiori-tile--hub {
+  height: 100%;
+  border-top: 3px solid var(--fiori-brand);
+}
+
+.fiori-hub-quickbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: clamp(10px, 1vw, 14px) clamp(12px, 1.2vw, 18px);
+  margin-bottom: 1rem;
+  background: linear-gradient(90deg, #f5f9ff 0%, #ffffff 100%);
+  border: 1px solid #d7e5f8;
+}
+
+.fiori-hub-quickbar-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fiori-brand-hover);
+  white-space: nowrap;
+}
+
+.fiori-hub-quickbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: 1 1 auto;
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .fiori-hub-quickbar-actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .fiori-qa-btn {
+    white-space: normal;
+    height: auto;
+    min-height: 34px;
+    padding: 0.45rem 0.85rem;
+    line-height: 1.25;
+  }
+}
+
+.fiori-qa-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  height: 34px;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  color: #ffffff;
+  font-size: 0.81rem;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  transition: background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fiori-qa-btn:hover {
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.18);
+}
+
+.fiori-qa-btn:active {
+  transform: translateY(0);
+}
+
+.fiori-qa-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.fiori-qa-btn-icon svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+}
+
+.fiori-qa-btn--blue {
+  background: #0a6ed1;
+}
+
+.fiori-qa-btn--blue:hover {
+  background: #0854a0;
+}
+
+.fiori-qa-btn--emerald {
+  background: #107e3e;
+}
+
+.fiori-qa-btn--emerald:hover {
+  background: #0b5c2d;
+}
+
+.fiori-qa-btn--amber {
+  background: #d97706;
+}
+
+.fiori-qa-btn--amber:hover {
+  background: #b45309;
+}
+
+.fiori-qa-btn--indigo {
+  background: #4f46e5;
+}
+
+.fiori-qa-btn--indigo:hover {
+  background: #3730a3;
+}
+
+.fiori-top-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.fiori-top-nav-row:empty {
+  display: none;
+}
+
+.fiori-top-nav-breadcrumb .fiori-breadcrumb {
+  margin-bottom: 0;
+}
+
+.fiori-top-nav-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-left: auto;
+}
+
+/* ==========================================================================
+   İş Ortaklıkları Sağ Çekmece (Drawer) & Modallar
+   ========================================================================== */
+
+.fiori-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--fiori-brand-hover);
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.fiori-link-btn:hover {
+  text-decoration: underline;
+}
+
+.ortaklik-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ortaklik-drawer[hidden],
+.ortaklik-modal[hidden] {
+  display: none;
+}
+
+.ortaklik-drawer-backdrop,
+.ortaklik-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.38);
+}
+
+.ortaklik-drawer-panel {
+  position: relative;
+  z-index: 1;
+  width: min(680px, 95vw);
+  height: 100vh;
+  background: #f5f6f7;
+  box-shadow: -6px 0 24px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+}
+
+.ortaklik-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1.1rem;
+  background: #ffffff;
+  border-bottom: 1px solid var(--fiori-border);
+}
+
+.ortaklik-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.9rem 1.1rem;
+}
+
+.ortaklik-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.ortaklik-modal-dialog {
+  position: relative;
+  z-index: 1;
+  width: min(640px, 95vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.ortaklik-modal-dialog--lg {
+  width: min(820px, 96vw);
+}
+
+@media print {
+  .no-print,
+  .fiori-shellbar,
+  .fiori-subnav,
+  .all-actions-panel,
+  .all-actions-backdrop,
+  .fiori-top-nav-row,
+  .fiori-footer-note {
+    display: none !important;
+  }
+}
+
+.rbac-hub-matrix {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 900px) {
+  .rbac-hub-matrix {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rbac-hub-card {
+  border: 1px solid var(--fiori-border);
+  border-radius: var(--radius-md);
+  background: var(--fiori-surface);
+  overflow: hidden;
+}
+
+.rbac-hub-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  background: #f5f8fc;
+  border-bottom: 1px solid var(--fiori-border);
+}
+
+.rbac-hub-card-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.65rem;
+  padding: 0.6rem 0.75rem;
+}
+
+.rbac-check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.81rem;
+  color: var(--fiori-text);
+  cursor: pointer;
+}
+
+.rbac-check-row input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--fiori-brand);
+  cursor: pointer;
+}
+
+/* ============================================================================
+   BELGE DİLİ SEGMENTED TOGGLE (TR | EN)
+   ============================================================================ */
+.doc-lang-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.doc-lang-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.doc-lang-toggle {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f1f5f9;
+}
+
+.doc-lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.doc-lang-btn--active {
+  background: #0a6ed1;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.doc-lang-btn--inactive {
+  background: #f1f5f9;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.doc-lang-btn--inactive:hover {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+/* ============================================================================
+   MERMERERP TİPOGRAFİ, KONTRAST, DÜĞME ROLLERİ, MODAL & TABLO STANDARTLARI
+   ============================================================================ */
+
+/* 1. Başlık Tipografisi (Archivo) & 8 Basamaklı Ölçek Eşlemesi */
+.shellbar-brand,
+.fiori-page-title,
+.fiori-section-heading,
+.fiori-toolbar-title,
+.fiori-modal-title,
+.launchpad-hero h1,
+.launchpad-section-title,
+.launchpad-group-title,
+.fiori-tile-title,
+.fiori-tile-number,
+.fiori-kpi-value,
+.launchpad-ops-val,
+.cari-balance-net,
+.fiori-login-title {
+  font-family: var(--baslik);
+  color: var(--murekkep);
+}
+
+.fiori-page-title {
+  font-size: var(--fs-8);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.fiori-tile-number,
+.fiori-kpi-value,
+.launchpad-unified-grid .fiori-tile-number {
+  font-size: var(--fs-8);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.launchpad-hero h1,
+.launchpad-hero--compact h1,
+.launchpad-ops-val,
+.cari-balance-net {
+  font-size: var(--fs-7);
+  font-weight: 700;
+}
+
+.fiori-modal-title {
+  font-size: var(--fs-6);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.fiori-toolbar-title,
+.fiori-section-heading,
+.fiori-compact .fiori-section-heading,
+.launchpad-section-title,
+.launchpad-group-title,
+.fiori-tile-title,
+.launchpad-unified-grid .fiori-tile-title,
+.shellbar-brand {
+  font-size: var(--fs-5);
+  font-weight: 700;
+}
+
+.fiori-page-subtitle,
+.launchpad-hero p,
+.launchpad-hero--compact p,
+.fiori-messagestrip,
+.fiori-input,
+.fiori-select,
+.fiori-textarea,
+.fiori-compact .fiori-input,
+.fiori-compact .fiori-select,
+.fiori-compact .fiori-textarea,
+.fiori-btn,
+.btn-primary,
+.btn-secondary,
+.btn-danger,
+.tehlike {
+  font-size: var(--fs-4);
+}
+
+.shellbar-search-input,
+.fiori-subnav-tab,
+.fiori-tab,
+.fiori-label,
+.fiori-compact .fiori-label,
+.fiori-check-chip,
+.fiori-status,
+.fiori-table .fiori-status,
+.fiori-breadcrumb,
+.module-popover-link,
+.fsp-summary-pill,
+.cari-overdue-pill,
+.cari-direction-banner {
+  font-size: var(--fs-3);
+}
+
+.fiori-tile-subtitle,
+.launchpad-unified-grid .fiori-tile-subtitle,
+.fiori-tile-footer,
+.fiori-tile-unit,
+.fiori-kpi-sub,
+.fiori-help,
+.fiori-compact .fiori-help,
+.fiori-modal-subtitle,
+.fiori-footer-note,
+.fiori-table .cell-sub,
+.fiori-table .muted-cell,
+.muted-cell,
+.launchpad-ops-sub,
+.fiori-count-badge,
+.shellbar-back-btn,
+.mini-btn,
+.fiori-btn--sm,
+.fiori-table .fiori-btn--sm {
+  font-size: var(--fs-2);
+}
+
+.fiori-table thead th,
+.fiori-group-table th,
+.cari-breakdown-table th,
+.fiori-kpi-label,
+.launchpad-ops-label,
+.rate-chip-label,
+.launchpad-hero--compact .rate-chip-label,
+.fiori-subnav-group,
+.module-popover-group,
+.lot-metric-label,
+.cari-meta-label,
+.fatura-live-total-label,
+.fiori-hub-quickbar-label,
+.fiori-tile-category {
+  font-size: var(--fs-1);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--soluk);
+}
+
+/* 2. Monospace Tipografi (IBM Plex Mono + tabular-nums) */
+.mono,
+.fiori-table th.num,
+.fiori-table td.num,
+.fiori-group-table th.num,
+.fiori-group-table td.num,
+.cari-breakdown-table th.num,
+.cari-breakdown-table td.num,
+.code-cell,
+.fiori-table .code-cell,
+.fiori-table .cell-sub--code,
+.currency-badge,
+.fiori-table .currency-badge,
+.fiori-input--num,
+.fiori-input--code,
+.rate-chip-val,
+.cari-rate-pill,
+.cari-kur-info,
+.fiori-count-badge,
+.lot-metric-val,
+.fatura-live-total-item,
+.fiori-timeline-date {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.code-cell,
+.fiori-table .code-cell {
+  font-size: var(--fs-3);
+  font-weight: 600;
+  color: var(--verde);
+}
+
+.fiori-table .cell-sub--code {
+  font-size: var(--fs-2);
+  color: var(--soluk);
+}
+
+/* 3. Shell Bar & Kontrast İyileştirmeleri */
+.shellbar-logo {
+  background: linear-gradient(135deg, var(--verde) 0%, var(--verde-hover) 100%);
+  box-shadow: 0 2px 6px rgba(12, 79, 56, 0.28);
+  font-family: var(--baslik);
+}
+
+.shellbar-back-btn {
+  background: var(--yuzey);
+  border-color: var(--cizgi-koyu);
+  color: var(--murekkep);
+}
+
+.shellbar-back-btn:hover {
+  background: var(--verde-bg);
+  border-color: #B7D5C6;
+  color: var(--verde);
+}
+
+.shellbar-avatar {
+  background: var(--verde-bg);
+  border-color: #B7D5C6;
+  color: var(--verde);
+  font-family: var(--baslik);
+}
+
+.module-switcher-btn:hover,
+.module-switcher-btn[aria-expanded="true"] {
+  background: var(--verde-bg);
+  border-color: #B7D5C6;
+  color: var(--verde);
+}
+
+.fiori-subnav-tab.is-active,
+.fiori-subnav-tab.active {
+  color: var(--verde);
+  border-bottom-color: var(--verde);
+  background: rgba(12, 79, 56, 0.05);
+}
+
+.shellbar-search-input,
+.fiori-input,
+.fiori-select,
+.fiori-textarea {
+  height: var(--kontrol-y);
+  border-color: var(--cizgi-koyu);
+  border-radius: var(--r-kucuk);
+  background: var(--yuzey);
+  color: var(--murekkep);
+  font-family: var(--govde);
+}
+
+.fiori-textarea {
+  height: auto;
+}
+
+.shellbar-search-input:focus,
+.fiori-input:focus,
+.fiori-select:focus,
+.fiori-textarea:focus {
+  border-color: var(--verde);
+  box-shadow: 0 0 0 3px rgba(12, 79, 56, 0.14);
+}
+
+.fiori-hub-quickbar {
+  background: linear-gradient(90deg, var(--verde-bg) 0%, var(--yuzey) 100%);
+  border-color: #C4DCD0;
+}
+
+.fiori-tile {
+  border-radius: var(--r);
+  border-color: var(--cizgi);
+  box-shadow: var(--golge);
+}
+
+.fiori-tile:hover {
+  border-color: rgba(12, 79, 56, 0.45);
+  box-shadow: var(--shadow-tile-hover);
+}
+
+.fiori-tile-icon {
+  background: var(--verde-bg);
+  color: var(--verde);
+}
+
+.fiori-tile-icon--teal {
+  background: var(--verde-bg);
+  color: var(--verde);
+}
+
+.fiori-tile-icon--indigo {
+  background: var(--lacivert-bg);
+  color: var(--lacivert);
+}
+
+.fiori-tile-icon--amber {
+  background: var(--alis-bg);
+  color: var(--alis);
+}
+
+.fiori-tile-category--blue {
+  background: var(--bilgi-bg);
+  border-color: #BDD4E8;
+  color: var(--bilgi);
+}
+
+.fiori-tile-category--teal {
+  background: var(--verde-bg);
+  border-color: #B7D5C6;
+  color: var(--verde);
+}
+
+.fiori-tile-category--indigo {
+  background: var(--lacivert-bg);
+  border-color: #C3CAE3;
+  color: var(--lacivert);
+}
+
+.fiori-tile-category--amber {
+  background: var(--alis-bg);
+  border-color: #E8C9AE;
+  color: var(--alis);
+}
+
+.doc-lang-btn--active {
+  background: var(--verde);
+  color: #FFFFFF;
+}
+
+.doc-lang-toggle {
+  border-color: var(--cizgi-koyu);
+  background: var(--notr-bg);
+}
+
+/* 4. Dört Düğme Rolü */
+.btn-primary,
+.btn-secondary,
+.mini-btn,
+.btn-danger,
+.tehlike {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: var(--kontrol-y);
+  padding: 0 0.95rem;
+  border-radius: var(--r-kucuk);
+  font-family: var(--govde);
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+/* Rol 2: İkincil (Beyaz zemin, --cizgi-koyu çerçeve, --murekkep yazı) */
+.btn-secondary,
+.fiori-btn {
+  height: var(--kontrol-y);
+  border-radius: var(--r-kucuk);
+  background: var(--yuzey);
+  border: 1px solid var(--cizgi-koyu);
+  color: var(--murekkep);
+}
+
+.btn-secondary:hover,
+.fiori-btn:hover {
+  background: var(--notr-bg);
+  border-color: var(--soluk);
+  color: var(--murekkep);
+}
+
+/* Rol 1: Birincil (Dolu Verde) */
+.btn-primary,
+.fiori-btn--emphasized {
+  background: var(--verde);
+  border: 1px solid var(--verde);
+  color: #FFFFFF;
+}
+
+.btn-primary:hover,
+.fiori-btn--emphasized:hover {
+  background: var(--verde-hover);
+  border-color: var(--verde-hover);
+  color: #FFFFFF;
+}
+
+.fiori-btn--transparent {
+  background: transparent;
+  border-color: transparent;
+  color: var(--verde);
+}
+
+.fiori-btn--transparent:hover {
+  background: var(--verde-bg);
+  border-color: transparent;
+  color: var(--verde-hover);
+}
+
+/* Rol 3: Küçük (Satır içi kompakt aksiyonlar) */
+.mini-btn,
+.fiori-btn--sm {
+  height: 28px;
+  padding: 0 0.62rem;
+  font-size: var(--fs-2);
+  border-radius: var(--r-kucuk);
+}
+
+.fiori-table .fiori-btn--sm,
+.fiori-table .mini-btn {
+  height: 26px;
+  padding: 0 0.52rem;
+  font-size: var(--fs-2);
+}
+
+/* Rol 4: Tehlike (Kırmızı çerçeve; dolu kırmızı yalnız onay penceresi son düğmesinde) */
+.tehlike,
+.btn-danger,
+.fiori-btn--danger,
+.fiori-btn--danger-ghost {
+  background: var(--yuzey);
+  border: 1px solid var(--hata);
+  color: var(--hata);
+  font-weight: 600;
+}
+
+.tehlike:hover:not(:disabled),
+.btn-danger:hover:not(:disabled),
+.fiori-btn--danger:hover:not(:disabled),
+.fiori-btn--danger-ghost:hover:not(:disabled) {
+  background: var(--hata-bg);
+  border-color: var(--hata-hover);
+  color: var(--hata-hover);
+}
+
+.fiori-modal-footer .fiori-btn--danger,
+.fiori-modal-footer .btn-danger,
+.fiori-modal-footer .tehlike,
+.btn-danger--solid,
+.fiori-btn--danger.is-confirm {
+  background: var(--hata);
+  border-color: var(--hata);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.fiori-modal-footer .fiori-btn--danger:hover:not(:disabled),
+.fiori-modal-footer .btn-danger:hover:not(:disabled),
+.fiori-modal-footer .tehlike:hover:not(:disabled),
+.btn-danger--solid:hover:not(:disabled),
+.fiori-btn--danger.is-confirm:hover:not(:disabled) {
+  background: var(--hata-hover);
+  border-color: var(--hata-hover);
+  color: #FFFFFF;
+}
+
+.fiori-btn--excel,
+.rozet-excel {
+  color: var(--excel);
+  border-color: #B7D8C5;
+  background: var(--excel-bg);
+}
+
+.fiori-btn--excel:hover {
+  background: #D4EBDE;
+  border-color: var(--excel);
+  color: #14532D;
+}
+
+.fiori-btn--pdf {
+  color: var(--hata);
+  border-color: #E5B8B3;
+  background: var(--hata-bg);
+}
+
+.fiori-btn--pdf:hover {
+  background: #F4DAD5;
+  border-color: var(--hata);
+  color: var(--hata-hover);
+}
+
+.fiori-btn--cost {
+  color: var(--bilgi);
+  border-color: #BDD4E8;
+  background: var(--bilgi-bg);
+}
+
+.fiori-btn--cost:hover {
+  background: #D7E6F2;
+  border-color: var(--bilgi);
+  color: #1D4368;
+}
+
+/* 5. Anlamlı Rozet / Durum Sınıfları */
+.fiori-status--neutral {
+  background: var(--notr-bg);
+  color: var(--soluk);
+  border-color: var(--cizgi-koyu);
+}
+
+.fiori-status--purple,
+.rozet-mor {
+  background: var(--mor-bg);
+  color: var(--mor);
+  border: 1px solid #D3C6E8;
+}
+
+.fiori-status--navy,
+.rozet-lacivert {
+  background: var(--lacivert-bg);
+  color: var(--lacivert);
+  border: 1px solid #C3CAE3;
+}
+
+.fiori-status--terracotta,
+.rozet-kiremit {
+  background: var(--kiremit-bg);
+  color: var(--kiremit);
+  border: 1px solid #DFC5BA;
+}
+
+.fiori-status--alis,
+.rozet-alis {
+  background: var(--alis-bg);
+  color: var(--alis);
+  border: 1px solid #E8C9AE;
+}
+
+/* 6. Modal Standartları (.modal-k 480px, .modal-o 640px, .modal-b 920px, max-height 92vh) */
+.fiori-modal-backdrop {
+  background: rgba(25, 28, 26, 0.50);
+}
+
+.fiori-modal-dialog,
+.fiori-modal,
+.modal-card,
+.modal-content {
+  max-width: 640px;
+  max-height: 92vh;
+  background: var(--yuzey) !important;
+  border: 1px solid var(--cizgi-koyu);
+  border-radius: var(--r-modal);
+  box-shadow: var(--golge-yukari);
+  color: var(--murekkep);
+}
+
+.modal-k,
+.fiori-modal-dialog--sm {
+  max-width: 480px;
+}
+
+.modal-o {
+  max-width: 640px;
+}
+
+.modal-b,
+.fiori-modal-dialog--lg,
+.fiori-modal-dialog--xl {
+  max-width: 920px;
+}
+
+.fiori-modal-header {
+  background: var(--yuzey);
+  border-bottom: 1px solid var(--cizgi);
+}
+
+.fiori-modal-body {
+  background: var(--yuzey);
+}
+
+.fiori-modal-footer {
+  background: var(--taban);
+  border-top: 1px solid var(--cizgi);
+}
+
+/* 7. Tablo Okunabilirliği ve Kontrastı */
+.fiori-table-wrap {
+  background: var(--taban);
+}
+
+.fiori-table {
+  font-size: var(--fs-4);
+}
+
+.fiori-table thead th {
+  color: var(--soluk);
+  border-bottom: 1px solid var(--cizgi-koyu);
+  font-weight: 600;
+}
+
+.fiori-table tbody tr {
+  box-shadow: 0 1px 2px rgba(25, 28, 26, 0.045);
+}
+
+.fiori-table tbody td {
+  background: var(--yuzey);
+  border-top-color: var(--cizgi);
+  border-bottom-color: var(--cizgi);
+  color: var(--murekkep);
+  font-size: var(--fs-4);
+}
+
+.fiori-table tbody td:first-child {
+  border-left-color: var(--cizgi);
+  border-top-left-radius: var(--r-kucuk);
+  border-bottom-left-radius: var(--r-kucuk);
+}
+
+.fiori-table tbody td:last-child {
+  border-right-color: var(--cizgi);
+  border-top-right-radius: var(--r-kucuk);
+  border-bottom-right-radius: var(--r-kucuk);
+}
+
+.fiori-table tbody tr:nth-child(even) td {
+  background: #FAFBF8;
+}
+
+.fiori-table tbody tr:last-child td {
+  border-bottom-color: var(--cizgi);
+}
+
+.fiori-table tbody tr:hover {
+  box-shadow: 0 2px 8px rgba(25, 28, 26, 0.08);
+}
+
+.fiori-table tbody tr:hover td {
+  background: var(--notr-bg);
+  border-color: var(--cizgi-koyu);
+}
+
+.fiori-table tfoot td {
+  background: var(--verde-bg);
+  border-top-color: #B7D5C6;
+  border-bottom-color: #B7D5C6;
+  color: var(--murekkep);
+}
+
+.fiori-table tfoot td:first-child {
+  border-left-color: #B7D5C6;
+}
+
+.fiori-table tfoot td:last-child {
+  border-right-color: #B7D5C6;
+}
+
+.fiori-table .primary-cell {
+  font-size: var(--fs-4);
+  font-weight: 600;
+  color: var(--murekkep);
+}
+
+.currency-badge {
+  background: var(--notr-bg);
+  color: var(--murekkep);
+  border: 1px solid var(--cizgi-koyu);
+}
+
+.lot-metric,
+.lineage-node,
+.fiori-timeline-content,
+.cari-balance-box,
+.cari-modal-subbox,
+.cari-timeline-item,
+.cari-contact-card,
+.fatura-live-totals,
+.fsp-filter-grid {
+  background: var(--taban);
+  border-color: var(--cizgi);
+}
+
+.lot-metric--highlight,
+.lineage-node--current,
+.cari-modal-subbox--accent {
+  background: var(--verde-bg);
+  border-color: #B7D5C6;
+}
+
+.cari-rate-pill,
+.fsp-summary-pill,
+.cari-breakdown-toggle {
+  background: var(--bilgi-bg);
+  border-color: #BDD4E8;
+  color: var(--bilgi);
+}
+
+.cari-breakdown-panel {
+  border-color: #BDD4E8;
+  background: var(--yuzey);
+}
+
+.cari-breakdown-head {
+  background: var(--bilgi-bg);
+  border-bottom-color: #BDD4E8;
+  color: var(--bilgi);
+}
+
+.cari-breakdown-table th {
+  background: var(--taban);
+  border-bottom-color: var(--cizgi-koyu);
+}
+
+.cari-breakdown-table td {
+  border-bottom-color: var(--cizgi);
+}
+
+/* 8. Dokunmatik / Mobil Ölçeği (@media max-width: 760px) */
+@media (max-width: 760px) {
+  :root {
+    --fs-1: 12px;
+    --fs-2: 12.6px;
+    --soluk: #4D5450;
+    --fiori-text-secondary: #4D5450;
+    --fiori-text-muted: #4D5450;
+    --kontrol-y: 42px;
+  }
+
+  .fiori-input,
+  .fiori-select,
+  .fiori-textarea,
+  .fiori-compact .fiori-input,
+  .fiori-compact .fiori-select,
+  .fiori-compact .fiori-textarea,
+  .shellbar-search-input,
+  input[type="text"],
+  input[type="search"],
+  input[type="number"],
+  input[type="email"],
+  input[type="password"],
+  input[type="date"],
+  select,
+  textarea {
+    font-size: 16px;
+    min-height: 42px;
+  }
+
+  .fiori-btn,
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .tehlike,
+  .mini-btn,
+  .fiori-btn--sm,
+  .fiori-table .fiori-btn--sm,
+  .fiori-table .mini-btn,
+  .fiori-modal-close,
+  .fiori-subnav-tab,
+  .fiori-tab,
+  .shellbar-back-btn,
+  .module-switcher-btn,
+  .fiori-qa-btn {
+    min-height: 42px;
+  }
+}

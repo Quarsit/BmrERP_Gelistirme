@@ -1,0 +1,70 @@
+{% extends 'base.html' %}
+
+{% block title %}Firma Seçimi{% endblock %}
+{% block current_app_label %}Firma Seçimi{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Çalışma Firması Seçiniz</h1>
+    <p class="fiori-page-subtitle">
+      Sayın <strong>{{ current_user.ad_soyad }}</strong>, hangi firma adına işlem yapmak istiyorsanız ilgili karttan seçip devam ediniz.
+    </p>
+  </div>
+  {% if current_user.sistem_yoneticisi %}
+    <div class="fiori-page-actions">
+      <a href="{{ url_for('auth.kullanicilar_list') }}" class="fiori-btn">Kullanıcı &amp; Yetki Yönetimi</a>
+      <a href="{{ url_for('auth.firma_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Firma Ekle</a>
+    </div>
+  {% endif %}
+</div>
+
+<div class="fiori-tile-grid" style="grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));">
+  {% for f in firmalar %}
+    <form method="post" action="{{ url_for('auth.firma_sec') }}" class="fiori-tile" style="min-height: 215px;">
+      <input type="hidden" name="firma_id" value="{{ f.id }}">
+
+      <div class="fiori-tile-top">
+        <div>
+          <span class="code-cell" style="font-size: 0.78rem;">{{ f.kod }}</span>
+          <h3 class="fiori-tile-title" style="margin-top: 0.2rem;">{{ f.unvan }}</h3>
+          <p class="fiori-tile-subtitle">
+            {% if f.vergi_dairesi or f.vergi_no %}
+              V.D.: {{ f.vergi_dairesi or '-' }} &bull; V.N.: {{ f.vergi_no or '-' }}
+            {% else %}
+              Vergi bilgisi tanımlanmadı
+            {% endif %}
+          </p>
+        </div>
+        <span class="fiori-tile-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 21h18"></path>
+            <path d="M5 21V7l8-4v18"></path>
+            <path d="M19 21V11l-6-4"></path>
+          </svg>
+        </span>
+      </div>
+
+      <div class="fiori-badge-list" style="margin: 0.9rem 0 0.65rem;">
+        <span class="currency-badge">{{ f.varsayilan_para_birimi }}</span>
+        <span class="fiori-status {{ 'fiori-status--positive' if active_firma and active_firma.id == f.id else 'fiori-status--info' }}">
+          {% if current_user.sistem_yoneticisi %}
+            SİSTEM YÖNETİCİSİ
+          {% else %}
+            {{ yetki_map.get(f.id, 'YETKİLİ') }}
+          {% endif %}
+        </span>
+        {% if active_firma and active_firma.id == f.id %}
+          <span class="fiori-status fiori-status--positive">Aktif Seçili</span>
+        {% endif %}
+      </div>
+
+      <div class="fiori-tile-footer" style="padding-top: 0.7rem;">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized" style="width: 100%;">
+          Seçili Firma ile Devam Et &rarr;
+        </button>
+      </div>
+    </form>
+  {% endfor %}
+</div>
+{% endblock %}

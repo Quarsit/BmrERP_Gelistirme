@@ -1,0 +1,126 @@
+{% extends 'base.html' %}
+
+{% block title %}Ana Sayfa{% endblock %}
+{% block current_app_label %}Ana Sayfa{% endblock %}
+
+{% block content %}
+<!-- Kompakt Tek Satır Karşılama & TCMB Kur Bandı -->
+<section class="launchpad-hero launchpad-hero--compact">
+  <div>
+    <h1>{{ active_firma.unvan if active_firma else 'MermerERP Çalışma Alanı' }}</h1>
+    <p>
+      {% if current_user %}
+        Hoş geldiniz, <strong>{{ current_user.ad_soyad }}</strong>
+        {% if current_user.birim %}
+          <span class="fiori-status fiori-status--info" style="margin-left:0.35rem;">{{ current_user.birim_etiketi }}</span>
+        {% endif %}
+        &mdash;
+      {% endif %}
+      Yetkili olduğunuz departman panolarına aşağıdan tek tıkla geçebilirsiniz.
+    </p>
+  </div>
+
+  <div class="launchpad-rate-strip">
+    {% if latest_rate %}
+      <div class="rate-chip">
+        <span class="rate-chip-label">USD Alış / Satış ({{ latest_rate.tarih|tr_date }})</span>
+        <span class="rate-chip-val">{{ latest_rate.usd_alis|tr_rate }} / {{ latest_rate.usd_satis|tr_rate }}</span>
+      </div>
+      <div class="rate-chip">
+        <span class="rate-chip-label">EUR Alış / Satış ({{ latest_rate.tarih|tr_date }})</span>
+        <span class="rate-chip-val">{{ latest_rate.eur_alis|tr_rate }} / {{ latest_rate.eur_satis|tr_rate }}</span>
+      </div>
+    {% else %}
+      <div class="rate-chip">
+        <span class="rate-chip-label">Güncel TCMB Kuru</span>
+        <span class="rate-chip-val">Henüz kur girilmedi</span>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- Çek & Senet 3 Gün İçi / Gecikmiş Vade Hatırlatma Bandı -->
+{% if ceksenet_due_alert %}
+  <div class="fiori-messagestrip {% if ceksenet_due_alert.overdue_count > 0 %}fiori-messagestrip--negative{% else %}fiori-messagestrip--critical{% endif %}" style="margin-bottom:0.85rem;display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+    <div>
+      <strong>Çek &amp; Senet Vade Hatırlatması:</strong>
+      {% if ceksenet_due_alert.due_3_count > 0 %}
+        Bugün veya 3 gün içinde vadesi dolacak <strong>{{ ceksenet_due_alert.due_3_count }}</strong> açık çek/senet
+        {% if ceksenet_due_alert.due_today_count > 0 %}({{ ceksenet_due_alert.due_today_count }} adet bugün){% endif %} bulunmaktadır.
+      {% endif %}
+      {% if ceksenet_due_alert.overdue_count > 0 %}
+        Vadesi geçmiş <strong>{{ ceksenet_due_alert.overdue_count }}</strong> açık evrak takip bekliyor.
+      {% endif %}
+    </div>
+    <div style="display:flex;gap:0.5rem;">
+      {% if ceksenet_due_alert.due_3_count > 0 %}
+        <a href="{{ ceksenet_due_alert.url_soon }}" class="fiori-btn fiori-btn--sm fiori-btn--emphasized">Yaklaşanları Gör</a>
+      {% endif %}
+      {% if ceksenet_due_alert.overdue_count > 0 %}
+        <a href="{{ ceksenet_due_alert.url_risk }}" class="fiori-btn fiori-btn--sm fiori-btn--negative">Gecikenleri Gör</a>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}
+
+<!-- İnce Günlük Operasyon Özet Şeridi -->
+{% if ops_cards %}
+  <section class="launchpad-ops-strip" aria-label="Günlük Operasyon Özeti">
+    {% for card in ops_cards %}
+      <a href="{{ card.url }}" class="launchpad-ops-item launchpad-ops-item--{{ card.accent }}">
+        <div>
+          <span class="launchpad-ops-label">{{ card.label }}</span>
+          <span class="launchpad-ops-sub">{{ card.sub }}</span>
+        </div>
+        <span class="launchpad-ops-val">{{ card.value }}</span>
+      </a>
+    {% endfor %}
+  </section>
+{% endif %}
+
+<!-- 6 Ana Departman / Yönetim Hub Kartı -->
+<section class="launchpad-group" aria-label="Departman ve Yönetim Panoları">
+  <div class="launchpad-group-header">
+    <h2 class="launchpad-group-title">Departman &amp; Yönetim Panoları</h2>
+    <span class="fiori-count-badge">{{ hub_cards|length }}</span>
+  </div>
+
+  {% if hub_cards %}
+    <div class="launchpad-hub-grid">
+      {% for hub in hub_cards %}
+        <a href="{{ hub.url }}" class="fiori-tile fiori-tile--hub" data-hub-key="{{ hub.key }}">
+          <div>
+            <span class="fiori-tile-category fiori-tile-category--{{ hub.accent }}">{{ hub.card_count }} Kart</span>
+            <div class="fiori-tile-top">
+              <div>
+                <h3 class="fiori-tile-title">{{ hub.title }}</h3>
+                <p class="fiori-tile-subtitle">{{ hub.subtitle }}</p>
+              </div>
+              <span class="fiori-tile-icon fiori-tile-icon--{{ hub.accent }}" aria-hidden="true">
+                {% with icon=hub.icon %}{% include 'partials/_tile_icon.html' %}{% endwith %}
+              </span>
+            </div>
+          </div>
+
+          <div class="fiori-tile-kpi">
+            <span class="fiori-tile-number">{{ hub.kpi_value }}</span>
+            <span class="fiori-tile-unit">{{ hub.kpi_unit }}</span>
+          </div>
+
+          <div class="fiori-tile-footer">
+            <span>{{ hub.kpi_footer }}</span>
+            <span>Panoyu Aç &rarr;</span>
+          </div>
+        </a>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="fiori-card">
+      <div class="fiori-empty">
+        <p class="fiori-empty-title">Henüz erişim yetkiniz olan bir pano bulunmuyor</p>
+        <p class="fiori-empty-desc">Birim ve Hub yetkilendirmesi için sistem yöneticinizle iletişime geçiniz.</p>
+      </div>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,457 @@
+{% extends 'base.html' %}
+
+{% block title %}Kesim Emri — {{ emir.emri_no }}{% endblock %}
+{% block current_app_label %}Üretim &amp; Fason İmalat{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('uretim.uretim_list') }}">Üretim &amp; Fason İmalat</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ emir.emri_no }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+      <h1 class="fiori-page-title">{{ emir.emri_no }}</h1>
+      {% if emir.durum == 'TAMAMLANDI' %}
+        <span class="fiori-status fiori-status--positive">TAMAMLANDI</span>
+      {% elif emir.durum == 'KESİMDE' %}
+        <span class="fiori-status fiori-status--critical">KESİMDE</span>
+      {% else %}
+        <span class="fiori-status fiori-status--neutral">{{ emir.durum }}</span>
+      {% endif %}
+      <span class="fiori-status {{ 'fiori-status--critical' if emir.uretim_tipi == 'FASON' else 'fiori-status--info' }}">
+        {{ emir.uretim_tipi_etiketi }}
+      </span>
+    </div>
+    <p class="fiori-page-subtitle">
+      {% if block %}
+        Kaynak Blok: <a href="{{ url_for('stok.lot_detail', lot_id=block.id) }}" style="font-weight:700; color:var(--fiori-brand);">{{ block.display_code }}</a>
+        ({{ block.cinsi or '-' }})
+      {% endif %}
+      &bull; Hedef: {{ emir.hedef_yuzey }} {{ emir.hedef_kalinlik_cm|tr_num(1) }} cm
+      {% if order %}
+        &bull; Sipariş: <a href="{{ url_for('siparis.siparis_detail', siparis_id=order.id) }}" style="font-weight:600;">{{ order.siparis_no }}</a>
+      {% endif %}
+    </p>
+  </div>
+
+  <div class="fiori-page-actions" style="flex-wrap:wrap;">
+    {% if block %}
+      <a href="{{ url_for('stok.lot_detail', lot_id=block.id) }}" class="fiori-btn">Kaynak Blok Kartı</a>
+    {% endif %}
+    <a href="{{ url_for('uretim.uretim_list') }}" class="fiori-btn">&larr; Kesim Emirleri</a>
+  </div>
+</div>
+
+<!-- Emir Özeti Kartı -->
+<section class="fiori-card fiori-object-section fiori-compact">
+  <h2 class="fiori-section-heading">Kesim Emri &amp; Kaynak Blok Özeti</h2>
+  <div class="lot-summary-grid">
+    <div class="lot-metric">
+      <span class="lot-metric-label">Kaynak Blok</span>
+      <span class="lot-metric-val">
+        {% if block %}
+          <a href="{{ url_for('stok.lot_detail', lot_id=block.id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">
+            {{ block.display_code }}
+          </a>
+        {% else %}
+          #{{ emir.kaynak_blok_id }}
+        {% endif %}
+      </span>
+      <span class="lot-metric-sub">
+        {% if block %}
+          {{ block.cinsi or '-' }} &bull;
+          {% if block.computed_hacim_m3 %}{{ block.computed_hacim_m3|tr_num(3) }} m³{% endif %}
+          {% if block.tonaj %} / {{ block.tonaj|tr_num(3) }} ton{% endif %}
+        {% endif %}
+      </span>
+    </div>
+
+    <div class="lot-metric">
+      <span class="lot-metric-label">Kesim Atölyesi / Fason</span>
+      <span class="lot-metric-val">{{ emir.fason_cari.unvan if emir.fason_cari else 'Kendi Tesisimiz' }}</span>
+      <span class="lot-metric-sub">{{ emir.uretim_tipi_etiketi }} &bull; Başlangıç: {{ emir.baslangic_tarihi|tr_date }}</span>
+    </div>
+
+    <div class="lot-metric">
+      <span class="lot-metric-label">Hedef Plaka &amp; Depo</span>
+      <span class="lot-metric-val">{{ emir.hedef_yuzey }} &bull; {{ emir.hedef_kalinlik_cm|tr_num(1) }} cm</span>
+      <span class="lot-metric-sub">
+        Depo: {{ emir.hedef_depo.depo_adi if emir.hedef_depo else '-' }}
+        {% if block %} &bull; Yoğunluk: {{ block.effective_birim_agirlik|tr_num(2) }} t/m³{% endif %}
+      </span>
+    </div>
+
+    <div class="lot-metric {{ 'lot-metric--highlight' if emir.durum == 'TAMAMLANDI' else '' }}">
+      <span class="lot-metric-label">
+        {% if emir.durum == 'TAMAMLANDI' %}Üretim Sonucu &amp; Fire{% else %}Blok Maliyeti / Durum{% endif %}
+      </span>
+      {% if emir.durum == 'TAMAMLANDI' %}
+        <span class="lot-metric-val" style="color:var(--fiori-brand);">
+          {{ emir.toplam_uretilen_adet }} Plaka &bull; {{ emir.toplam_uretilen_m2|tr_num(3) }} m²
+        </span>
+        <span class="lot-metric-sub">
+          Fire: <strong>%{{ emir.fire_orani_yuzde|tr_num(2) }}</strong>
+          {% if emir.tamamlanma_tarihi %} &bull; {{ emir.tamamlanma_tarihi|tr_date }}{% endif %}
+          {% if emir.haric_plaka_nolari %} &bull; Hariç: {{ emir.haric_plaka_nolari }}{% endif %}
+        </span>
+      {% else %}
+        <span class="lot-metric-val">
+          {% if can_see_cost and block %}
+            {{ block.landed_cost_usd|tr_money('USD') }}
+          {% else %}
+            {{ emir.durum }}
+          {% endif %}
+        </span>
+        <span class="lot-metric-sub">Kesim devam ediyor</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if can_see_cost and emir.durum == 'TAMAMLANDI' %}
+    <div class="lot-summary-grid" style="margin-top:0.65rem;">
+      <div class="lot-metric">
+        <span class="lot-metric-label">Kaynak Blok Giydirilmiş Maliyet</span>
+        <span class="lot-metric-val">{{ (emir.kaynak_blok_maliyet_usd or 0)|tr_money('USD') }}</span>
+        <span class="lot-metric-sub">Blok alış + ek masrafları</span>
+      </div>
+      <div class="lot-metric">
+        <span class="lot-metric-label">Fason İmalat / Cila Net Maliyeti</span>
+        <span class="lot-metric-val">{{ (emir.fason_net_usd or 0)|tr_money('USD') }}</span>
+        <span class="lot-metric-sub">
+          {% if emir.fason_tutar and emir.fason_tutar > 0 %}
+            Fatura: {{ emir.fason_tutar|tr_money(emir.fason_para_birimi) }} (%{{ emir.fason_kdv_orani|tr_num(0) }} {{ 'KDV Dahil' if emir.fason_kdv_dahil else 'KDV Hariç' }})
+          {% else %}
+            Fason fatura girilmedi
+          {% endif %}
+        </span>
+      </div>
+      <div class="lot-metric lot-metric--highlight">
+        <span class="lot-metric-label">Toplam Üretim Maliyeti</span>
+        <span class="lot-metric-val" style="color:var(--fiori-brand);">{{ (emir.toplam_maliyet_usd or 0)|tr_money('USD') }}</span>
+        <span class="lot-metric-sub">Tüm plakalara m² oranında dağıtıldı</span>
+      </div>
+      <div class="lot-metric lot-metric--highlight">
+        <span class="lot-metric-label">Plaka Giydirilmiş Birim Maliyet</span>
+        <span class="lot-metric-val" style="color:var(--fiori-brand);">{{ birim_m2_usd|tr_money('USD') }} / m²</span>
+        <span class="lot-metric-sub">
+          {% if emir.cari_hareket_id %}
+            <span style="color:var(--fiori-pos-text); font-weight:600;">Fason carisine işlendi</span>
+          {% else %}
+            Fason faturası: {{ emir.fason_fatura_no or '-' }}
+          {% endif %}
+        </span>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if emir.haric_plaka_nolari or emir.durum == 'TAMAMLANDI' %}
+    <div class="fiori-callout" style="margin-top:0.65rem; margin-bottom:0; display:flex; flex-wrap:wrap; gap:0.5rem 1.25rem; align-items:center;">
+      <span><strong>Plaka Numaralandırma:</strong> Başlangıç No <strong>{{ emir.baslangic_plaka_no if emir.baslangic_plaka_no is not none else 1 }}</strong></span>
+      {% if emir.haric_plaka_nolari %}
+        <span><strong>Hariç Tutulan (Kırık/Fire) Plaka No'ları:</strong> <span class="code-cell">{{ emir.haric_plaka_nolari }}</span></span>
+      {% else %}
+        <span class="muted-cell">Hariç tutulan / kırık plaka numarası girilmedi.</span>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if emir.aciklama %}
+    <div class="fiori-callout" style="margin-top:0.7rem; margin-bottom:0;">
+      <strong>Notlar:</strong> {{ emir.aciklama }}
+    </div>
+  {% endif %}
+</section>
+
+{# KESİMDE ise: Kesimi Tamamla & Plakaları Üret Formu + İptal #}
+{% if emir.durum == 'KESİMDE' and can_write('uretim') %}
+  <form
+    method="post"
+    action="{{ url_for('uretim.uretim_complete', emir_id=emir.id) }}"
+    id="uretimCompleteForm"
+    data-block-code="{{ block.display_code if block else 'BLOK' }}"
+    data-block-volume-m3="{{ block.computed_hacim_m3 if block else '0' }}"
+    data-block-cost-usd="{{ block.landed_cost_usd if (can_see_cost and block) else '0' }}"
+    data-default-kalinlik="{{ emir.hedef_kalinlik_cm|tr_num(2) }}"
+    data-can-see-cost="{{ 'true' if can_see_cost else 'false' }}"
+    data-rate-api="{{ url_for('uretim.api_usd_kur') }}"
+    class="fiori-compact"
+  >
+    <section class="fiori-card fiori-object-section">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+        <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">
+          Kesimi Tamamla &amp; Çıkan Tekil Plakaları Kaydet
+        </h2>
+        <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+          <button type="button" id="btnOpenUretimExcelModal" class="fiori-btn fiori-btn--export fiori-btn--excel fiori-btn--sm">Excel'den Kesim Listesi Yükle</button>
+          <button type="button" id="btnAddSlabGroupRow" class="fiori-btn fiori-btn--sm">+ Ölçü Grubu Ekle</button>
+        </div>
+      </div>
+
+      <p class="fiori-help" style="margin:0 0 0.65rem;">
+        Tek satırda standart ölçü + sağlam plaka adedi girebilir veya farklı ebatlar için yeni satır ekleyebilirsiniz. Her sağlam plaka seçilen başlangıç numarasından itibaren hariç tutulan (kırık/fire) numaralar atlanarak <strong>{{ block.display_code if block else 'BLOK' }}-00/01..N</strong> biçiminde tekil stok olarak açılır.
+      </p>
+
+      <!-- Plaka Başlangıç No & Hariç Tutulacak (Kırık/Fire) Plaka Numaraları -->
+      <div class="fiori-form-grid fiori-form-grid--4" style="margin-bottom:0.65rem;">
+        <div class="fiori-field">
+          <label class="fiori-label" for="uc_baslangic_no">Plaka Başlangıç No <span class="req">*</span></label>
+          <input
+            id="uc_baslangic_no"
+            name="baslangic_plaka_no"
+            type="number"
+            min="0"
+            step="1"
+            class="fiori-input fiori-input--num"
+            value="{{ emir.baslangic_plaka_no if emir.baslangic_plaka_no is not none else 1 }}"
+            required
+          >
+          <span class="fiori-help">0 girilirse -00'dan başlar (varsayılan: 1).</span>
+        </div>
+
+        <div class="fiori-field fiori-field--span3">
+          <label class="fiori-label" for="uc_haric_nolar">Hariç Tutulacak Plaka No'ları <span class="muted-cell" style="font-weight:400;">(kırık / fire — opsiyonel)</span></label>
+          <input
+            id="uc_haric_nolar"
+            name="haric_plaka_nolari"
+            type="text"
+            class="fiori-input fiori-input--code"
+            data-no-uppercase="true"
+            value="{{ emir.haric_plaka_nolari or '' }}"
+            placeholder="Örn: 5, 7, 8, 21, 25, 26, 31"
+          >
+          <span class="fiori-help">Virgülle ayrılmış numaralar atlanır ve stoğa kaydedilmez; maliyet yalnızca sağlam plakalara dağıtılır.</span>
+        </div>
+      </div>
+
+      <div id="ucSlabNumberPreview" class="quick-lot-alloc-preview" style="margin-top:0; margin-bottom:0.7rem;">
+        Oluşacak plaka aralığı önizlemesi için sağlam plaka adedi giriniz.
+      </div>
+
+      <div class="fiori-table-wrap" style="padding:0; background:transparent;">
+        <table class="fiori-group-table" style="width:100%;">
+          <thead>
+            <tr>
+              <th>Boy (cm) <span class="req">*</span></th>
+              <th>Yükseklik (cm) <span class="req">*</span></th>
+              <th>Kalınlık (cm) <span class="req">*</span></th>
+              <th>Plaka Adedi <span class="req">*</span></th>
+              <th class="num">Satır Alanı (m²)</th>
+              <th class="actions-col"></th>
+            </tr>
+          </thead>
+          <tbody id="cutSlabRowsBody">
+            <tr>
+              <td><input name="plaka_boy_cm[]" type="text" inputmode="decimal" class="fiori-input fiori-input--num js-slab-inp" placeholder="295" value="{{ block.boy_cm|tr_num(0) if (block and block.boy_cm) else '' }}" required></td>
+              <td><input name="plaka_yukseklik_cm[]" type="text" inputmode="decimal" class="fiori-input fiori-input--num js-slab-inp" placeholder="185" value="{{ block.yukseklik_cm|tr_num(0) if (block and block.yukseklik_cm) else '' }}" required></td>
+              <td><input name="plaka_kalinlik_cm[]" type="text" inputmode="decimal" class="fiori-input fiori-input--num js-slab-inp" value="{{ emir.hedef_kalinlik_cm|tr_num(2) }}" required></td>
+              <td><input name="plaka_adet[]" type="number" min="1" max="500" step="1" class="fiori-input fiori-input--num js-slab-inp" placeholder="30" required></td>
+              <td class="num" data-slab-row-m2>0,000 m²</td>
+              <td class="actions-col">
+                <button type="button" class="fiori-btn fiori-btn--sm fiori-btn--danger-ghost" data-remove-slab-row title="Satırı Sil">&times;</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <template id="cutSlabRowTemplate">
+        <tr>
+          <td><input name="plaka_boy_cm[]" type="text" inputmode="decimal" class="fiori-input fiori-input--num js-slab-inp" placeholder="260" required></td>
+          <td><input name="plaka_yukseklik_cm[]" type="text" inputmode="decimal" class="fiori-input fiori-input--num js-slab-inp" placeholder="170" required></td>
+          <td><input name="plaka_kalinlik_cm[]" type="text" inputmode="decimal" class="fiori-input fiori-input--num js-slab-inp" value="{{ emir.hedef_kalinlik_cm|tr_num(2) }}" required></td>
+          <td><input name="plaka_adet[]" type="number" min="1" max="500" step="1" class="fiori-input fiori-input--num js-slab-inp" placeholder="2" required></td>
+          <td class="num" data-slab-row-m2>0,000 m²</td>
+          <td class="actions-col">
+            <button type="button" class="fiori-btn fiori-btn--sm fiori-btn--danger-ghost" data-remove-slab-row title="Satırı Sil">&times;</button>
+          </td>
+        </tr>
+      </template>
+
+      <!-- Tamamlanma Tarihi & Fason Fatura / Maliyet Bilgileri -->
+      <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.85rem;">
+        <div class="fiori-field">
+          <label class="fiori-label" for="uc_tam_tarih">Tamamlanma Tarihi <span class="req">*</span></label>
+          <input id="uc_tam_tarih" name="tamamlanma_tarihi" type="date" class="fiori-input" value="{{ today_iso }}" required>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="uc_fatura_no">Fason Fatura No</label>
+          <input id="uc_fatura_no" name="fason_fatura_no" type="text" class="fiori-input fiori-input--code" placeholder="FSN-2026-001" maxlength="60">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="uc_fason_tutar">Fason İmalat / Cila Tutarı</label>
+          <input id="uc_fason_tutar" name="fason_tutar" type="text" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="0,00">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="uc_pb">Döviz</label>
+          <select id="uc_pb" name="fason_para_birimi" class="fiori-select">
+            {% for pb in para_birimleri %}
+              <option value="{{ pb }}" {% if pb == 'TRY' %}selected{% endif %}>{{ pb }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.65rem;">
+        <div class="fiori-field">
+          <label class="fiori-label" for="uc_kdv">KDV Oranı</label>
+          <select id="uc_kdv" name="fason_kdv_orani" class="fiori-select">
+            {% if kdv_oranlari %}
+              {% for ko in kdv_oranlari %}
+                <option value="{{ ko.oran_str }}" {% if ko.oran == 20 %}selected{% endif %}>%{{ ko.oran_str }}</option>
+              {% endfor %}
+            {% else %}
+              <option value="0">%0</option>
+              <option value="10">%10</option>
+              <option value="20" selected>%20</option>
+            {% endif %}
+          </select>
+        </div>
+
+        <div class="fiori-field" style="justify-content:flex-end;">
+          <label class="fiori-switch-wrap" for="uc_kdv_dahil" style="height:33px;">
+            <input id="uc_kdv_dahil" name="fason_kdv_dahil" type="checkbox" value="on">
+            <span class="fiori-label" style="margin:0; cursor:pointer;">Tutar KDV dahil</span>
+          </label>
+        </div>
+
+        <div class="fiori-field" id="ucKurWrap">
+          <label class="fiori-label" for="uc_kur">TCMB USD Çevrim Kuru</label>
+          <input id="uc_kur" name="fason_kur_degeri" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="1,0000">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="uc_not">Tamamlama Notu</label>
+          <input id="uc_not" name="tamamlama_notu" type="text" class="fiori-input" placeholder="Opsiyonel kalite / kesim notu">
+        </div>
+      </div>
+
+      <!-- Canlı m² Verimi, Tahmini Fire (%) ve $/m² Maliyet Önizleme Şeridi -->
+      <div class="lot-summary-grid" style="margin-top:0.85rem;">
+        <div class="lot-metric">
+          <span class="lot-metric-label">Toplam Çıkan Plaka</span>
+          <span id="ucPrevAdet" class="lot-metric-val">0 adet</span>
+          <span id="ucPrevM2" class="lot-metric-sub">0,000 m²</span>
+        </div>
+
+        <div class="lot-metric">
+          <span class="lot-metric-label">Plaka Hacmi / Blok Hacmi</span>
+          <span id="ucPrevVol" class="lot-metric-val">0,000 m³</span>
+          <span class="lot-metric-sub">Blok: {{ block.computed_hacim_m3|tr_num(3) if block else '0,000' }} m³</span>
+        </div>
+
+        <div class="lot-metric">
+          <span class="lot-metric-label">Tahmini Fire Oranı (%)</span>
+          <span id="ucPrevFire" class="lot-metric-val" style="color:var(--fiori-crit-text);">%0,00</span>
+          <span class="lot-metric-sub">Kerf + kenar/kırık firesi</span>
+        </div>
+
+        {% if can_see_cost %}
+          <div class="lot-metric lot-metric--highlight">
+            <span class="lot-metric-label">Plaka Giydirilmiş Birim Maliyet</span>
+            <span id="ucPrevUnitUsd" class="lot-metric-val" style="color:var(--fiori-brand);">0,00 USD / m²</span>
+            <span id="ucPrevTotalUsd" class="lot-metric-sub">Toplam: 0,00 USD</span>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <div class="fiori-object-footer">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Kesimi Tamamla &amp; Plakaları Üret</button>
+    </div>
+  </form>
+
+  <!-- Kesim Emri İptali -->
+  <section class="fiori-card fiori-object-section fiori-compact" style="margin-top:0.85rem;">
+    <details>
+      <summary style="cursor:pointer; font-weight:700; color:var(--fiori-neg-text); font-size:0.88rem;">
+        Kesim Emrini İptal Et (Blok Tekrar Stoğa Döner)
+      </summary>
+      <form
+        method="post"
+        action="{{ url_for('uretim.uretim_cancel', emir_id=emir.id) }}"
+        style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap; margin-top:0.7rem;"
+        onsubmit="return confirm('Bu kesim emrini iptal etmek ve bloğu tekrar stoğa almak istediğinizden emin misiniz?');"
+      >
+        <div class="fiori-field" style="flex:1 1 280px;">
+          <label class="fiori-label" for="uc_iptal_gerekce">İptal Gerekçesi <span class="req">*</span></label>
+          <input id="uc_iptal_gerekce" name="gerekce" type="text" class="fiori-input" placeholder="Örn: Müşteri blok değişikliği, kesim ertelendi" required>
+        </div>
+        <button type="submit" class="fiori-btn">Emri İptal Et</button>
+      </form>
+    </details>
+  </section>
+{% endif %}
+
+{# TAMAMLANDI ise: Üretilen Tekil Plakalar Tablosu #}
+{% if slabs %}
+  <section class="fiori-card" style="margin-top:0.85rem;">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">
+        Üretilen Tekil Plakalar <span class="fiori-count-badge">{{ slabs|length }}</span>
+      </h2>
+      <span class="fiori-status fiori-status--positive">
+        Toplam: {{ emir.toplam_uretilen_m2|tr_num(3) }} m²
+      </span>
+    </div>
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Plaka Kodu</th>
+            <th>Yüzey &amp; Depo</th>
+            <th>Ölçü (cm)</th>
+            <th class="num">Alan (m²)</th>
+            <th class="num">Ağırlık (kg)</th>
+            {% if can_see_cost %}
+              <th class="num">Birim Maliyet ($/m²)</th>
+              <th class="num">Plaka Maliyeti (USD)</th>
+            {% endif %}
+            <th>Durum</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sl in slabs %}
+            <tr>
+              <td class="code-cell">
+                <a href="{{ url_for('stok.lot_detail', lot_id=sl.id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">
+                  {{ sl.display_code }}
+                </a>
+              </td>
+              <td>
+                <div class="primary-cell">{{ sl.yuzey_islemi or '-' }}</div>
+                <div class="cell-sub">{{ sl.depo_adi or '-' }}</div>
+              </td>
+              <td class="muted-cell">
+                {{ sl.boy_cm|tr_num(0) if sl.boy_cm else '-' }}&times;{{ sl.yukseklik_cm|tr_num(0) if sl.yukseklik_cm else '-' }}&times;{{ sl.kalinlik_cm|tr_num(1) if sl.kalinlik_cm else '-' }}
+              </td>
+              <td class="num primary-cell">{{ sl.mevcut_miktar|tr_num(3) }} m²</td>
+              <td class="num muted-cell">{{ sl.agirlik_kg|tr_num(2) if sl.agirlik_kg else '-' }} kg</td>
+              {% if can_see_cost %}
+                <td class="num">{{ sl.birim_maliyet|tr_money('USD') }}</td>
+                <td class="num primary-cell">{{ sl.toplam_maliyet|tr_money('USD') }}</td>
+              {% endif %}
+              <td><span class="fiori-status fiori-status--positive">{{ sl.durum }}</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+{% include 'uretim/_excel_cutting_modal.html' %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('uretim.static', filename='uretim/uretim.js') }}"></script>
+<script src="{{ url_for('static', filename='js/excel_import.js') }}"></script>
+{% endblock %}

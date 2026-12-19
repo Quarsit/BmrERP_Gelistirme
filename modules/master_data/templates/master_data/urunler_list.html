@@ -1,0 +1,134 @@
+{% extends 'base.html' %}
+
+{% block title %}Ürün Kartları{% endblock %}
+{% block current_app_label %}Ürün Kartları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.index') }}">Ana Veriler</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Ürün Kartları</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Ürün / Stok Kartları</h1>
+    <p class="fiori-page-subtitle">Blok, plaka, ebatlı doğal taş ürünleri ve sarf malzemelerini yönetin.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('master_data.urun_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Ürün Kartı</a>
+  </div>
+</div>
+
+{% set has_active_filters = filters.q or filters.kategori or filters.yuzey_islemi or filters.birim or filters.durum %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('master_data.urunler_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Kod, ürün adı, kalınlık/ebat...">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_kat">Kategori</label>
+      <select id="f_kat" name="kategori" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kat in kategoriler %}
+          <option value="{{ kat }}" {% if filters.kategori == kat %}selected{% endif %}>{{ kat }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_yuzey">Yüzey İşlemi</label>
+      <select id="f_yuzey" name="yuzey_islemi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for y in yuzey_islemleri %}
+          <option value="{{ y }}" {% if filters.yuzey_islemi == y %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_birim">Birim</label>
+      <select id="f_birim" name="birim" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for b in birimler %}
+          <option value="{{ b }}" {% if filters.birim == b %}selected{% endif %}>{{ b }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        <option value="aktif" {% if filters.durum == 'aktif' %}selected{% endif %}>Aktif</option>
+        <option value="pasif" {% if filters.durum == 'pasif' %}selected{% endif %}>Pasif</option>
+      </select>
+    </div>
+
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('master_data.urunler_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Ürünler <span class="fiori-count-badge">{{ urunler|length }}</span>
+    </h2>
+  </div>
+
+  {% if urunler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table">
+        <thead>
+          <tr>
+            <th>Ürün Kodu</th>
+            <th>Ürün Adı</th>
+            <th>Kategori</th>
+            <th>Birim</th>
+            <th>Yüzey İşlemi</th>
+            <th>Standart Kalınlık / Ebat</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for urun in urunler %}
+            <tr>
+              <td class="code-cell">{{ urun.urun_kodu }}</td>
+              <td class="primary-cell">{{ urun.urun_adi }}</td>
+              <td><span class="fiori-status fiori-status--info">{{ urun.kategori }}</span></td>
+              <td><span class="currency-badge">{{ urun.birim }}</span></td>
+              <td class="muted-cell">{{ urun.yuzey_islemi or '-' }}</td>
+              <td class="muted-cell">{{ urun.kalinlik_ebat or '-' }}</td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if urun.aktif else 'fiori-status--negative' }}">
+                  {{ 'Aktif' if urun.aktif else 'Pasif' }}
+                </span>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('master_data.urun_edit', urun_id=urun.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kayıtlı ürün bulunamadı</p>
+      <p class="fiori-empty-desc">Seçili filtrelere uygun ürün kaydı yok veya henüz ürün tanımlanmadı.</p>
+      <a href="{{ url_for('master_data.urun_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Ürün Kartı Ekle</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

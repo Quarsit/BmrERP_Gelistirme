@@ -1,0 +1,127 @@
+{% extends 'base.html' %}
+
+{% block title %}Yüzey İşlemleri{% endblock %}
+{% block current_app_label %}Yüzey İşlemleri{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('tanimlamalar.index') }}">Ana Veriler</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Yüzey İşlemleri</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Yüzey İşlemleri (Özellikler)</h1>
+    <p class="fiori-page-subtitle">Plaka ve ebatlı ürünlerde kullanılan yüzey işlemlerini dinamik olarak yönetin.</p>
+  </div>
+</div>
+
+<!-- Hızlı Yeni Yüzey İşlemi Ekleme -->
+{% if can_write('master_data') %}
+<section class="fiori-card fiori-filterbar">
+  <form method="post" action="{{ url_for('master_data.yuzey_islemleri_list') }}" class="fiori-inline-add">
+    <div class="fiori-field">
+      <label class="fiori-label" for="yeni_yuzey_ad">Yeni Yüzey İşlemi Adı <span class="req">*</span></label>
+      <input
+        id="yeni_yuzey_ad"
+        name="ad"
+        type="text"
+        class="fiori-input"
+        placeholder="ÖRN: HONLU, CİLALI, ESKİTME, KUM + FIRÇA..."
+        required
+        maxlength="120"
+      >
+    </div>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">+ Yüzey İşlemi Ekle</button>
+  </form>
+</section>
+{% endif %}
+
+<!-- Filtre -->
+{% set has_active_filters = filters.q or filters.durum %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('master_data.yuzey_islemleri_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Yüzey işlemi ara...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        <option value="aktif" {% if filters.durum == 'aktif' %}selected{% endif %}>Aktif</option>
+        <option value="pasif" {% if filters.durum == 'pasif' %}selected{% endif %}>Pasif</option>
+      </select>
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('master_data.yuzey_islemleri_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Tanımlı Yüzey İşlemleri <span class="fiori-count-badge">{{ kayitlar|length }}</span>
+    </h2>
+  </div>
+
+  {% if kayitlar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table">
+        <thead>
+          <tr>
+            <th>Yüzey İşlemi / Özellik</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in kayitlar %}
+            <tr>
+              <td class="primary-cell">
+                {% if can_write('master_data') %}
+                  <form method="post" action="{{ url_for('master_data.yuzey_islemi_edit', yuzey_id=item.id) }}" style="display:flex; gap:0.5rem; align-items:center; max-width:420px;">
+                    <input type="text" name="ad" value="{{ item.ad }}" class="fiori-input" style="height:30px;" required maxlength="120">
+                    <button type="submit" class="fiori-btn fiori-btn--sm">Kaydet</button>
+                  </form>
+                {% else %}
+                  {{ item.ad }}
+                {% endif %}
+              </td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if item.aktif else 'fiori-status--negative' }}">
+                  {{ 'Aktif' if item.aktif else 'Pasif' }}
+                </span>
+              </td>
+              <td class="actions-col">
+                {% if can_write('master_data') %}
+                  <form method="post" action="{{ url_for('master_data.yuzey_islemi_toggle', yuzey_id=item.id) }}" style="display:inline;">
+                    <button type="submit" class="fiori-btn fiori-btn--sm">
+                      {{ 'Pasife Al' if item.aktif else 'Aktif Et' }}
+                    </button>
+                  </form>
+                {% else %}
+                  <span class="muted-cell">Salt Okunur</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Yüzey işlemi bulunamadı</p>
+      <p class="fiori-empty-desc">Yukarıdaki formdan yeni yüzey işlemi ekleyebilirsiniz.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

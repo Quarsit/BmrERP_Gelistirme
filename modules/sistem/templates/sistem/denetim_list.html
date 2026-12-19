@@ -1,0 +1,193 @@
+{% extends 'base.html' %}
+
+{% block title %}Denetim Kayıtları — Sistem Denetim Raporu{% endblock %}
+{% block current_app_label %}Denetim Kayıtları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('sistem.denetim_kayitlari') }}">Sistem Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Denetim Kayıtları</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Sistem Denetim Kayıtları</h1>
+    <p class="fiori-page-subtitle">Kritik stok, maliyet, üretim, sipariş, cari ve yetki işlemlerinin değiştirilemez denetim izi.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a
+      href="{{ url_for('sistem.denetim_kayitlari_export', format='excel', q=filters.q or None, modul=filters.modul or None, islem_turu=filters.islem_turu or None, kullanici=filters.kullanici or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+      title="Aktif filtrelerle Excel (.xlsx) indir"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('sistem.denetim_kayitlari_export', format='pdf', q=filters.q or None, modul=filters.modul or None, islem_turu=filters.islem_turu or None, kullanici=filters.kullanici or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+      title="Aktif filtrelerle PDF (.pdf) indir"
+    >PDF İndir</a>
+  </div>
+</div>
+
+<!-- KPI Özet Şeridi -->
+<section class="fiori-kpi-strip" aria-label="Denetim Özet Göstergeleri">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Listelenen Kayıt</span>
+    <span class="fiori-kpi-value">{{ rows|length }}</span>
+    <span class="fiori-kpi-sub">Aktif filtre sonuçları</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Bugünkü İşlem Sayısı</span>
+    <span class="fiori-kpi-value">{{ today_count }}</span>
+    <span class="fiori-kpi-sub">Gün içi denetim izi</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Silme &amp; İptal İşlemleri</span>
+    <span class="fiori-kpi-value" style="color:var(--fiori-neg-text);">{{ silme_iptal_count }}</span>
+    <span class="fiori-kpi-sub">Seçili listedeki kritik işlemler</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">İzlenen Kullanıcı</span>
+    <span class="fiori-kpi-value">{{ kullanicilar|length }}</span>
+    <span class="fiori-kpi-sub">Kayıt oluşturan tekil hesap</span>
+  </div>
+</section>
+
+<!-- Otomatik Filtre Çubuğu -->
+{% set has_active_filters = filters.q or filters.modul or filters.islem_turu or filters.kullanici or filters.baslangic or filters.bitis %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('sistem.denetim_kayitlari_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="af_q">Belge / Stok Kodu / Gerekçe</label>
+      <input id="af_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="K6572-01, FTR-01, silme gerekçesi...">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="af_modul">Modül</label>
+      <select id="af_modul" name="modul" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kod, etiket in moduller %}
+          <option value="{{ kod }}" {% if filters.modul == kod %}selected{% endif %}>{{ etiket }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="af_islem">İşlem Türü</label>
+      <select id="af_islem" name="islem_turu" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kod, etiket in islem_turleri %}
+          <option value="{{ kod }}" {% if filters.islem_turu == kod %}selected{% endif %}>{{ etiket }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="af_kul">Kullanıcı</label>
+      <select id="af_kul" name="kullanici" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for u in kullanicilar %}
+          <option value="{{ u }}" {% if filters.kullanici == u %}selected{% endif %}>{{ u }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="af_bas">Başlangıç Tarihi</label>
+      <input id="af_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="af_bit">Bitiş Tarihi</label>
+      <input id="af_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('sistem.denetim_kayitlari_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Denetim Kayıtları Tablosu -->
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Denetim Kayıtları <span class="fiori-count-badge">{{ rows|length }}</span>
+    </h2>
+  </div>
+
+  {% if rows %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Tarih &amp; Saat</th>
+            <th>Kullanıcı</th>
+            <th>Modül</th>
+            <th>İşlem Türü</th>
+            <th>Belge / Stok Kodu</th>
+            <th>Gerekçe / Açıklama</th>
+            <th>Önceki / Sonraki Özet</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            {% set r = row.rec %}
+            <tr>
+              <td style="white-space:nowrap;">
+                <div class="primary-cell" style="font-variant-numeric:tabular-nums;">{{ row.zaman_str }}</div>
+                <div class="cell-sub">#{{ r.id }}</div>
+              </td>
+              <td>
+                <span class="code-cell">{{ r.kullanici_adi or 'SİSTEM' }}</span>
+              </td>
+              <td>
+                <span class="fiori-status fiori-status--neutral">{{ row.modul_etiket }}</span>
+              </td>
+              <td>
+                {% if r.islem_turu == 'SILME' %}
+                  <span class="fiori-status fiori-status--negative">{{ row.islem_etiket }}</span>
+                {% elif r.islem_turu == 'IPTAL' %}
+                  <span class="fiori-status fiori-status--critical">{{ row.islem_etiket }}</span>
+                {% elif r.islem_turu in ('OLUSTURMA', 'EXCEL_ICE_AKTAR', 'KESIM_TAMAMLA') %}
+                  <span class="fiori-status fiori-status--positive">{{ row.islem_etiket }}</span>
+                {% else %}
+                  <span class="fiori-status fiori-status--info">{{ row.islem_etiket }}</span>
+                {% endif %}
+              </td>
+              <td>
+                <span class="code-cell">{{ r.belge_kodu or '-' }}</span>
+              </td>
+              <td style="max-width:290px;">
+                <div class="primary-cell" style="font-weight:500;">{{ r.gerekce or '-' }}</div>
+              </td>
+              <td style="max-width:360px;">
+                {% if r.onceki_ozet %}
+                  <div class="cell-sub" title="{{ r.onceki_ozet }}"><strong>Önceki:</strong> {{ row.onceki_kisa }}</div>
+                {% endif %}
+                {% if r.sonraki_ozet %}
+                  <div class="cell-sub" title="{{ r.sonraki_ozet }}"><strong>Sonraki:</strong> {{ row.sonraki_kisa }}</div>
+                {% endif %}
+                {% if not r.onceki_ozet and not r.sonraki_ozet %}
+                  <span class="muted-cell">-</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Denetim kaydı bulunamadı</p>
+      <p class="fiori-empty-desc">Seçili filtrelere uygun denetim izi kaydı mevcut değil.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

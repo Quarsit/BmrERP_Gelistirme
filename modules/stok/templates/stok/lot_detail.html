@@ -1,0 +1,769 @@
+{% extends 'base.html' %}
+
+{% block title %}Stok Detay — {{ lot.display_code }}{% endblock %}
+{% block current_app_label %}Stok &amp; Lot Yönetimi{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('stok.lotlar_list') }}">Stok &amp; Lot Listesi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ lot.display_code }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<!-- Üst Başlık ve Hızlı Aksiyon Çubuğu -->
+<div class="fiori-page-header">
+  <div>
+    <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+      <h1 class="fiori-page-title">{{ lot.display_code }}</h1>
+      {% if lot.durum == 'Stokta' %}
+        <span class="fiori-status fiori-status--positive">Stokta</span>
+      {% elif lot.durum == 'Rezerve' %}
+        <span class="fiori-status fiori-status--info">Rezerve</span>
+      {% elif lot.durum in ('Fason Kesimde', 'Kesimde') %}
+        <span class="fiori-status fiori-status--critical">{{ lot.durum }}</span>
+      {% else %}
+        <span class="fiori-status fiori-status--neutral">{{ lot.durum }}</span>
+      {% endif %}
+      <span class="fiori-status fiori-status--neutral">{{ lot.kategori or lot.urun.kategori }}</span>
+    </div>
+    <p class="fiori-page-subtitle">
+      {{ lot.cinsi or lot.urun.urun_adi }}
+      {% if lot.yuzey_islemi or lot.urun.yuzey_islemi %} &bull; {{ lot.yuzey_islemi or lot.urun.yuzey_islemi }}{% endif %}
+      {% if lot.seleksiyon %} &bull; {{ lot.seleksiyon }}{% endif %}
+      {% if lot.bundle_no %} &bull; Bundle: {{ lot.bundle_no }}{% endif %}
+    </p>
+  </div>
+
+  <div class="fiori-page-actions" style="flex-wrap:wrap;">
+    {% if can_write('stok') %}
+      <a href="{{ url_for('stok.lot_edit', lot_id=lot.id) }}" class="fiori-btn">Düzenle</a>
+    {% endif %}
+    {% if can_see_cost and can_edit_stock_cost() %}
+      <button type="button" id="btnOpenCostModal" class="fiori-btn fiori-btn--emphasized">+ Maliyet Ekle</button>
+    {% endif %}
+    {% if can_write('stok') %}
+      <a href="{{ url_for('stok.hareket_create', lot_id=lot.id) }}" class="fiori-btn">Transfer / Hareket</a>
+      {% if lot.mevcut_miktar and lot.mevcut_miktar > 0 %}
+        <button type="button" id="btnOpenFireModal" class="fiori-btn fiori-btn--danger-ghost">Fire / Kırık / Sayım Farkı Düş</button>
+      {% endif %}
+    {% endif %}
+    {% if (lot.kategori or '')|upper == 'BLOK' and lot.durum in ('Stokta', 'Rezerve') and can_write('uretim') %}
+      <a href="{{ url_for('uretim.uretim_create', blok_id=lot.id) }}" class="fiori-btn">Kesime Ver</a>
+    {% endif %}
+    <a href="#kaynakZinciriSection" class="fiori-btn fiori-btn--transparent">Kaynak Zinciri</a>
+    {% if can_delete %}
+      <button type="button" id="btnOpenDeleteLotModal" class="fiori-btn fiori-btn--danger">Sil</button>
+    {% endif %}
+    <a href="{{ url_for('stok.lotlar_list') }}" class="fiori-btn">&larr; Stok Listesi</a>
+  </div>
+</div>
+
+{# İki Sütunlu Detay Gövdesi: Sol (Özet + Kaynak Zinciri + Yetkiliyse Maliyet) | Sağ (Geçmiş) #}
+<div class="lot-detail-layout fiori-compact">
+  <div class="lot-detail-main">
+    <section class="fiori-card fiori-object-section">
+      <h2 class="fiori-section-heading">
+        {% if can_see_cost %}
+          Stok Kimliği, Tedarik &amp; Maliyet Özeti
+        {% else %}
+          Stok Kimliği &amp; Tedarik Özeti
+        {% endif %}
+      </h2>
+
+      <!-- Satır 1: Durum, Depo/Konum, Ölçü, Miktar -->
+      <div class="lot-summary-grid">
+        <div class="lot-metric">
+          <span class="lot-metric-label">Durum</span>
+          <span class="lot-metric-val">{{ lot.durum }}</span>
+          <span class="lot-metric-sub">Sistem Ref: {{ lot.lot_no }}</span>
+        </div>
+
+        <div class="lot-metric">
+          <span class="lot-metric-label">Depo / Konum</span>
+          <span class="lot-metric-val">{{ lot.depo.depo_adi if lot.depo else '-' }}</span>
+          <span class="lot-metric-sub">{{ (lot.depo.depo_kodu ~ ' • ' ~ lot.depo.depo_tipi) if lot.depo else '-' }}</span>
+        </div>
+
+        <div class="lot-metric">
+          <span class="lot-metric-label">Ölçü (cm)</span>
+          <span class="lot-metric-val">
+            {% if lot.boy_cm or lot.yukseklik_cm or lot.kalinlik_cm or lot.en_cm %}
+              {{ lot.boy_cm|tr_num(0) if lot.boy_cm else '-' }}&times;{{ lot.yukseklik_cm|tr_num(0) if lot.yukseklik_cm else (lot.en_cm|tr_num(0) if lot.en_cm else '-') }}&times;{{ lot.kalinlik_cm|tr_num(1) if lot.kalinlik_cm else (lot.en_cm|tr_num(0) if lot.yukseklik_cm and lot.en_cm else '-') }}
+            {% else %}
+              -
+            {% endif %}
+          </span>
+          <span class="lot-metric-sub">
+            {% if lot.agirlik_kg %}{{ lot.agirlik_kg|tr_num(2) }} kg{% else %}Ağırlık belirtilmedi{% endif %}
+            {% if lot.hacim_m3 %} &bull; {{ lot.hacim_m3|tr_num(3) }} m³{% endif %}
+          </span>
+        </div>
+
+        <div class="lot-metric">
+          <span class="lot-metric-label">Mevcut Miktar</span>
+          <span class="lot-metric-val">{{ lot.mevcut_miktar|tr_num(3) }} {{ lot.urun.birim if lot.urun else '' }}</span>
+          <span class="lot-metric-sub">
+            {{ lot.adet }} adet{% if lot.kasa_adedi %} &bull; {{ lot.kasa_adedi }} kasa{% endif %}
+          </span>
+        </div>
+      </div>
+
+      <!-- Satır 2: Üretici/Tedarikçi, Menşe, Fatura No & Tarihi, Alış Tipi -->
+      <div class="lot-summary-grid" style="margin-top:0.65rem;">
+        <div class="lot-metric">
+          <span class="lot-metric-label">Üretici / Tedarikçi</span>
+          <span class="lot-metric-val">
+            {{ lot.effective_tedarikci.unvan if lot.effective_tedarikci else '-' }}
+          </span>
+          <span class="lot-metric-sub">
+            {{ lot.effective_tedarikci.cari_kodu if lot.effective_tedarikci else 'Tedarikçi atanmadı' }}
+          </span>
+        </div>
+
+        <div class="lot-metric">
+          <span class="lot-metric-label">Menşe / Ocak</span>
+          <span class="lot-metric-val">{{ lot.effective_mensei or '-' }}</span>
+          <span class="lot-metric-sub">{{ lot.kaynak or 'STOK GİRİŞİ' }}</span>
+        </div>
+
+        <div class="lot-metric">
+          <span class="lot-metric-label">Fatura No &amp; Tarihi</span>
+          <span class="lot-metric-val">{{ lot.effective_alis_fatura_no or '-' }}</span>
+          <span class="lot-metric-sub">
+            {% if lot.effective_alis_fatura_tarihi %}
+              {{ lot.effective_alis_fatura_tarihi|tr_date }}
+            {% elif lot.fatura_bekliyor %}
+              Fatura Bekleniyor
+            {% else %}
+              Tarih girilmedi
+            {% endif %}
+          </span>
+        </div>
+
+        <div class="lot-metric">
+          <span class="lot-metric-label">Alış Tipi</span>
+          <span class="lot-metric-val">{{ lot.alis_tipi or '-' }}</span>
+          <span class="lot-metric-sub">
+            {% if lot.nakliye_dahil %}Nakliye Dahil{% else %}Nakliye Hariç{% endif %} &bull;
+            {% if lot.kdv_dahil %}KDV Dahil{% else %}KDV Hariç{% endif %}
+          </span>
+        </div>
+      </div>
+
+      {# Satır 3: Maliyet Özeti (RBAC: Yalnızca maliyet yetkisi olan rollere görünür) #}
+      {% if can_see_cost and landed %}
+        <div class="lot-summary-grid lot-summary-grid--cost" style="margin-top:0.65rem;">
+          <div class="lot-metric">
+            <span class="lot-metric-label">Alış Fiyatı</span>
+            <span class="lot-metric-val">{{ landed.alis_birim_orijinal|tr_money(landed.alis_para_birimi) }}</span>
+            <span class="lot-metric-sub">Birim: / {{ landed.birim or 'birim' }}</span>
+          </div>
+
+          <div class="lot-metric">
+            <span class="lot-metric-label">Alım / Üretim Maliyeti</span>
+            <span class="lot-metric-val">{{ landed.alis_usd|tr_money('USD') }}</span>
+            <span class="lot-metric-sub">
+              {% if landed.alis_para_birimi != 'USD' %}
+                Orijinal: {{ landed.alis_orijinal|tr_money(landed.alis_para_birimi) }}
+              {% else %}
+                Birim: {{ landed.alis_birim_usd|tr_money('USD') }} / {{ landed.birim }}
+              {% endif %}
+            </span>
+          </div>
+
+          <div class="lot-metric">
+            <span class="lot-metric-label">Ek Maliyetler ({{ landed.ek_kalem_sayisi }})</span>
+            <span class="lot-metric-val" style="color: var(--fiori-crit-text);">
+              {{ landed.ek_maliyet_usd|tr_money('USD') }}
+            </span>
+            <span class="lot-metric-sub">+{{ landed.ek_birim_usd|tr_money('USD') }} / {{ landed.birim or 'birim' }}</span>
+          </div>
+
+          <div class="lot-metric lot-metric--highlight">
+            <span class="lot-metric-label">Giydirilmiş Maliyet</span>
+            <span class="lot-metric-val" style="color: var(--fiori-brand);">
+              {{ landed.giydirilmis_birim_usd|tr_money('USD') }} / {{ landed.birim or 'birim' }}
+            </span>
+            <span class="lot-metric-sub">
+              <strong>Toplam Maliyet: {{ landed.toplam_usd|tr_money('USD') }}</strong>
+            </span>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if lot.notlar %}
+        <div class="fiori-callout" style="margin-top:0.7rem; margin-bottom:0;">
+          <strong>Notlar:</strong> {{ lot.notlar }}
+        </div>
+      {% endif %}
+    </section>
+
+    {# Açılır/Kapanır Maliyet Dökümü (RBAC Korumalı) #}
+    {% if can_see_cost and landed %}
+      <section class="fiori-card">
+        <details open>
+          <summary class="fiori-toolbar" style="cursor:pointer; list-style:none;">
+            <h2 class="fiori-toolbar-title">
+              Maliyet Dökümü (Landed Cost)
+              <span class="fiori-count-badge">{{ landed.kalemler|length }}</span>
+            </h2>
+            <div style="display:flex; align-items:center; gap:0.5rem;">
+              <span class="fiori-status fiori-status--info">
+                Toplam: {{ landed.toplam_usd|tr_money('USD') }}
+              </span>
+              {% if can_edit_stock_cost() %}
+                <button type="button" class="fiori-btn fiori-btn--sm fiori-btn--emphasized js-open-cost-modal">
+                  + Maliyet Ekle
+                </button>
+              {% endif %}
+            </div>
+          </summary>
+
+          {% if landed.kalemler %}
+            <div class="fiori-table-wrap">
+              <table class="fiori-table fiori-table--compact">
+                <thead>
+                  <tr>
+                    <th>Tarih</th>
+                    <th>Maliyet Tipi / Fatura No</th>
+                    <th>Tedarikçi (Cari) &amp; Açıklama</th>
+                    <th class="num">KDV</th>
+                    <th class="num">Net Maliyet</th>
+                    <th class="num">Brüt (KDV Dahil)</th>
+                    <th class="num">USD Karşılığı</th>
+                    {% if can_edit_stock_cost() %}
+                      <th class="actions-col">İşlem</th>
+                    {% endif %}
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for mk in landed.kalemler %}
+                    <tr>
+                      <td style="white-space:nowrap;">{{ mk.islem_tarihi|tr_date }}</td>
+                      <td>
+                        <span class="fiori-status {{ 'fiori-status--info' if mk.maliyet_turu == 'ALIS' else 'fiori-status--critical' }}">
+                          {{ mk.tur_etiketi }}
+                        </span>
+                        {% if mk.belge_no %}
+                          <div class="cell-sub cell-sub--code">{{ mk.belge_no }}</div>
+                        {% endif %}
+                      </td>
+                      <td>
+                        <div class="primary-cell">
+                          {% if mk.tedarikci_cari %}
+                            {{ mk.tedarikci_cari.unvan }}
+                            {% if mk.cari_hareket_id %}
+                              <span class="fiori-status fiori-status--positive" style="margin-left:4px; font-size:10px; padding:1px 5px;">Cariye İşlendi</span>
+                            {% endif %}
+                          {% else %}
+                            {{ mk.aciklama }}
+                          {% endif %}
+                        </div>
+                        <div class="cell-sub">
+                          {% if mk.tedarikci_cari and mk.aciklama %}
+                            {{ mk.aciklama }}
+                            {% if mk.olusturan %} &bull; Ekleyen: {{ mk.olusturan.ad_soyad }}{% endif %}
+                          {% elif mk.olusturan %}
+                            Ekleyen: {{ mk.olusturan.ad_soyad }}
+                          {% else %}
+                            Tedarikçi cari seçilmedi
+                          {% endif %}
+                        </div>
+                      </td>
+                      <td class="num" style="white-space:nowrap;">
+                        {% set kdv_val = mk.kdv_orani or 0 %}
+                        <span class="fiori-status {{ 'fiori-status--info' if kdv_val > 0 else 'fiori-status--neutral' }}">
+                          %{{ kdv_val|tr_num(0) }}
+                        </span>
+                        {% if kdv_val > 0 %}
+                          <div class="cell-sub">{{ 'KDV Dahil' if mk.kdv_dahil else 'KDV Hariç' }}</div>
+                        {% endif %}
+                      </td>
+                      <td class="num" style="white-space:nowrap;">
+                        <div class="primary-cell">{{ mk.effective_net_tutar|tr_money(mk.para_birimi) }}</div>
+                        {% if mk.para_birimi != 'USD' %}
+                          <div class="cell-sub">Kur: {{ mk.kur_degeri|tr_rate }}</div>
+                        {% endif %}
+                      </td>
+                      <td class="num" style="white-space:nowrap;">
+                        <div>{{ mk.effective_brut_tutar|tr_money(mk.para_birimi) }}</div>
+                        {% if mk.kdv_tutari and mk.kdv_tutari > 0 %}
+                          <div class="cell-sub">KDV: {{ mk.kdv_tutari|tr_money(mk.para_birimi) }}</div>
+                        {% endif %}
+                      </td>
+                      <td class="num primary-cell" style="white-space:nowrap;">{{ mk.usd_karsiligi|tr_money('USD') }}</td>
+                      {% if can_edit_stock_cost() %}
+                        <td class="actions-col">
+                          {% if mk.maliyet_turu != 'ALIS' %}
+                            <button
+                              type="button"
+                              class="fiori-btn fiori-btn--sm js-edit-cost-btn"
+                              data-action="{{ url_for('stok.lot_update_cost', lot_id=lot.id, maliyet_id=mk.id) }}"
+                              data-maliyet-turu="{{ mk.maliyet_turu }}"
+                              data-belge-no="{{ mk.belge_no or '' }}"
+                              data-islem-tarihi="{{ mk.islem_tarihi.isoformat() }}"
+                              data-tutar="{{ mk.tutar|tr_num(2) }}"
+                              data-para-birimi="{{ mk.para_birimi }}"
+                              data-kur-degeri="{{ mk.kur_degeri|tr_rate }}"
+                              data-kdv-orani="{{ mk.kdv_orani|tr_num(0) if mk.kdv_orani is not none else '0' }}"
+                              data-kdv-dahil="{{ '1' if mk.kdv_dahil else '0' }}"
+                              data-tedarikci-cari-id="{{ mk.tedarikci_cari_id or '' }}"
+                              data-aciklama="{{ mk.aciklama or '' }}"
+                            >Düzenle</button>
+                            <form
+                              method="post"
+                              action="{{ url_for('stok.lot_delete_cost', lot_id=lot.id, maliyet_id=mk.id) }}"
+                              style="display:inline;"
+                              onsubmit="return confirm('Bu ek maliyet kalemini silmek istediğinizden emin misiniz? Bağlı tedarikçi cari hareketi varsa iptal edilecektir.');"
+                            >
+                              <button type="submit" class="fiori-btn fiori-btn--sm">Sil</button>
+                            </form>
+                          {% else %}
+                            <span class="muted-cell">Ana Alış</span>
+                          {% endif %}
+                        </td>
+                      {% endif %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="6" class="num">
+                      <strong>Giydirilmiş Toplam / Birim Maliyet ({{ landed.giydirilmis_birim_usd|tr_money('USD') }} / {{ landed.birim or 'birim' }})</strong>
+                    </td>
+                    <td class="num"><strong>{{ landed.toplam_usd|tr_money('USD') }}</strong></td>
+                    {% if can_edit_stock_cost() %}<td></td>{% endif %}
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          {% else %}
+            <div class="fiori-empty" style="padding:1.25rem;">
+              <p class="fiori-empty-title">Henüz maliyet kalemi kaydedilmedi</p>
+              <p class="fiori-empty-desc">Nakliye, gümrük, liman veya fason imalat masraflarını "+ Maliyet Ekle" ile işleyebilirsiniz.</p>
+            </div>
+          {% endif %}
+        </details>
+      </section>
+    {% endif %}
+
+    <!-- Kaynak Zinciri (Blok -> Plaka / Kardeş Plakalar İzlenebilirliği) -->
+    <section id="kaynakZinciriSection" class="fiori-card fiori-object-section">
+      <h2 class="fiori-section-heading">Kaynak Zinciri &amp; Lot İzlenebilirliği</h2>
+      <div class="lineage-chain">
+        {% if lot.kaynak_lot %}
+          <div class="lineage-node">
+            <span class="lot-metric-label">Kaynak Ana Blok / Lot</span>
+            <a href="{{ url_for('stok.lot_detail', lot_id=lot.kaynak_lot.id) }}" class="code-cell" style="font-size:0.95rem;">
+              {{ lot.kaynak_lot.display_code }}
+            </a>
+            <span class="lot-metric-sub">{{ lot.kaynak_lot.kategori }} &bull; {{ lot.kaynak_lot.cinsi }}</span>
+          </div>
+          <span class="lineage-arrow" aria-hidden="true">&rarr;</span>
+        {% endif %}
+
+        <div class="lineage-node lineage-node--current">
+          <span class="lot-metric-label">Aktif Stok Kartı</span>
+          <span class="code-cell" style="font-size:0.95rem;">{{ lot.display_code }}</span>
+          <span class="lot-metric-sub">
+            {{ lot.kategori or lot.urun.kategori }} &bull; {{ lot.mevcut_miktar|tr_num(3) }} {{ lot.urun.birim if lot.urun else '' }}
+          </span>
+        </div>
+
+        {% if lot.tureyen_lotlar %}
+          <span class="lineage-arrow" aria-hidden="true">&rarr;</span>
+          <div class="lineage-node" style="flex:1 1 280px;">
+            <span class="lot-metric-label">Kesimden Türeyen Plakalar / Lotlar ({{ lot.tureyen_lotlar|length }})</span>
+            <div class="fiori-badge-list" style="margin-top:0.25rem; max-height:145px; overflow-y:auto;">
+              {% for child in lot.tureyen_lotlar %}
+                <a href="{{ url_for('stok.lot_detail', lot_id=child.id) }}" class="fiori-status fiori-status--info" title="{{ child.mevcut_miktar|tr_num(3) }} m² • {{ child.durum }}">
+                  {{ child.display_code }}
+                </a>
+              {% endfor %}
+            </div>
+          </div>
+        {% endif %}
+      </div>
+
+      {% if siblings %}
+        <div style="margin-top:0.75rem;">
+          <span class="lot-metric-label" style="margin-bottom:0.35rem;">
+            Aynı Bloktan ({{ lot.ana_lot_kodu }}) Diğer Plakalar ({{ siblings|length }})
+          </span>
+          <div class="fiori-badge-list">
+            {% for sib in siblings[:20] %}
+              <a href="{{ url_for('stok.lot_detail', lot_id=sib.id) }}" class="fiori-status fiori-status--neutral">
+                {{ sib.display_code }} ({{ sib.mevcut_miktar|tr_num(2) }} m²)
+              </a>
+            {% endfor %}
+          </div>
+        </div>
+      {% elif not lot.kaynak_lot and not lot.tureyen_lotlar %}
+        <p class="fiori-help" style="margin:0.5rem 0 0;">
+          Bu stok kaydı için henüz üst kaynak bloğu veya kesimden türeyen alt lot bağlantısı bulunmuyor. Üretim/Fason imalat işlemi yapıldığında zincir otomatik bağlanacaktır.
+        </p>
+      {% endif %}
+    </section>
+  </div>
+
+  <!-- Sağ Panel: Yaşam Döngüsü Geçmişi (Kronolojik Timeline) -->
+  <aside class="lot-detail-sidebar">
+    <section class="fiori-card fiori-object-section" style="margin-bottom:0;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem;">
+        <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">
+          Geçmiş (Yaşam Döngüsü)
+        </h2>
+        <span class="fiori-count-badge">{{ timeline|length }}</span>
+      </div>
+
+      {% if timeline %}
+        <ol class="fiori-timeline">
+          {% for ev in timeline %}
+            <li class="fiori-timeline-item fiori-timeline-item--{{ ev.tone }}">
+              <span class="fiori-timeline-dot" aria-hidden="true"></span>
+              <div class="fiori-timeline-content">
+                <div class="fiori-timeline-head">
+                  <strong class="fiori-timeline-title">{{ ev.title }}</strong>
+                  <span class="fiori-timeline-date">{{ ev.sort_date|tr_date }}</span>
+                </div>
+                <p class="fiori-timeline-desc">{{ ev.detail }}</p>
+                {% if ev.ref_code %}
+                  <div class="fiori-timeline-meta">
+                    {% if ev.siparis_id %}
+                      <a href="{{ url_for('siparis.siparis_detail', siparis_id=ev.siparis_id) }}" class="fiori-status fiori-status--info">
+                        Belge: {{ ev.ref_code }} &rarr;
+                      </a>
+                    {% elif ev.uretim_id %}
+                      <a href="{{ url_for('uretim.uretim_detail', emir_id=ev.uretim_id) }}" class="fiori-status fiori-status--critical">
+                        Kesim Emri: {{ ev.ref_code }} &rarr;
+                      </a>
+                    {% else %}
+                      <span class="fiori-status fiori-status--neutral">Ref: {{ ev.ref_code }}</span>
+                    {% endif %}
+                  </div>
+                {% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        <div class="fiori-empty" style="padding:1rem;">
+          <p class="fiori-empty-title">Geçmiş kaydı yok</p>
+        </div>
+      {% endif %}
+    </section>
+  </aside>
+</div>
+
+{# Maliyet Ekle / Düzenle Modalı (Yalnızca yetkili rollere render edilir) #}
+{% if can_see_cost and can_edit_stock_cost() %}
+  <div id="addCostModal" class="fiori-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="addCostModalTitle">
+    <div class="fiori-modal-dialog" style="max-width:680px;">
+      <div class="fiori-modal-header">
+        <div>
+          <h3 id="addCostModalTitle" class="fiori-modal-title" data-default-title="+ Maliyet Ekle — {{ lot.display_code }}">+ Maliyet Ekle — {{ lot.display_code }}</h3>
+          <p class="fiori-modal-subtitle">Nakliye, gümrük, liman veya fason masraflarını girin; net stok maliyeti ve tedarikçi cari kaydı otomatik işlenir.</p>
+        </div>
+        <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm" id="btnCloseCostModal" aria-label="Kapat">&times;</button>
+      </div>
+
+      <form
+        id="addCostForm"
+        method="post"
+        action="{{ url_for('stok.lot_add_cost', lot_id=lot.id) }}"
+        data-create-action="{{ url_for('stok.lot_add_cost', lot_id=lot.id) }}"
+        data-rate-api="{{ url_for('stok.api_usd_kur') }}"
+        data-today-iso="{{ today_iso }}"
+        class="fiori-compact"
+      >
+        <div class="fiori-modal-body">
+          <!-- Üst Bilgi Kutusu -->
+          <div class="fiori-callout cost-modal-info" style="margin-top:0; margin-bottom:0.8rem;">
+            Bu tutarın KDV hariç net kısmı stoğun <strong>birim maliyetine</strong> eklenir ve kârlılığa yansır. Tedarikçi (cari) seçilirse KDV dahil toplam tutar doğrudan cari hesabına işlenir.
+          </div>
+
+          <!-- Satır 1: Maliyet Tipi + Fatura No + İşlem Tarihi -->
+          <div class="fiori-form-grid fiori-form-grid--3">
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_tur">Maliyet Tipi <span class="req">*</span></label>
+              <select id="cm_tur" name="maliyet_turu" class="fiori-select" required>
+                {% for kod, lbl in maliyet_turleri %}
+                  <option value="{{ kod }}">{{ lbl }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_belge">Fatura No</label>
+              <input id="cm_belge" name="belge_no" type="text" class="fiori-input fiori-input--code" placeholder="NKL-2026-001" maxlength="60">
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_tarih">İşlem Tarihi <span class="req">*</span></label>
+              <input id="cm_tarih" name="islem_tarihi" type="date" class="fiori-input" value="{{ today_iso }}" required>
+            </div>
+          </div>
+
+          <!-- Satır 2: Tutar * + Döviz + KDV Oranı -->
+          <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.65rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_tutar">Tutar <span class="req">*</span></label>
+              <input
+                id="cm_tutar"
+                name="tutar"
+                type="text"
+                inputmode="decimal"
+                class="fiori-input fiori-input--num"
+                placeholder="0,00"
+                required
+              >
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_pb">Döviz <span class="req">*</span></label>
+              <select id="cm_pb" name="para_birimi" class="fiori-select" required>
+                {% for pb in para_birimleri %}
+                  <option value="{{ pb }}" {% if pb == 'TRY' %}selected{% endif %}>{{ pb }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_kdv">KDV Oranı</label>
+              <select id="cm_kdv" name="kdv_orani" class="fiori-select">
+                {% if kdv_oranlari %}
+                  {% for ko in kdv_oranlari %}
+                    <option value="{{ ko.oran_str }}" {% if ko.oran == 0 %}selected{% endif %}>%{{ ko.oran_str }}</option>
+                  {% endfor %}
+                {% else %}
+                  <option value="0" selected>%0</option>
+                  <option value="10">%10</option>
+                  <option value="20">%20</option>
+                {% endif %}
+              </select>
+            </div>
+          </div>
+
+          <!-- Satır 3: Tedarikçi (cari) + Tutar KDV dahil -->
+          <div class="cost-modal-supplier-row" style="margin-top:0.65rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_cari">Tedarikçi (cari)</label>
+              <select id="cm_cari" name="tedarikci_cari_id" class="fiori-select">
+                <option value="">— yok —</option>
+                {% for cari in maliyet_cariler %}
+                  <option value="{{ cari.id }}">{{ cari.unvan }} ({{ cari.cari_kodu }})</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="fiori-field cost-modal-checkbox-field">
+              <label class="fiori-switch-wrap" for="cm_kdv_dahil" style="height:33px;">
+                <input id="cm_kdv_dahil" name="kdv_dahil" type="checkbox" value="on">
+                <span class="fiori-label" style="margin:0; cursor:pointer;">Tutar KDV dahil</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Koşullu USD Çevrim Kuru Satırı (TRY / EUR seçiliyse görünür) -->
+          <div id="cmKurRow" class="fiori-form-grid" style="margin-top:0.65rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_kur">TCMB USD Çevrim Kuru</label>
+              <input
+                id="cm_kur"
+                name="kur_degeri"
+                type="text"
+                inputmode="decimal"
+                class="fiori-input fiori-input--num"
+                value="1,0000"
+              >
+            </div>
+            <div class="fiori-field" style="justify-content:flex-end;">
+              <span class="fiori-help" id="cmKurHelp" style="margin-bottom:0.35rem;">TRY için USD/TRY; EUR için EUR/USD TCMB kuru otomatik çekilir.</span>
+            </div>
+          </div>
+
+          <!-- Satır 4: Açıklama (opsiyonel not) -->
+          <div class="fiori-field" style="margin-top:0.65rem;">
+            <label class="fiori-label" for="cm_aciklama">Açıklama <span class="muted-cell" style="font-weight:400;">(opsiyonel not)</span></label>
+            <input
+              id="cm_aciklama"
+              name="aciklama"
+              type="text"
+              class="fiori-input"
+              placeholder="Örn: Ocak - fabrika tır nakliyesi, ardiye veya kesim notu"
+              maxlength="240"
+            >
+          </div>
+
+          <!-- Canlı Önizleme Bandı -->
+          <div class="cost-preview-strip" style="margin-top:0.8rem;">
+            <div class="cost-preview-item">
+              <span class="cost-preview-label">Stoğa Yansıyacak Net Maliyet:</span>
+              <strong id="cmNetPreview" class="cost-preview-val">0,00 TRY</strong>
+              <span id="cmUsdPreview" class="cost-preview-sub">(0,00 USD)</span>
+            </div>
+            <span class="cost-preview-sep" aria-hidden="true">|</span>
+            <div class="cost-preview-item">
+              <span class="cost-preview-label">Cariye İşlenecek KDV Dahil Tutar:</span>
+              <strong id="cmBrutPreview" class="cost-preview-val">0,00 TRY</strong>
+              <span id="cmCariPreviewNote" class="cost-preview-sub"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="fiori-modal-footer">
+          <button type="button" class="fiori-btn" id="btnCancelCostModal">İptal</button>
+          <button type="submit" id="cmSubmitBtn" class="fiori-btn fiori-btn--emphasized">Maliyeti Kaydet</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
+
+{% if can_write('stok') and lot.mevcut_miktar and lot.mevcut_miktar > 0 %}
+  <div id="fireDeductModal" class="fiori-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="fireDeductModalTitle" data-auto-open="{{ '1' if open_fire else '0' }}">
+    <div class="fiori-modal-dialog" style="max-width:580px;">
+      <div class="fiori-modal-header">
+        <div>
+          <h3 id="fireDeductModalTitle" class="fiori-modal-title" style="color:var(--fiori-neg-text);">Fire / Kırık / Sayım Farkı Düş — {{ lot.display_code }}</h3>
+          <p class="fiori-modal-subtitle">Düşülen miktar stoktan eksilir, Stok Hareketlerine FIRE kaydı ve Denetim Kayıtlarına gerekçeli iz işlenir.</p>
+        </div>
+        <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm" data-close-fire-modal aria-label="Kapat">&times;</button>
+      </div>
+
+      <form id="fireDeductForm" method="post" action="{{ url_for('stok.lot_fire_deduct', lot_id=lot.id) }}" class="fiori-compact">
+        <div class="fiori-modal-body">
+          <div class="fiori-callout" style="margin-top:0; margin-bottom:0.75rem;">
+            <strong>Mevcut Stok:</strong> {{ lot.mevcut_miktar|tr_num(3) }} {{ lot.urun.birim if lot.urun else '' }}
+            {% if lot.adet %} &bull; {{ lot.adet }} adet{% endif %}
+            &bull; Depo: {{ lot.depo.depo_adi if lot.depo else '-' }}
+          </div>
+
+          <div class="fiori-form-grid fiori-form-grid--3">
+            <div class="fiori-field">
+              <label class="fiori-label" for="fire_gerekce">Gerekçe <span class="req">*</span></label>
+              <select id="fire_gerekce" name="gerekce" class="fiori-select" required>
+                <option value="">— Seçiniz —</option>
+                {% for kod, lbl in fire_gerekceleri %}
+                  <option value="{{ kod }}">{{ lbl }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="fire_miktar">Düşülecek Miktar ({{ lot.urun.birim if lot.urun else '' }}) <span class="req">*</span></label>
+              <input
+                id="fire_miktar"
+                name="miktar"
+                type="text"
+                inputmode="decimal"
+                class="fiori-input fiori-input--num"
+                placeholder="0,000"
+                required
+              >
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="fire_tarih">İşlem Tarihi <span class="req">*</span></label>
+              <input id="fire_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}" required>
+            </div>
+          </div>
+
+          <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.65rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="fire_adet">Düşülecek Adet <span class="muted-cell" style="font-weight:400;">(ops.)</span></label>
+              <input
+                id="fire_adet"
+                name="adet"
+                type="number"
+                min="0"
+                max="{{ lot.adet or 0 }}"
+                class="fiori-input fiori-input--num"
+                placeholder="0"
+              >
+            </div>
+
+            <div class="fiori-field" style="grid-column: span 2;">
+              <label class="fiori-label" for="fire_aciklama">Açıklama / Detay Not</label>
+              <input
+                id="fire_aciklama"
+                name="aciklama"
+                type="text"
+                class="fiori-input"
+                placeholder="Örn: Yükleme sırasında köşe kırığı veya sayım farkı tutanağı..."
+              >
+            </div>
+          </div>
+        </div>
+
+        <div class="fiori-modal-footer">
+          <button type="button" class="fiori-btn" data-close-fire-modal>Vazgeç</button>
+          <button type="submit" class="fiori-btn fiori-btn--danger">Fire Düşümünü Onayla</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
+
+{% if can_delete %}
+  <div id="deleteLotModal" class="fiori-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="deleteLotModalTitle">
+    <div class="fiori-modal-dialog" style="max-width:520px;">
+      <div class="fiori-modal-header">
+        <div>
+          <h3 id="deleteLotModalTitle" class="fiori-modal-title" style="color:var(--fiori-neg-text);">Stok Kaydını Sil — {{ lot.display_code }}</h3>
+          <p class="fiori-modal-subtitle">Silme işlemi geri alınamaz; tüm kimlik, ölçü ve maliyet özeti Denetim Kayıtlarına yazılır.</p>
+        </div>
+        <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm" data-close-delete-lot aria-label="Kapat">&times;</button>
+      </div>
+
+      <form id="deleteLotForm" method="post" action="{{ url_for('stok.lot_delete_single', lot_id=lot.id) }}" class="fiori-compact">
+        <div class="fiori-modal-body">
+          {% if delete_blockers %}
+            <div class="excel-error-box" style="margin-bottom:0.75rem;">
+              <strong>Bu stok silinemez:</strong>
+              <ul>
+                {% for blk in delete_blockers %}
+                  <li>{{ blk }}</li>
+                {% endfor %}
+              </ul>
+            </div>
+          {% else %}
+            <div class="fiori-callout" style="margin-top:0; margin-bottom:0.75rem; background:var(--fiori-neg-bg); border-color:var(--fiori-neg-border); color:var(--fiori-neg-text);">
+              <strong>{{ lot.display_code }}</strong> ({{ lot.kategori or '-' }} &bull; {{ lot.mevcut_miktar|tr_num(3) }} {{ lot.urun.birim }}) stoğu, bağlı maliyet kalemleri ve otomatik oluşan cari etkileriyle birlikte temizlenecektir.
+            </div>
+          {% endif %}
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="del_lot_gerekce">Silme Gerekçesi <span class="req">*</span></label>
+            <textarea
+              id="del_lot_gerekce"
+              name="gerekce"
+              class="fiori-textarea"
+              minlength="5"
+              required
+              placeholder="Örn: Yanlış blok numarası veya hatalı ölçü ile girildi (en az 5 karakter)..."
+              {% if delete_blockers %}disabled{% endif %}
+            ></textarea>
+            <span id="delLotReasonError" class="fiori-help" style="display:none; color:var(--fiori-neg-text); font-weight:600;">
+              Lütfen en az 5 karakterli bir silme gerekçesi giriniz.
+            </span>
+          </div>
+        </div>
+
+        <div class="fiori-modal-footer">
+          <button type="button" class="fiori-btn" data-close-delete-lot>Vazgeç</button>
+          <button type="submit" class="fiori-btn fiori-btn--danger" {% if delete_blockers %}disabled{% endif %}>Kalıcı Olarak Sil</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('stok.static', filename='stok/stok.js') }}"></script>
+{% endblock %}

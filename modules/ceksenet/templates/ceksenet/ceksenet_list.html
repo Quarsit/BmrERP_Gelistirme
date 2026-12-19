@@ -1,0 +1,291 @@
+{% extends "base.html" %}
+{% block title %}Çek &amp; Senetler — MermerERP{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div class="fiori-breadcrumb">
+      <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+      <span class="sep">/</span>
+      <span>Finans &amp; Muhasebe</span>
+      <span class="sep">/</span>
+      <span>Çek &amp; Senetler</span>
+    </div>
+    <h1 class="fiori-page-title">Çek &amp; Senet Portföyü</h1>
+    <p class="fiori-page-subtitle">Alınan ve verilen çek/senetlerin vade takibi, banka tahsilat, ciro ve karşılıksız yönetimi.</p>
+  </div>
+  <div class="fiori-actions">
+    <a class="fiori-btn" href="{{ url_for('ceksenet.kocanlar_list') }}">Çek Koçanları</a>
+    <a class="fiori-btn" href="{{ url_for('ceksenet.ceksenet_export', format='excel', **filters) }}">Excel (.xlsx)</a>
+    <a class="fiori-btn" href="{{ url_for('ceksenet.ceksenet_export', format='pdf', **filters) }}">PDF (.pdf)</a>
+    {% if can_write('finans') %}
+      <a class="fiori-btn fiori-btn--emphasized" href="{{ url_for('ceksenet.ceksenet_create') }}">+ Yeni Çek / Senet</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- 4 Üst KPI Kartı -->
+<div class="fiori-kpi-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.75rem;margin-bottom:0.85rem;">
+  <a href="{{ url_for('ceksenet.ceksenet_list', yon='ALINAN', durum='PORTFOYDE') }}" class="fiori-card" style="padding:0.85rem 1rem;text-decoration:none;color:inherit;border-left:4px solid var(--sap-brand, #0070f2);">
+    <div style="font-size:0.76rem;color:var(--sap-text-muted);font-weight:600;">Portföydeki Alınan Çek/Senet</div>
+    <div style="font-size:1.15rem;font-weight:700;margin-top:0.25rem;font-variant-numeric:tabular-nums;">
+      {% if kpi.portfoy_alinan %}
+        {% for pb, tot in kpi.portfoy_alinan.items() %}
+          <div>{{ tot|tr_money(pb) }}</div>
+        {% endfor %}
+      {% else %}
+        0,00 TRY
+      {% endif %}
+    </div>
+    <div style="font-size:0.74rem;color:var(--sap-text-muted);margin-top:0.2rem;">{{ kpi.portfoy_alinan_count }} açık evrak</div>
+  </a>
+
+  <a href="{{ url_for('ceksenet.ceksenet_list', yon='VERILEN', durum='PORTFOYDE') }}" class="fiori-card" style="padding:0.85rem 1rem;text-decoration:none;color:inherit;border-left:4px solid #5d36ff;">
+    <div style="font-size:0.76rem;color:var(--sap-text-muted);font-weight:600;">Ödenecek Verilen Çek/Senet</div>
+    <div style="font-size:1.15rem;font-weight:700;margin-top:0.25rem;font-variant-numeric:tabular-nums;">
+      {% if kpi.odenecek_verilen %}
+        {% for pb, tot in kpi.odenecek_verilen.items() %}
+          <div>{{ tot|tr_money(pb) }}</div>
+        {% endfor %}
+      {% else %}
+        0,00 TRY
+      {% endif %}
+    </div>
+    <div style="font-size:0.74rem;color:var(--sap-text-muted);margin-top:0.2rem;">{{ kpi.odenecek_verilen_count }} açık evrak</div>
+  </a>
+
+  <a href="{{ url_for('ceksenet.ceksenet_list', vade_filtre='yaklasan_7') }}" class="fiori-card" style="padding:0.85rem 1rem;text-decoration:none;color:inherit;border-left:4px solid #e76500;background:{% if kpi.yaklasan_7_count > 0 %}#fff8eb{% else %}var(--sap-surface){% endif %};">
+    <div style="font-size:0.76rem;color:#b44d00;font-weight:700;">Vadesi Yaklaşanlar (7 Gün İçinde)</div>
+    <div style="font-size:1.15rem;font-weight:700;color:#b44d00;margin-top:0.25rem;font-variant-numeric:tabular-nums;">
+      {% if kpi.yaklasan_7 %}
+        {% for pb, tot in kpi.yaklasan_7.items() %}
+          <div>{{ tot|tr_money(pb) }}</div>
+        {% endfor %}
+      {% else %}
+        0,00 TRY
+      {% endif %}
+    </div>
+    <div style="font-size:0.74rem;color:#9a4100;margin-top:0.2rem;">{{ kpi.yaklasan_7_count }} evrak ({{ kpi.yaklasan_3_count }} adet 3 gün içinde)</div>
+  </a>
+
+  <a href="{{ url_for('ceksenet.ceksenet_list', vade_filtre='riskli') }}" class="fiori-card" style="padding:0.85rem 1rem;text-decoration:none;color:inherit;border-left:4px solid #aa0808;background:{% if kpi.riskli_count > 0 %}#fff2f2{% else %}var(--sap-surface){% endif %};">
+    <div style="font-size:0.76rem;color:#aa0808;font-weight:700;">Vadesi Geçen / Karşılıksız Risk</div>
+    <div style="font-size:1.15rem;font-weight:700;color:#aa0808;margin-top:0.25rem;font-variant-numeric:tabular-nums;">
+      {% if kpi.riskli %}
+        {% for pb, tot in kpi.riskli.items() %}
+          <div>{{ tot|tr_money(pb) }}</div>
+        {% endfor %}
+      {% else %}
+        0,00 TRY
+      {% endif %}
+    </div>
+    <div style="font-size:0.74rem;color:#8c0707;margin-top:0.2rem;">{{ kpi.riskli_count }} riskli evrak</div>
+  </a>
+</div>
+
+<!-- Filtre Çubuğu -->
+<div class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('ceksenet.ceksenet_list') }}" class="fiori-filterbar__form" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Ara (Portföy / Evrak / Banka / Cari)</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Çek no, banka veya cari...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_tur">Evrak Türü</label>
+      <select id="f_tur" name="evrak_turu" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for t in evrak_turleri %}
+          <option value="{{ t }}" {% if filters.evrak_turu == t %}selected{% endif %}>{{ tur_etiketleri[t] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_yon">Yön</label>
+      <select id="f_yon" name="yon" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for y in yonler %}
+          <option value="{{ y }}" {% if filters.yon == y %}selected{% endif %}>{{ yon_etiketleri[y] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for d in durumlar %}
+          <option value="{{ d }}" {% if filters.durum == d %}selected{% endif %}>{{ durum_etiketleri[d] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_cari">Cari Hesap</label>
+      <select id="f_cari" name="cari_id" class="fiori-select">
+        <option value="">Tüm Cariler</option>
+        {% for c in cariler %}
+          <option value="{{ c.id }}" {% if filters.cari_id == (c.id|string) %}selected{% endif %}>{{ c.cari_kodu }} — {{ c.unvan }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_vb">Vade Başlangıç</label>
+      <input id="f_vb" name="vade_baslangic" type="date" class="fiori-input" value="{{ filters.vade_baslangic }}">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_vt">Vade Bitiş</label>
+      <input id="f_vt" name="vade_bitis" type="date" class="fiori-input" value="{{ filters.vade_bitis }}">
+    </div>
+    <div class="fiori-filterbar__actions">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Filtrele</button>
+      <a class="fiori-btn" href="{{ url_for('ceksenet.ceksenet_list') }}">Temizle</a>
+    </div>
+  </form>
+</div>
+
+<!-- Tablo -->
+<div class="fiori-card">
+  <div class="fiori-toolbar">
+    <div class="fiori-toolbar__title">
+      Çek &amp; Senet Listesi <span class="fiori-count-badge">{{ items|length }}</span>
+      {% if filters.vade_filtre == 'yaklasan_7' %}
+        <span class="fiori-status fiori-status--critical" style="margin-left:0.5rem;">7 Gün İçinde Vadesi Dolacaklar</span>
+      {% elif filters.vade_filtre == 'yaklasan_3' %}
+        <span class="fiori-status fiori-status--critical" style="margin-left:0.5rem;">3 Gün İçinde Vadesi Dolacaklar</span>
+      {% elif filters.vade_filtre == 'riskli' %}
+        <span class="fiori-status fiori-status--negative" style="margin-left:0.5rem;">Vadesi Geçen &amp; Karşılıksız</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if items %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table">
+        <thead>
+          <tr>
+            <th>Portföy No</th>
+            <th>Tür / Yön</th>
+            <th>Evrak No</th>
+            <th>Cari Hesap</th>
+            <th>Banka / Şube</th>
+            <th>Vade Tarihi</th>
+            <th class="num">Tutar</th>
+            <th>Durum</th>
+            <th style="text-align:right;">İşlemler</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+            {% set is_open = item.durum in ('PORTFOYDE', 'TAHSILDE_BANKADA') %}
+            {% set is_overdue = is_open and item.vade_tarihi < today %}
+            {% set is_due_soon = is_open and (today <= item.vade_tarihi <= due_7) %}
+            {% set summary_txt = item.portfoy_no ~ ' • ' ~ item.belge_no ~ ' • ' ~ (item.tutar|tr_money(item.para_birimi)) %}
+            <tr>
+              <td>
+                <a href="{{ url_for('ceksenet.ceksenet_detail', cek_id=item.id) }}" class="fiori-link" style="font-weight:700;">
+                  {{ item.portfoy_no }}
+                </a>
+              </td>
+              <td>
+                <span class="fiori-status {% if item.yon == 'ALINAN' %}fiori-status--info{% else %}fiori-status--neutral{% endif %}">
+                  {{ item.yon_etiketi }} {{ item.tur_etiketi }}
+                </span>
+              </td>
+              <td><code>{{ item.belge_no }}</code></td>
+              <td>
+                {% if item.kesideci_cari %}
+                  <a href="{{ url_for('cari.cari_detail', cari_id=item.kesideci_cari_id) }}" class="fiori-link">
+                    {{ item.kesideci_cari.unvan }}
+                  </a>
+                {% else %}-{% endif %}
+                {% if item.ciro_cari_id and item.ciro_cari_id in ciro_cari_map %}
+                  <div style="font-size:0.75rem;color:var(--sap-text-muted);">
+                    Ciro → <a href="{{ url_for('cari.cari_detail', cari_id=item.ciro_cari_id) }}" class="fiori-link">{{ ciro_cari_map[item.ciro_cari_id].unvan }}</a>
+                  </div>
+                {% endif %}
+              </td>
+              <td>{{ [item.banka_adi, item.sube_adi]|select|join(' / ') or '—' }}</td>
+              <td>
+                <span style="{% if is_overdue %}color:#aa0808;font-weight:700;{% elif is_due_soon %}color:#b44d00;font-weight:700;{% endif %}">
+                  {{ item.vade_tarihi|tr_date }}
+                </span>
+                {% if is_overdue %}
+                  <div style="font-size:0.72rem;color:#aa0808;">Vadesi Geçti</div>
+                {% elif is_due_soon %}
+                  <div style="font-size:0.72rem;color:#b44d00;">Yaklaşıyor</div>
+                {% endif %}
+              </td>
+              <td class="num" style="font-weight:700;">{{ item.tutar|tr_money(item.para_birimi) }}</td>
+              <td>
+                {% if item.durum in ('TAHSIL_EDILDI', 'ODENDI') %}
+                  <span class="fiori-status fiori-status--positive">{{ item.durum_etiketi }}</span>
+                {% elif item.durum == 'KARSILIKSIZ' %}
+                  <span class="fiori-status fiori-status--negative">{{ item.durum_etiketi }}</span>
+                {% elif item.durum in ('TAHSILDE_BANKADA', 'CIRO_EDILDI') %}
+                  <span class="fiori-status fiori-status--info">{{ item.durum_etiketi }}</span>
+                {% elif item.durum in ('IADE_EDILDI', 'IPTAL') %}
+                  <span class="fiori-status fiori-status--neutral">{{ item.durum_etiketi }}</span>
+                {% else %}
+                  <span class="fiori-status fiori-status--critical">{{ item.durum_etiketi }}</span>
+                {% endif %}
+              </td>
+              <td style="text-align:right;white-space:nowrap;">
+                {% if can_write('finans') %}
+                  {% if is_open %}
+                    <button
+                      type="button"
+                      class="fiori-btn fiori-btn--sm fiori-btn--emphasized js-cs-settle"
+                      data-url="{{ url_for('ceksenet.ceksenet_tahsil_ode', cek_id=item.id) }}"
+                      data-yon="{{ item.yon }}"
+                      data-kb-id="{{ item.kasa_banka_hesap_id or '' }}"
+                      data-summary="{{ summary_txt }}"
+                    >{{ 'Tahsil Et' if item.yon == 'ALINAN' else 'Öde' }}</button>
+                  {% endif %}
+                  {% if item.yon == 'ALINAN' and item.durum == 'PORTFOYDE' %}
+                    <button
+                      type="button"
+                      class="fiori-btn fiori-btn--sm js-cs-endorse"
+                      data-url="{{ url_for('ceksenet.ceksenet_ciro', cek_id=item.id) }}"
+                      data-cari-id="{{ item.kesideci_cari_id }}"
+                      data-summary="{{ summary_txt }}"
+                    >Ciro Et</button>
+                  {% endif %}
+                  {% if item.yon == 'ALINAN' and item.durum in ('PORTFOYDE', 'TAHSILDE_BANKADA', 'CIRO_EDILDI') %}
+                    <button
+                      type="button"
+                      class="fiori-btn fiori-btn--sm fiori-btn--negative js-cs-bounce"
+                      data-url="{{ url_for('ceksenet.ceksenet_karsiliksiz', cek_id=item.id) }}"
+                      data-durum="{{ item.durum }}"
+                      data-summary="{{ summary_txt }}"
+                    >Karşılıksız</button>
+                  {% endif %}
+                  {% if is_open %}
+                    <button
+                      type="button"
+                      class="fiori-btn fiori-btn--sm js-cs-cancel"
+                      data-url="{{ url_for('ceksenet.ceksenet_iptal_iade', cek_id=item.id) }}"
+                      data-summary="{{ summary_txt }}"
+                    >İade/İptal</button>
+                  {% endif %}
+                {% endif %}
+                <a class="fiori-btn fiori-btn--sm" href="{{ url_for('ceksenet.ceksenet_detail', cek_id=item.id) }}">Tarihçe</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p>Kriterlere uygun çek veya senet kaydı bulunamadı.</p>
+      {% if can_write('finans') %}
+        <a class="fiori-btn fiori-btn--emphasized" href="{{ url_for('ceksenet.ceksenet_create') }}">+ İlk Çek / Senet Kaydını Oluştur</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+
+{% include "ceksenet/_action_modals.html" %}
+{% endblock %}
+
+{% block extra_js %}
+  <script src="{{ url_for('ceksenet.static', filename='ceksenet/ceksenet.js') }}"></script>
+{% endblock %}

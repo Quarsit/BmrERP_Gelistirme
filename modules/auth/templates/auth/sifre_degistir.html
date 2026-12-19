@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+
+{% block title %}Şifre Değiştir{% endblock %}
+{% block current_app_label %}Şifre Değiştir{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Şifre Değiştir</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Şifre Değiştir</h1>
+    <p class="fiori-page-subtitle">Kullanıcı: <strong>{{ current_user.kullanici_adi }} ({{ current_user.ad_soyad }})</strong></p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('launchpad.index') }}" class="fiori-btn">&larr; Ana Sayfa</a>
+  </div>
+</div>
+
+<form method="post" novalidate style="max-width: 640px;">
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Güvenlik Bilgileri</h2>
+    <div class="fiori-form-grid" style="grid-template-columns: 1fr;">
+      <div class="fiori-field">
+        <label class="fiori-label" for="mevcut_sifre">Mevcut Şifre <span class="req">*</span></label>
+        <input id="mevcut_sifre" name="mevcut_sifre" type="password" data-no-uppercase="true" class="fiori-input" required>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="yeni_sifre">Yeni Şifre <span class="req">*</span></label>
+        <input id="yeni_sifre" name="yeni_sifre" type="password" data-no-uppercase="true" class="fiori-input" required minlength="4">
+        <span class="fiori-help">En az 4 karakter olmalıdır.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="yeni_sifre_tekrar">Yeni Şifre (Tekrar) <span class="req">*</span></label>
+        <input id="yeni_sifre_tekrar" name="yeni_sifre_tekrar" type="password" data-no-uppercase="true" class="fiori-input" required minlength="4">
+      </div>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('launchpad.index') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">Şifreyi Güncelle</button>
+  </div>
+</form>
+{% endblock %}

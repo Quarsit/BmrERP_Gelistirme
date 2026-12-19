@@ -1,0 +1,361 @@
+{% extends 'base.html' %}
+
+{% block title %}Stok & Lot Yönetimi{% endblock %}
+{% block current_app_label %}Stok & Lot Yönetimi{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('stok.lotlar_list') }}">Stok &amp; Depo Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Stok & Lot Listesi</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Stok & Lot Yönetimi</h1>
+    <p class="fiori-page-subtitle">BLOK, PLAKA ve EBATLI kasa bazlı izlenebilir stok durumu ve fatura takibi.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a
+      href="{{ url_for('stok.lotlar_export', format='excel', q=filters.q or None, kategori=filters.kategori or None, tas_cinsi_id=filters.tas_cinsi_id or None, depo_id=filters.depo_id or None, durum=filters.durum or None, fatura_durumu=filters.fatura_durumu or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+      title="Aktif filtrelerle Excel (.xlsx) indir"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('stok.lotlar_export', format='pdf', q=filters.q or None, kategori=filters.kategori or None, tas_cinsi_id=filters.tas_cinsi_id or None, depo_id=filters.depo_id or None, durum=filters.durum or None, fatura_durumu=filters.fatura_durumu or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+      title="Aktif filtrelerle PDF (.pdf) indir"
+    >PDF İndir</a>
+    {% if can_see_cost %}
+      <a href="{{ url_for('stok.maliyetler_list') }}" class="fiori-btn">Maliyet Dökümü</a>
+    {% endif %}
+    {% if can_add_cost %}
+      <button type="button" id="btnOpenQuickCostModal" class="fiori-btn fiori-btn--cost">+ Maliyet Ekle</button>
+    {% endif %}
+    {% if can_delete %}
+      <button type="button" id="btnOpenBulkDeleteModal" class="fiori-btn fiori-btn--danger" disabled title="Tablodan silinecek stokları işaretleyiniz">
+        Seçilenleri Sil (<span id="bulkDeleteSelectedCount">0</span>)
+      </button>
+    {% endif %}
+    {% if can_write('stok') %}
+      <button type="button" id="btnOpenExcelImportModal" class="fiori-btn fiori-btn--export fiori-btn--excel">Excel'den İçe Aktar</button>
+      <a href="{{ url_for('stok.hareket_create') }}" class="fiori-btn">Transfer / Hareket Gir</a>
+      <a href="{{ url_for('stok.lot_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Stok Girişi</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Kategori Bazlı KPI Özet Şeridi -->
+<section class="fiori-kpi-strip" aria-label="Stok Özet Göstergeleri">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Aktif Stok Lotu</span>
+    <span class="fiori-kpi-value">{{ summary.total_lots }}</span>
+    <span class="fiori-kpi-sub">
+      Toplam {{ summary.total_adet }} plaka/parça
+      {% if summary.fatura_bekleyen_count > 0 %}
+        &bull; <a href="{{ url_for('stok.lotlar_list', fatura_durumu='fatura_bekliyor') }}" style="color: var(--fiori-crit-text); font-weight: 700;">{{ summary.fatura_bekleyen_count }} Fatura Bekliyor</a>
+      {% endif %}
+    </span>
+  </div>
+
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">BLOK Stoğu (ton / m³)</span>
+    <span class="fiori-kpi-value">{{ summary.by_category['BLOK'].ton|tr_num(3) }} ton</span>
+    <span class="fiori-kpi-sub">{{ summary.by_category['BLOK'].m3|tr_num(3) }} m³ &bull; {{ summary.by_category['BLOK'].lots }} lot</span>
+  </div>
+
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">PLAKA Stoğu (m²)</span>
+    <span class="fiori-kpi-value">{{ summary.by_category['PLAKA'].m2|tr_num(2) }} m²</span>
+    <span class="fiori-kpi-sub">{{ summary.by_category['PLAKA'].adet }} plaka &bull; {{ summary.by_category['PLAKA'].lots }} grup</span>
+  </div>
+
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">EBATLI Stoğu (m²)</span>
+    <span class="fiori-kpi-value">{{ summary.by_category['EBATLI'].m2|tr_num(2) }} m²</span>
+    <span class="fiori-kpi-sub">{{ summary.by_category['EBATLI'].adet }} parça &bull; {{ summary.by_category['EBATLI'].lots }} kasa grubu</span>
+  </div>
+
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Toplam Stok Değeri</span>
+    {% if summary.total_value_by_currency %}
+      {% for pb, tutar in summary.total_value_by_currency.items() %}
+        <span class="fiori-kpi-value" style="font-size: 1.05rem;">{{ tutar|tr_money(pb) }}</span>
+      {% endfor %}
+    {% else %}
+      <span class="fiori-kpi-value">0,00 TRY</span>
+    {% endif %}
+    <span class="fiori-kpi-sub">Toplam Alan: {{ summary.total_m2|tr_num(2) }} m²</span>
+  </div>
+</section>
+
+<!-- Fiori Filter Bar -->
+{% set has_active_filters = filters.q or filters.kategori or filters.tas_cinsi_id or filters.depo_id or filters.durum or filters.fatura_durumu %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('stok.lotlar_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Lot, blok/kasa no, cins, menşe, fatura...">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_kat">Kategori</label>
+      <select id="f_kat" name="kategori" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kat in kategoriler %}
+          <option value="{{ kat }}" {% if filters.kategori == kat %}selected{% endif %}>{{ kat }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_tas">Taş Cinsi</label>
+      <select id="f_tas" name="tas_cinsi_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for tc in tas_cinsleri %}
+          <option value="{{ tc.id }}" {% if filters.tas_cinsi_id == (tc.id|string) %}selected{% endif %}>{{ tc.ad }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_depo">Depo / Lokasyon</label>
+      <select id="f_depo" name="depo_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for d in depolar %}
+          <option value="{{ d.id }}" {% if filters.depo_id == (d.id|string) %}selected{% endif %}>
+            {{ d.depo_kodu }} - {{ d.depo_adi }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Stok Durumu</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for dr in lot_durumlari %}
+          <option value="{{ dr }}" {% if filters.durum == dr %}selected{% endif %}>{{ dr }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_fatura">Fatura Durumu</label>
+      <select id="f_fatura" name="fatura_durumu" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for fd in fatura_durumlari %}
+          <option value="{{ fd }}" {% if filters.fatura_durumu == fd or (filters.fatura_durumu == 'fatura_bekliyor' and fd == 'FATURASIZ - MAL GELDİ, FATURA BEKLENİYOR') %}selected{% endif %}>{{ fd }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('stok.lotlar_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Fiori List Report Table -->
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Stok Lotları <span class="fiori-count-badge">{{ lotlar|length }}</span>
+    </h2>
+    <div class="fiori-page-actions">
+      {% if can_delete and lotlar %}
+        <button type="button" id="btnSelectFilteredLots" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Filtrelenenleri Seç</button>
+        <button type="button" id="btnClearSelectedLots" class="fiori-btn fiori-btn--transparent fiori-btn--sm" style="display:none;">Seçimi Temizle</button>
+      {% endif %}
+      {% if can_manage_system() or can_read('master_data') %}
+        <a href="{{ url_for('tanimlamalar.index', tab='depolar') }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Depo Tanımları</a>
+      {% endif %}
+      <a href="{{ url_for('stok.hareketler_list') }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Hareket Geçmişi</a>
+    </div>
+  </div>
+
+  {% if lotlar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            {% if can_delete %}
+              <th class="select-col">
+                <input type="checkbox" id="cbSelectAllVisibleLots" title="Filtrelenen uygun (Stokta) kayıtları seç / bırak" aria-label="Tümünü seç">
+              </th>
+            {% endif %}
+            <th>Stok Kodu</th>
+            <th>Cinsi &amp; Özellik</th>
+            <th>Depo</th>
+            <th>Ölçü (cm)</th>
+            <th class="num">Adet</th>
+            <th class="num">Mevcut Miktar</th>
+            <th class="num">Ağırlık (kg)</th>
+            <th class="num">Birim Fiyat</th>
+            <th class="num">Toplam Değer</th>
+            <th>Durum &amp; Fatura</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for lot in lotlar %}
+            <tr data-row-href="{{ url_for('stok.lot_detail', lot_id=lot.id) }}" style="cursor:pointer;">
+              {% if can_delete %}
+                <td class="select-col">
+                  <input
+                    type="checkbox"
+                    class="js-bulk-lot-cb"
+                    value="{{ lot.id }}"
+                    data-code="{{ lot.display_code }}"
+                    data-durum="{{ lot.durum }}"
+                    {% if lot.durum != 'Stokta' %}disabled title="'{{ lot.durum }}' durumundaki stok silinemez"{% endif %}
+                    aria-label="{{ lot.display_code }} seç"
+                  >
+                </td>
+              {% endif %}
+              <td>
+                <div class="code-cell">
+                  <a href="{{ url_for('stok.lot_detail', lot_id=lot.id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">
+                    {{ lot.display_code }}
+                  </a>
+                </div>
+                {% if lot.bundle_no %}<div class="cell-sub">BND: {{ lot.bundle_no }}</div>{% endif %}
+              </td>
+              <td>
+                <div class="primary-cell">{{ lot.cinsi or lot.urun.urun_adi }}</div>
+                <div class="cell-sub">
+                  {{ lot.yuzey_islemi or lot.urun.yuzey_islemi or '-' }}{% if lot.mense %} &bull; {{ lot.mense }}{% endif %}
+                </div>
+              </td>
+              <td>
+                <div class="primary-cell" style="font-weight:500;">{{ lot.depo.depo_adi }}</div>
+                <div class="cell-sub cell-sub--code">{{ lot.depo.depo_kodu }}</div>
+              </td>
+              <td class="muted-cell">
+                {% if lot.boy_cm or lot.yukseklik_cm or lot.kalinlik_cm or lot.en_cm %}
+                  {{ lot.boy_cm|tr_num(0) if lot.boy_cm else '-' }}&times;{{ lot.yukseklik_cm|tr_num(0) if lot.yukseklik_cm else (lot.en_cm|tr_num(0) if lot.en_cm else '-') }}&times;{{ lot.kalinlik_cm|tr_num(1) if lot.kalinlik_cm else (lot.en_cm|tr_num(0) if lot.yukseklik_cm and lot.en_cm else '-') }}
+                {% else %}
+                  -
+                {% endif %}
+              </td>
+              <td class="num">{{ lot.adet }}</td>
+              <td class="num primary-cell">{{ lot.mevcut_miktar|tr_num(3) }} <span class="muted-cell">{{ lot.urun.birim }}</span></td>
+              <td class="num muted-cell">{{ (lot.agirlik_kg|tr_num(2) ~ ' kg') if lot.agirlik_kg else '-' }}</td>
+              <td class="num">{{ lot.birim_maliyet|tr_money(lot.para_birimi) }}</td>
+              <td class="num primary-cell">{{ lot.toplam_maliyet|tr_money(lot.para_birimi) }}</td>
+              <td>
+                <div class="fiori-badge-list">
+                  {% if lot.durum == 'Stokta' %}
+                    <span class="fiori-status fiori-status--positive">Stokta</span>
+                  {% elif lot.durum == 'Rezerve' %}
+                    <span class="fiori-status fiori-status--info">Rezerve</span>
+                  {% elif lot.durum in ('Fason Kesimde', 'Kesimde') %}
+                    <span class="fiori-status fiori-status--critical">{{ lot.durum }}</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--neutral">{{ lot.durum }}</span>
+                  {% endif %}
+
+                  {% if lot.fatura_bekliyor %}
+                    <span class="fiori-status fiori-status--critical" title="FATURASIZ - MAL GELDİ, FATURA BEKLENİYOR">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                        <line x1="12" y1="9" x2="12" y2="13"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                      </svg>
+                      <span>Fatura Bekliyor</span>
+                    </span>
+                  {% elif lot.fatura_no %}
+                    <span class="muted-cell" style="font-size: 0.74rem;">Ftr: {{ lot.fatura_no }}</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('stok.lot_detail', lot_id=lot.id) }}" class="fiori-btn fiori-btn--sm">Detay</a>
+                {% if can_write('stok') %}
+                  <a href="{{ url_for('stok.hareket_create', lot_id=lot.id) }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Transfer</a>
+                  {% if lot.mevcut_miktar and lot.mevcut_miktar > 0 %}
+                    <a href="{{ url_for('stok.lot_detail', lot_id=lot.id, open_fire='1') }}" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm">Fire Düş</a>
+                  {% endif %}
+                  <a href="{{ url_for('stok.lot_edit', lot_id=lot.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kayıtlı stok lotu bulunamadı</p>
+      <p class="fiori-empty-desc">Filtrelerinize uygun stok lotu yok veya henüz ilk stok girişi yapılmadı.</p>
+      {% if can_write('stok') %}
+        <a href="{{ url_for('stok.lot_create') }}" class="fiori-btn fiori-btn--emphasized">+ İlk Stok Girişini Yap</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+
+{% include 'stok/_quick_cost_modal.html' %}
+{% include 'stok/_excel_import_modal.html' %}
+
+{% if can_delete %}
+  <div id="bulkDeleteLotModal" class="fiori-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="bulkDeleteLotModalTitle">
+    <div class="fiori-modal-dialog" style="max-width:560px;">
+      <div class="fiori-modal-header">
+        <div>
+          <h3 id="bulkDeleteLotModalTitle" class="fiori-modal-title" style="color:var(--fiori-neg-text);">Seçili Stokları Toplu Sil</h3>
+          <p class="fiori-modal-subtitle">Seçilen stokların tamamı tek atomik işlemde silinir ve her biri Denetim Kayıtlarına işlenir.</p>
+        </div>
+        <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm" data-close-bulk-delete aria-label="Kapat">&times;</button>
+      </div>
+
+      <form id="bulkDeleteLotForm" method="post" action="{{ url_for('stok.lotlar_bulk_delete') }}" class="fiori-compact">
+        <input type="hidden" name="return_q" value="{{ filters.q or '' }}">
+        <input type="hidden" name="return_kategori" value="{{ filters.kategori or '' }}">
+        <input type="hidden" name="return_tas_cinsi_id" value="{{ filters.tas_cinsi_id or '' }}">
+        <input type="hidden" name="return_depo_id" value="{{ filters.depo_id or '' }}">
+        <input type="hidden" name="return_durum" value="{{ filters.durum or '' }}">
+        <input type="hidden" name="return_fatura_durumu" value="{{ filters.fatura_durumu or '' }}">
+        <div id="bulkDeleteHiddenInputs"></div>
+
+        <div class="fiori-modal-body">
+          <div class="fiori-callout" style="margin-top:0; margin-bottom:0.75rem; background:var(--fiori-neg-bg); border-color:var(--fiori-neg-border); color:var(--fiori-neg-text);">
+            <div id="bulkDeleteSummaryText">0 stok seçili.</div>
+          </div>
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="bulk_del_gerekce">Silme Gerekçesi <span class="req">*</span></label>
+            <textarea
+              id="bulk_del_gerekce"
+              name="gerekce"
+              class="fiori-textarea"
+              minlength="5"
+              required
+              placeholder="Örn: Excel'den yanlış blok kodu/ölçü ile aktarılan 75 plaka temizlendi (en az 5 karakter)..."
+            ></textarea>
+            <span id="bulkDelReasonError" class="fiori-help" style="display:none; color:var(--fiori-neg-text); font-weight:600;">
+              Lütfen en az 5 karakterli bir silme gerekçesi giriniz.
+            </span>
+          </div>
+        </div>
+
+        <div class="fiori-modal-footer">
+          <button type="button" class="fiori-btn" data-close-bulk-delete>Vazgeç</button>
+          <button type="submit" class="fiori-btn fiori-btn--danger">Seçilenleri Kalıcı Olarak Sil</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('stok.static', filename='stok/stok.js') }}"></script>
+<script src="{{ url_for('static', filename='js/excel_import.js') }}"></script>
+{% endblock %}

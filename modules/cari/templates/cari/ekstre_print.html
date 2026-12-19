@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="{{ 'en' if doc_lang == 'en' else 'tr' }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  {% set is_en = (doc_lang == 'en') %}
+  <title>{{ 'STATEMENT OF ACCOUNT (SOA)' if is_en else 'Cari Ekstre' }} — {{ cari.unvan }}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 20px 88px 20px;
+      background: #eef2f6;
+      color: #0f172a;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .sheet {
+      max-width: 1120px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #dbe2ea;
+      border-radius: 8px;
+      padding: 26px 32px;
+      box-shadow: 0 6px 24px rgba(15, 23, 42, 0.08);
+    }
+    .doc-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 20px;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    .brand-block {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .brand-logo {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      background: #0a6ed1;
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 15px;
+      letter-spacing: 0.04em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 17px;
+      font-weight: 800;
+      margin: 0 0 3px 0;
+      color: #0f172a;
+    }
+    .brand-meta {
+      color: #475569;
+      font-size: 11px;
+      margin: 1px 0;
+    }
+    .doc-title-block {
+      text-align: right;
+    }
+    .doc-title {
+      font-size: 18px;
+      font-weight: 800;
+      color: #0a6ed1;
+      margin: 0 0 4px 0;
+      letter-spacing: 0.03em;
+    }
+    .doc-date-line {
+      font-size: 11.5px;
+      color: #334155;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .info-card {
+      border: 1px solid #dbe2ea;
+      border-radius: 6px;
+      padding: 11px 14px;
+      background: #f8fafc;
+    }
+    .info-card h2 {
+      margin: 0 0 8px 0;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #475569;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 4px;
+    }
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 3px 0;
+      font-size: 11.5px;
+    }
+    .kv-label { color: #64748b; }
+    .kv-val { font-weight: 600; color: #0f172a; text-align: right; }
+    .summary-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 4px 0;
+      font-size: 12px;
+      border-bottom: 1px dashed #e2e8f0;
+    }
+    .summary-row--grand {
+      margin-top: 6px;
+      padding-top: 7px;
+      border-top: 1.5px solid #0f172a;
+      border-bottom: none;
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #0a6ed1;
+    }
+    .summary-footnote {
+      margin-top: 6px;
+      font-size: 10px;
+      color: #64748b;
+    }
+    table.ledger {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      margin-top: 6px;
+    }
+    table.ledger th {
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      padding: 7px 8px;
+      text-align: left;
+      border: 1px solid #0f172a;
+      white-space: nowrap;
+    }
+    table.ledger td {
+      padding: 6px 8px;
+      border-bottom: 1px solid #e2e8f0;
+      border-left: 1px solid #f1f5f9;
+      border-right: 1px solid #f1f5f9;
+      vertical-align: top;
+      font-size: 11.5px;
+      overflow-wrap: break-word;
+    }
+    table.ledger tbody tr:nth-child(even) {
+      background: #f8fafc;
+    }
+    .num {
+      text-align: right !important;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .center {
+      text-align: center !important;
+      white-space: nowrap;
+    }
+    .rate-note {
+      font-size: 10px;
+      color: #64748b;
+      margin-top: 2px;
+    }
+    .dir-tag {
+      font-weight: 700;
+      font-size: 10.5px;
+      margin-left: 3px;
+      color: #334155;
+    }
+    .empty-box {
+      border: 1px dashed #cbd5e1;
+      border-radius: 6px;
+      padding: 20px;
+      text-align: center;
+      color: #64748b;
+      margin: 12px 0;
+    }
+    .signatures {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 48px;
+      margin-top: 38px;
+      padding-top: 12px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .sig-box {
+      border-top: 1px solid #94a3b8;
+      padding-top: 8px;
+      text-align: center;
+      font-size: 11.5px;
+      color: #475569;
+    }
+    .sig-box strong {
+      display: block;
+      color: #0f172a;
+      margin-bottom: 2px;
+    }
+    .floating-print-btn {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 999;
+      background: #0f172a;
+      color: #ffffff;
+      border: none;
+      border-radius: 999px;
+      padding: 12px 20px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.28);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: background-color 0.15s ease, transform 0.15s ease;
+    }
+    .floating-print-btn:hover {
+      background: #1e293b;
+      transform: translateY(-1px);
+    }
+    @page { size: A4 landscape; margin: 10mm; }
+    @media print {
+      body { background: #ffffff; margin: 0; padding: 0; }
+      .floating-print-btn, .no-print { display: none !important; }
+      .sheet {
+        width: 100%;
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+      }
+      .info-card, .signatures, tr { break-inside: avoid; page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  {% macro short_dir(yon) -%}
+    {%- if is_en -%}
+      {{ '(Dr)' if yon == 'BORÇLU' else ('(Cr)' if yon == 'ALACAKLI' else '') }}
+    {%- else -%}
+      {{ '(B)' if yon == 'BORÇLU' else ('(A)' if yon == 'ALACAKLI' else '') }}
+    {%- endif -%}
+  {%- endmacro %}
+
+  <article class="sheet">
+    <!-- ÜST ANTET -->
+    <header class="doc-header">
+      <div class="brand-block">
+        <div class="brand-logo">{{ firma.resolved_kisa_kod if firma else 'MRM' }}</div>
+        <div>
+          <h1 class="brand-title">{{ firma.unvan if firma else 'MERMER ERP A.Ş.' }}</h1>
+          {% if firma and firma.adres %}
+            <div class="brand-meta">{{ firma.adres }}</div>
+          {% endif %}
+          {% if firma and (firma.vergi_dairesi or firma.vergi_no) %}
+            <div class="brand-meta">
+              {{ 'Tax Office / Tax ID' if is_en else 'Vergi Dairesi / No' }}:
+              {{ firma.vergi_dairesi or '-' }} / {{ firma.vergi_no or '-' }}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="doc-title-block">
+        <div class="doc-title">{{ 'STATEMENT OF ACCOUNT (SOA)' if is_en else 'Cari Ekstre' }}</div>
+        <div class="doc-date-line">
+          <strong>{{ 'Statement Date:' if is_en else 'Belge Tarihi:' }}</strong> {{ today|doc_date(doc_lang) }}
+        </div>
+        {% if statement.start_date or statement.end_date %}
+          <div class="doc-date-line" style="color:#64748b; font-size:11px;">
+            {{ 'Period:' if is_en else 'Dönem:' }}
+            {{ statement.start_date|doc_date(doc_lang) if statement.start_date else '...' }}
+            &mdash;
+            {{ statement.end_date|doc_date(doc_lang) if statement.end_date else today|doc_date(doc_lang) }}
+          </div>
+        {% endif %}
+      </div>
+    </header>
+
+    <!-- ÜST BİLGİ KUTULARI (2'Lİ) -->
+    <section class="info-grid">
+      <div class="info-card">
+        <h2>{{ 'Customer / Account Information' if is_en else 'Müşteri Bilgileri' }}</h2>
+        <div class="kv-row">
+          <span class="kv-label">{{ 'Company / Name' if is_en else 'Unvan' }}</span>
+          <span class="kv-val">{{ cari.unvan }}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">{{ 'Contact Person' if is_en else 'Yetkili' }}</span>
+          <span class="kv-val">{{ primary_kisi.ad_soyad if primary_kisi else '-' }}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">{{ 'Phone' if is_en else 'Telefon' }}</span>
+          <span class="kv-val">{{ cari.telefon or (primary_kisi.telefon if primary_kisi and primary_kisi.telefon else '-') }}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">{{ 'Currency' if is_en else 'Para Birimi' }}</span>
+          <span class="kv-val">{{ selected_pb }}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">{{ 'Address' if is_en else 'Adres' }}</span>
+          <span class="kv-val">
+            {{ cari.sehir or '' }}{% if cari.sehir and cari.ulke %}, {% endif %}{{ cari.ulke or '-' }}
+          </span>
+        </div>
+      </div>
+
+      <div class="info-card">
+        <h2>{{ 'Net Summary' if is_en else 'Net Özet' }} ({{ selected_pb }})</h2>
+        {% if statement.has_opening %}
+          <div class="summary-row">
+            <span class="kv-label">{{ 'Opening Balance' if is_en else 'Devreden Bakiye' }}</span>
+            <span class="num">{{ summary.devreden_mutlak|doc_money(selected_pb, doc_lang) }} {{ short_dir(summary.devreden_yon) }}</span>
+          </div>
+        {% endif %}
+        <div class="summary-row">
+          <span class="kv-label">{{ 'Total Debit' if is_en else 'Toplam Borç' }}</span>
+          <span class="num">{{ summary.toplam_borc|doc_money(selected_pb, doc_lang) }}</span>
+        </div>
+        <div class="summary-row">
+          <span class="kv-label">{{ 'Total Credit' if is_en else 'Toplam Alacak' }}</span>
+          <span class="num">{{ summary.toplam_alacak|doc_money(selected_pb, doc_lang) }}</span>
+        </div>
+        <div class="summary-row summary-row--grand">
+          <span>{{ 'CURRENT BALANCE' if is_en else 'GÜNCEL BAKİYE' }}</span>
+          <span class="num">{{ summary.kapanis_mutlak|doc_money(selected_pb, doc_lang) }} {{ short_dir(summary.kapanis_yon) }}</span>
+        </div>
+        <div class="summary-footnote">
+          {% if is_en %}
+            (Dr) = Debit balance (receivable from customer) &bull; (Cr) = Credit balance (payable / advance)
+          {% else %}
+            (B) = Borç bakiyesi &bull; (A) = Alacak bakiyesi
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <!-- HAREKET TABLOSU -->
+    {% if statement.entries or statement.has_opening %}
+      <table class="ledger">
+        <colgroup>
+          <col style="width:9%;">
+          <col style="width:12%;">
+          <col style="width:12%;">
+          <col style="width:31%;">
+          <col style="width:10%;">
+          <col style="width:10%;">
+          <col style="width:5%;">
+          <col style="width:11%;">
+        </colgroup>
+        <thead>
+          <tr>
+            <th>{{ 'Date' if is_en else 'Tarih' }}</th>
+            <th>{{ 'Type' if is_en else 'İşlem Tipi' }}</th>
+            <th>{{ 'Document No' if is_en else 'Evrak No' }}</th>
+            <th>{{ 'Description' if is_en else 'Açıklama' }}</th>
+            <th class="num">{{ 'Debit' if is_en else 'Borç' }}</th>
+            <th class="num">{{ 'Credit' if is_en else 'Alacak' }}</th>
+            <th class="center">{{ 'Curr.' if is_en else 'Döviz' }}</th>
+            <th class="num">{{ 'Balance' if is_en else 'Bakiye' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if statement.has_opening %}
+            <tr style="background:#eff6ff; font-weight:600;">
+              <td style="white-space:nowrap;">{{ statement.start_date|doc_date(doc_lang) }}</td>
+              <td>{{ 'OPENING' if is_en else 'DEVİR' }}</td>
+              <td>-</td>
+              <td>{{ 'Opening Balance' if is_en else 'Devreden Bakiye' }}</td>
+              <td class="num">{{ (summary.devreden|doc_num(doc_lang, 2)) if summary.devreden > 0 else '-' }}</td>
+              <td class="num">{{ (summary.devreden_mutlak|doc_num(doc_lang, 2)) if summary.devreden < 0 else '-' }}</td>
+              <td class="center">{{ selected_pb }}</td>
+              <td class="num">
+                {{ summary.devreden_mutlak|doc_num(doc_lang, 2) }}
+                <span class="dir-tag">{{ short_dir(summary.devreden_yon) }}</span>
+              </td>
+            </tr>
+          {% endif %}
+
+          {% for item in statement.entries %}
+            {% set h = item.hareket %}
+            <tr>
+              <td style="white-space:nowrap;">{{ h.tarih|doc_date(doc_lang) }}</td>
+              <td style="white-space:nowrap;">{{ item.tip_etiketi }}</td>
+              <td style="white-space:nowrap; font-family:monospace;">{{ h.belge_no or '-' }}</td>
+              <td>
+                <div>{{ item.display_aciklama or h.aciklama }}</div>
+                {% if item.is_converted %}
+                  <div class="rate-note">
+                    {% if is_en %}
+                      Orig: {{ (item.orig_borc if item.orig_borc > 0 else item.orig_alacak)|doc_money(item.orig_para_birimi, doc_lang) }}
+                      &bull; Rate: {{ item.conversion_rate|doc_num(doc_lang, 4) }}
+                    {% else %}
+                      Orijinal: {{ (item.orig_borc if item.orig_borc > 0 else item.orig_alacak)|doc_money(item.orig_para_birimi, doc_lang) }}
+                      &bull; Kur: {{ item.conversion_rate|doc_num(doc_lang, 4) }}
+                    {% endif %}
+                  </div>
+                {% elif h.uygulanan_kur and h.uygulanan_kur != 1 %}
+                  <div class="rate-note">
+                    {{ 'Rate:' if is_en else 'Kur:' }} {{ h.uygulanan_kur|doc_num(doc_lang, 4) }}
+                  </div>
+                {% endif %}
+              </td>
+              <td class="num">{{ item.borc|doc_num(doc_lang, 2) if item.borc > 0 else '-' }}</td>
+              <td class="num">{{ item.alacak|doc_num(doc_lang, 2) if item.alacak > 0 else '-' }}</td>
+              <td class="center">{{ item.para_birimi }}</td>
+              <td class="num" style="font-weight:600;">
+                {{ item.yuruyen_mutlak|doc_num(doc_lang, 2) }}
+                <span class="dir-tag">{{ short_dir(item.yuruyen_yon) }}</span>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <div class="empty-box">
+        {{ 'No transactions found for the selected period and criteria.' if is_en else 'Seçilen dönem ve kriterlere uygun cari hareket bulunmamaktadır.' }}
+      </div>
+    {% endif %}
+
+    <!-- ALT İMZA BLOĞU -->
+    <section class="signatures">
+      <div class="sig-box">
+        <strong>{{ 'Customer Confirmation / Stamp & Signature' if is_en else 'Müşteri Onayı / Kaşe & İmza' }}</strong>
+        {{ cari.unvan }}
+      </div>
+      <div class="sig-box">
+        <strong>{{ firma.unvan if firma else 'MERMER ERP A.Ş.' }}</strong>
+        {{ 'Authorized Signature' if is_en else 'Yetkili İmza' }}
+      </div>
+    </section>
+  </article>
+
+  <!-- SAĞ ALT YÜZEN YAZDIR / PDF BUTONU (@media print'te tamamen gizlenir) -->
+  <button type="button" class="floating-print-btn no-print" onclick="window.print()">
+    &#128424; Sayfayı Yazdır / PDF Olarak Kaydet
+  </button>
+</body>
+</html>

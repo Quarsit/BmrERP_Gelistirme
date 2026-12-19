@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}{{ cn.reklamasyon_no }} — Reklamasyon Detayı{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div class="fiori-breadcrumb">
+      <a href="{{ url_for('reklamasyon.index') }}">İade, Reklamasyon &amp; Konsinye</a>
+      <span>/</span>
+      <span>{{ cn.reklamasyon_no }}</span>
+    </div>
+    <h1 class="fiori-page-title">{{ cn.reklamasyon_no }} &mdash; {{ cn.cari.unvan if cn.cari else '-' }}</h1>
+  </div>
+  <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+    {% if cn.durum == 'ONAY_BEKLIYOR' and can_approve_reklamasyon_discount() %}
+      <form method="post" action="{{ url_for('reklamasyon.reklamasyon_approve', reklamasyon_id=cn.id) }}" style="display:inline;">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Reklamasyonu Onayla</button>
+      </form>
+    {% endif %}
+    <a href="{{ url_for('reklamasyon.reklamasyon_print', reklamasyon_id=cn.id, lang=default_lang) }}" target="_blank" class="fiori-btn {% if cn.durum != 'ONAY_BEKLIYOR' %}fiori-btn--emphasized{% endif %}">
+      Yazdır / PDF (Credit Note — {{ default_lang|upper }})
+    </a>
+    <a href="{{ url_for('reklamasyon.index') }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:0.65rem; margin-bottom:0.85rem;">
+  <div class="fiori-card" style="padding:0.7rem 0.9rem;">
+    <div class="cell-sub">Toplam Credit Note Tutarı</div>
+    <div style="font-size:1.1rem; font-weight:700;">{{ cn.tutar|tr_money(cn.para_birimi) }}</div>
+  </div>
+  <div class="fiori-card" style="padding:0.7rem 0.9rem;">
+    <div class="cell-sub">Kullanılan / Mahsup Edilen</div>
+    <div style="font-size:1.1rem; font-weight:700;">{{ cn.kullanilan_tutar|tr_money(cn.para_birimi) }}</div>
+  </div>
+  <div class="fiori-card" style="padding:0.7rem 0.9rem;">
+    <div class="cell-sub">Kalan Kullanılabilir Kredi</div>
+    <div style="font-size:1.1rem; font-weight:700; color:#b45309;">{{ cn.kalan_tutar|tr_money(cn.para_birimi) }}</div>
+  </div>
+  <div class="fiori-card" style="padding:0.7rem 0.9rem;">
+    <div class="cell-sub">Durum</div>
+    <div style="margin-top:0.2rem;">
+      <span class="fiori-status {% if cn.durum in ('ONAYLANDI', 'ACIK') %}fiori-status--info{% elif cn.durum == 'KAPALI' %}fiori-status--positive{% elif cn.durum == 'IPTAL' %}fiori-status--negative{% else %}fiori-status--critical{% endif %}">
+        {{ cn.durum_etiketi }}
+      </span>
+    </div>
+    {% if cn.onaylayan or cn.onay_tarihi %}
+      <div class="cell-sub" style="margin-top:0.25rem;">
+        Onaylayan: {{ cn.onaylayan.ad_soyad if cn.onaylayan else '-' }}
+        {% if cn.onay_tarihi %}({{ cn.onay_tarihi.strftime('%d.%m.%Y %H:%M') }}){% endif %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">Reklamasyon &amp; Kaynak Referans Bilgileri</h2>
+  <div class="fiori-form-grid--4">
+    <div><span class="cell-sub">Tarih</span><div class="primary-cell">{{ cn.tarih|tr_date }}</div></div>
+    <div><span class="cell-sub">Gerekçe</span><div class="primary-cell">{{ cn.gerekce_etiketi }}</div></div>
+    <div><span class="cell-sub">Uygulama Tipi</span><div class="primary-cell">{{ cn.uygulama_tipi_etiketi }}</div></div>
+    <div>
+      <span class="cell-sub">Kaynak PI / Fatura</span>
+      <div class="primary-cell">
+        {{ cn.kaynak_proforma_no or '-' }} / {{ cn.kaynak_fatura_no or '-' }}
+      </div>
+    </div>
+  </div>
+  {% if cn.aciklama %}
+    <div style="margin-top:0.65rem; padding-top:0.55rem; border-top:1px solid var(--fiori-border);">
+      <span class="cell-sub">Açıklama</span>
+      <div style="margin-top:0.15rem;">{{ cn.aciklama }}</div>
+    </div>
+  {% endif %}
+</section>
+
+{# Mahsup / Kullanım Geçmişi #}
+<section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+  <h2 class="fiori-section-heading">Kredi Kullanım / Mahsup Geçmişi ({{ cn.mahsuplar|length }})</h2>
+  {% if cn.mahsuplar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Tarih</th>
+            <th>Hedef Belge Tipi</th>
+            <th>Belge No</th>
+            <th>Açıklama</th>
+            <th class="num">Kullanılan Tutar</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in cn.mahsuplar %}
+            <tr>
+              <td>{{ m.tarih|tr_date }}</td>
+              <td>{{ 'Proforma / Sipariş' if m.hedef_tip == 'PROFORMA' else 'Satış Faturası' }}</td>
+              <td class="primary-cell">
+                {% if m.hedef_tip == 'PROFORMA' %}
+                  <a href="{{ url_for('siparis.siparis_detail', siparis_id=m.hedef_id) }}">{{ m.hedef_no }}</a>
+                {% else %}
+                  <a href="{{ url_for('fatura.fatura_detail', fatura_id=m.hedef_id) }}">{{ m.hedef_no }}</a>
+                {% endif %}
+              </td>
+              <td>{{ m.aciklama or '-' }}</td>
+              <td class="num primary-cell">{{ m.tutar|tr_money(cn.para_birimi) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="cell-sub">Bu reklamasyon kredisi henüz başka bir proforma veya faturada mahsup edilmemiştir.</div>
+  {% endif %}
+</section>
+
+{# Dijital Arşiv: Kusurlu Ürün Fotoğrafları & Yazışma Ekleri #}
+<section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+  <h2 class="fiori-section-heading">Belge Ekleri — Kusurlu Ürün Fotoğrafları &amp; Yazışmalar ({{ ekler|length }})</h2>
+  {% if can_write('finans') %}
+    <form method="post" action="{{ url_for('reklamasyon.reklamasyon_upload_ek', reklamasyon_id=cn.id) }}" enctype="multipart/form-data" style="display:flex; gap:0.5rem; align-items:flex-end; flex-wrap:wrap; margin-bottom:0.75rem;">
+      <div class="fiori-field" style="flex:0 1 220px;">
+        <label class="fiori-label" for="belge_turu">Ek Türü</label>
+        <select id="belge_turu" name="belge_turu" class="fiori-select">
+          {% for k, lbl in belge_turleri %}
+            <option value="{{ k }}">{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field" style="flex:1 1 220px;">
+        <label class="fiori-label" for="dosya">Dosya (PDF, JPG, PNG)</label>
+        <input id="dosya" name="dosya" type="file" class="fiori-input" accept=".pdf,.jpg,.jpeg,.png,.webp" required>
+      </div>
+      <div class="fiori-field" style="flex:1 1 200px;">
+        <label class="fiori-label" for="ek_aciklama">Açıklama</label>
+        <input id="ek_aciklama" name="aciklama" type="text" class="fiori-input" placeholder="Örn: Kasa #4 çatlak fotoğrafı">
+      </div>
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Ek Yükle</button>
+    </form>
+  {% endif %}
+
+  {% if ekler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Dosya Adı</th>
+            <th>Ek Türü</th>
+            <th>Açıklama</th>
+            <th class="num">Boyut</th>
+            <th class="num">İşlemler</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ek in ekler %}
+            <tr>
+              <td class="primary-cell">{{ ek.dosya_adi }}</td>
+              <td>{{ ek.belge_turu_etiketi }}</td>
+              <td>{{ ek.aciklama or '-' }}</td>
+              <td class="num">{{ ek.boyut_metni }}</td>
+              <td class="num" style="white-space:nowrap;">
+                <a href="{{ url_for('reklamasyon.reklamasyon_download_ek', reklamasyon_id=cn.id, ek_id=ek.id, inline=1) }}" target="_blank" class="fiori-btn fiori-btn--sm">Önizle</a>
+                <a href="{{ url_for('reklamasyon.reklamasyon_download_ek', reklamasyon_id=cn.id, ek_id=ek.id) }}" class="fiori-btn fiori-btn--sm">İndir</a>
+                {% if can_write('finans') %}
+                  <form method="post" action="{{ url_for('reklamasyon.reklamasyon_delete_ek', reklamasyon_id=cn.id, ek_id=ek.id) }}" style="display:inline;" onsubmit="return confirm('Bu eki silmek istiyor musunuz?');">
+                    <button type="submit" class="fiori-btn fiori-btn--sm fiori-btn--danger">Sil</button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="cell-sub">Henüz ekli fotoğraf veya yazışma bulunmuyor.</div>
+  {% endif %}
+</section>
+
+{% if cn.durum != 'IPTAL' and can_write('finans') %}
+  <section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+    <h2 class="fiori-section-heading" style="color:var(--fiori-neg-text);">Reklamasyonu İptal Et</h2>
+    <form method="post" action="{{ url_for('reklamasyon.reklamasyon_cancel', reklamasyon_id=cn.id) }}" style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap;">
+      <div class="fiori-field" style="flex:1 1 320px;">
+        <label class="fiori-label" for="cn_iptal_gerekce">İptal Gerekçesi <span class="req">*</span></label>
+        <input id="cn_iptal_gerekce" name="gerekce" type="text" class="fiori-input" minlength="5" required placeholder="Örn: Mükerrer kayıt veya tutar revizyonu...">
+      </div>
+      <button type="submit" class="fiori-btn fiori-btn--danger">İptal Et</button>
+    </form>
+  </section>
+{% endif %}
+{% endblock %}

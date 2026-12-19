@@ -1,0 +1,417 @@
+{% extends 'base.html' %}
+
+{% block title %}Sevkiyat {{ sevkiyat.sevkiyat_no }}{% endblock %}
+{% block current_app_label %}Sevkiyat & Konteyner{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('sevkiyat.sevkiyat_list') }}">Sevkiyat &amp; Konteyner</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ sevkiyat.sevkiyat_no }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+      <h1 class="fiori-page-title">{{ sevkiyat.sevkiyat_no }}</h1>
+      {% if sevkiyat.durum == 'SEVK_EDILDI' %}
+        <span class="fiori-status fiori-status--positive">Sevk Edildi</span>
+      {% elif sevkiyat.durum == 'İPTAL' %}
+        <span class="fiori-status fiori-status--negative">İptal</span>
+      {% else %}
+        <span class="fiori-status fiori-status--info">Hazırlanıyor</span>
+      {% endif %}
+      <span class="fiori-status fiori-status--neutral">{{ sevkiyat.tasima_tipi_etiketi }}</span>
+      {% if free_time and free_time.is_risk %}
+        <span class="fiori-status fiori-status--{{ free_time.severity }}">{{ free_time.badge_text }}</span>
+      {% elif sevkiyat.free_time_bitis and free_time %}
+        <span class="fiori-status fiori-status--positive">{{ free_time.badge_text }}</span>
+      {% endif %}
+    </div>
+    <p class="fiori-page-subtitle">
+      {{ sevkiyat.cari.unvan if sevkiyat.cari else '-' }}
+      {% if siparis %} &bull; Sipariş: <a href="{{ url_for('siparis.siparis_detail', siparis_id=siparis.id) }}">{{ siparis.siparis_no }}</a>{% endif %}
+      &bull; Tarih: {{ sevkiyat.sevkiyat_tarihi|tr_date }}
+    </p>
+  </div>
+
+  <div class="fiori-page-actions" style="flex-wrap:wrap;">
+    {% if sevkiyat.durum == 'HAZIRLANIYOR' and can_write('sevkiyat') %}
+      <form method="post" action="{{ url_for('sevkiyat.sevkiyat_complete', sevkiyat_id=sevkiyat.id) }}" style="display:inline;" onsubmit="return confirm('Sevkiyatı onaylamak istediğinizden emin misiniz? Bağlı tüm stoklar kalıcı olarak Sevk Edildi durumuna alınacaktır.');">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Sevkiyatı Onayla (Sevk Et)</button>
+      </form>
+    {% endif %}
+    {% if sevkiyat.durum == 'SEVK_EDILDI' and can_write('finans') %}
+      <form method="post" action="{{ url_for('fatura.fatura_from_sevkiyat', sevkiyat_id=sevkiyat.id) }}" style="display:inline;">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">+ Satış Faturası Kes</button>
+      </form>
+    {% endif %}
+    <a href="{{ url_for('sevkiyat.sevkiyat_packing_list', sevkiyat_id=sevkiyat.id) }}" target="_blank" class="fiori-btn">Packing List</a>
+    <a href="{{ url_for('sevkiyat.sevkiyat_packing_list', sevkiyat_id=sevkiyat.id, format='pdf', download='1') }}" class="fiori-btn">Packing List PDF</a>
+    <button type="button" class="fiori-btn js-open-shipment-email-modal">Evrakları E-Posta Gönder</button>
+    <a href="{{ url_for('sevkiyat.sevkiyat_print', sevkiyat_id=sevkiyat.id, lang='tr') }}" target="_blank" class="fiori-btn">İrsaliye (TR)</a>
+    <a href="{{ url_for('sevkiyat.sevkiyat_print', sevkiyat_id=sevkiyat.id, lang='en') }}" target="_blank" class="fiori-btn">Loading List (EN)</a>
+    <a href="{{ url_for('sevkiyat.sevkiyat_list') }}" class="fiori-btn">&larr; Liste</a>
+  </div>
+</div>
+
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">Sevkiyat &amp; Lojistik Bilgileri</h2>
+  <div class="lot-summary-grid">
+    <div class="lot-metric">
+      <span class="lot-metric-label">Konteyner / Araç</span>
+      <span class="lot-metric-val">{{ sevkiyat.konteyner_no or sevkiyat.arac_plaka or '-' }}</span>
+      <span class="lot-metric-sub">Mühür (Seal): {{ sevkiyat.muhur_no or '-' }}</span>
+    </div>
+    <div class="lot-metric">
+      <span class="lot-metric-label">İrsaliye / Gemi &amp; Acente</span>
+      <span class="lot-metric-val">{{ sevkiyat.irsaliye_no or '-' }}</span>
+      <span class="lot-metric-sub">{{ sevkiyat.gemi_acente or sevkiyat.sofor_bilgisi or '-' }}</span>
+    </div>
+    <div class="lot-metric">
+      <span class="lot-metric-label">Toplam Miktar &amp; Parça</span>
+      <span class="lot-metric-val">{{ sevkiyat.toplam_m2|tr_num(3) }} m²</span>
+      <span class="lot-metric-sub">{{ sevkiyat.toplam_adet }} parça/plaka</span>
+    </div>
+    <div class="lot-metric lot-metric--highlight">
+      <span class="lot-metric-label">Brüt Ağırlık &amp; Tutar</span>
+      <span class="lot-metric-val">{{ sevkiyat.toplam_brut_kg|tr_num(2) }} kg</span>
+      <span class="lot-metric-sub">{{ sevkiyat.toplam_tutar|tr_money(siparis.para_birimi if siparis else 'USD') }}</span>
+    </div>
+  </div>
+  {% if sevkiyat.aciklama %}
+    <div class="fiori-callout" style="margin-top:0.65rem; margin-bottom:0;">
+      <strong>Notlar:</strong> {{ sevkiyat.aciklama }}
+    </div>
+  {% endif %}
+</section>
+
+<section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; margin-bottom:0.6rem; flex-wrap:wrap;">
+    <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">İhracat Operasyon &amp; Gümrük Bilgileri</h2>
+    {% if free_time and free_time.is_risk %}
+      <span class="fiori-status fiori-status--{{ free_time.severity }}">{{ free_time.badge_text }} &bull; Bitiş: {{ sevkiyat.free_time_bitis|tr_date }}</span>
+    {% endif %}
+  </div>
+  <form method="post" action="{{ url_for('sevkiyat.sevkiyat_operasyon_update', sevkiyat_id=sevkiyat.id) }}" class="fiori-compact">
+    {% set op_disabled = (sevkiyat.durum == 'İPTAL') or (not can_write('sevkiyat')) %}
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_bl_no">Konşimento No (B/L No)</label>
+        <input id="op_bl_no" name="bl_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.bl_no or '' }}" placeholder="MEDU12345678" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_gcb_no">Gümrük Beyanname No (GÇB)</label>
+        <input id="op_gcb_no" name="gcb_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.gcb_no or '' }}" placeholder="26350100EX001234" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_hat_acente">Hat / Armatör / Forwarder</label>
+        <input id="op_hat_acente" name="hat_acente" type="text" class="fiori-input" value="{{ sevkiyat.hat_acente or '' }}" placeholder="MSC / Maersk / Hapag-Lloyd" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_gemi_adi">Gemi Adı</label>
+        <input id="op_gemi_adi" name="gemi_adi" type="text" class="fiori-input" value="{{ sevkiyat.gemi_adi or '' }}" placeholder="MSC ISTANBUL" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_sefer_no">Sefer No (Voyage)</label>
+        <input id="op_sefer_no" name="sefer_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.sefer_no or '' }}" placeholder="VY-412W" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_yukleme_limani">Yükleme Limanı (POL)</label>
+        {% set cur_pol = sevkiyat.yukleme_limani or '' %}
+        {% set pol_labels = pol_limanlar | map(attribute='display_label') | list %}
+        <div style="display:flex; gap:0.35rem; align-items:center;">
+          <select id="op_yukleme_limani" name="yukleme_limani" class="fiori-select" data-liman-select="pol" style="flex:1 1 auto; min-width:0;" {% if op_disabled %}disabled{% endif %}>
+            <option value="">-- Seçiniz --</option>
+            {% if cur_pol and cur_pol not in pol_labels %}
+              <option value="{{ cur_pol }}" selected>{{ cur_pol }}</option>
+            {% endif %}
+            {% for p in pol_limanlar %}
+              <option value="{{ p.display_label }}" {% if cur_pol == p.display_label %}selected{% endif %}>{{ p.display_label }}</option>
+            {% endfor %}
+          </select>
+          {% if not op_disabled %}
+            <button type="button" class="fiori-btn fiori-btn--sm" data-open-quick-liman data-target-select="#op_yukleme_limani" data-liman-type="pol">+ Yeni Liman Ekle</button>
+          {% endif %}
+        </div>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_varis_limani">Boşaltma Limanı (POD)</label>
+        {% set cur_pod = sevkiyat.varis_limani or '' %}
+        {% set pod_labels = pod_limanlar | map(attribute='display_label') | list %}
+        <div style="display:flex; gap:0.35rem; align-items:center;">
+          <select id="op_varis_limani" name="varis_limani" class="fiori-select" data-liman-select="pod" style="flex:1 1 auto; min-width:0;" {% if op_disabled %}disabled{% endif %}>
+            <option value="">-- Seçiniz --</option>
+            {% if cur_pod and cur_pod not in pod_labels %}
+              <option value="{{ cur_pod }}" selected>{{ cur_pod }}</option>
+            {% endif %}
+            {% for p in pod_limanlar %}
+              <option value="{{ p.display_label }}" {% if cur_pod == p.display_label %}selected{% endif %}>{{ p.display_label }}</option>
+            {% endfor %}
+          </select>
+          {% if not op_disabled %}
+            <button type="button" class="fiori-btn fiori-btn--sm" data-open-quick-liman data-target-select="#op_varis_limani" data-liman-type="pod">+ Yeni Liman Ekle</button>
+          {% endif %}
+        </div>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_gtip_kodu">GTİP / HS Kodu</label>
+        {% set cur_gtip = sevkiyat.gtip_kodu or '' %}
+        {% set gtip_codes = gtip_kodlari | map(attribute='kod') | list %}
+        <select id="op_gtip_kodu" name="gtip_kodu" class="fiori-select" {% if op_disabled %}disabled{% endif %}>
+          <option value="">-- Seçilmedi --</option>
+          {% if cur_gtip and cur_gtip not in gtip_codes %}
+            <option value="{{ cur_gtip }}" selected>{{ cur_gtip }}</option>
+          {% endif %}
+          {% for g in gtip_kodlari %}
+            <option value="{{ g.kod }}" {% if cur_gtip == g.kod %}selected{% endif %}>{{ g.kod }} — {{ g.aciklama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_konteyner_no">Konteyner / Mühür No</label>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.35rem;">
+          <input id="op_konteyner_no" name="konteyner_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.konteyner_no or '' }}" placeholder="MSKU1234567" {% if op_disabled %}disabled{% endif %}>
+          <input id="op_muhur_no" name="muhur_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.muhur_no or '' }}" placeholder="Mühür" {% if op_disabled %}disabled{% endif %}>
+        </div>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_etd_tarihi">ETD (Tahmini Kalkış)</label>
+        <input id="op_etd_tarihi" name="etd_tarihi" type="date" class="fiori-input" value="{{ sevkiyat.etd_tarihi.isoformat() if sevkiyat.etd_tarihi else '' }}" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_eta_tarihi">ETA (Tahmini Varış)</label>
+        <input id="op_eta_tarihi" name="eta_tarihi" type="date" class="fiori-input" value="{{ sevkiyat.eta_tarihi.isoformat() if sevkiyat.eta_tarihi else '' }}" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_free_time_bitis">Free Time Bitiş Tarihi</label>
+        <input id="op_free_time_bitis" name="free_time_bitis" type="date" class="fiori-input" value="{{ sevkiyat.free_time_bitis.isoformat() if sevkiyat.free_time_bitis else '' }}" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field" style="display:flex; align-items:flex-end;">
+        {% if not op_disabled %}
+          <button type="submit" class="fiori-btn fiori-btn--emphasized" style="width:100%;">Operasyon Bilgilerini Kaydet</button>
+        {% endif %}
+      </div>
+    </div>
+  </form>
+</section>
+
+<section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; margin-bottom:0.65rem; flex-wrap:wrap;">
+    <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">
+      Dijital Evrak Arşivi <span class="fiori-count-badge">{{ evraklar|length }}</span>
+    </h2>
+    <span class="muted-cell" style="font-size:11.5px;">PDF, JPG, PNG &bull; Maks. 15 MB</span>
+  </div>
+
+  {% if can_write('sevkiyat') %}
+    <form id="sevkiyatEvrakUploadForm" method="post" action="{{ url_for('sevkiyat.sevkiyat_evrak_yukle', sevkiyat_id=sevkiyat.id) }}" enctype="multipart/form-data" class="fiori-compact" style="margin-bottom:0.8rem;">
+      <div class="fiori-form-grid fiori-form-grid--4">
+        <div class="fiori-field">
+          <label class="fiori-label" for="evrak_belge_turu">Belge Türü <span class="req">*</span></label>
+          <select id="evrak_belge_turu" name="belge_turu" class="fiori-select" required>
+            {% for kod, lbl in belge_turleri %}
+              <option value="{{ kod }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="evrak_dosya">Dosya (PDF / JPG / PNG) <span class="req">*</span></label>
+          <input id="evrak_dosya" name="dosya" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="fiori-input" required>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="evrak_aciklama">Açıklama</label>
+          <input id="evrak_aciklama" name="aciklama" type="text" class="fiori-input" placeholder="Örn: Orijinal B/L taraması veya yükleme fotosu">
+        </div>
+        <div class="fiori-field" style="display:flex; align-items:flex-end;">
+          <button type="submit" class="fiori-btn fiori-btn--emphasized" style="width:100%;">+ Evrak Yükle</button>
+        </div>
+      </div>
+    </form>
+  {% endif %}
+
+  {% if evraklar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Belge Türü</th>
+            <th>Dosya Adı &amp; Açıklama</th>
+            <th class="num">Boyut</th>
+            <th>Yükleyen / Tarih</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for evr in evraklar %}
+            <tr>
+              <td><span class="fiori-status fiori-status--info">{{ evr.belge_turu_etiketi }}</span></td>
+              <td>
+                <div class="primary-cell">{{ evr.dosya_adi }}</div>
+                {% if evr.aciklama %}<div class="cell-sub">{{ evr.aciklama }}</div>{% endif %}
+              </td>
+              <td class="num muted-cell">{{ evr.boyut_metni }}</td>
+              <td>
+                <div class="primary-cell" style="font-weight:500;">{{ evr.yukleyen.ad_soyad if evr.yukleyen else '-' }}</div>
+                <div class="cell-sub">{{ evr.yukleme_tarihi.strftime('%d.%m.%Y %H:%M') if evr.yukleme_tarihi else '-' }}</div>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('sevkiyat.sevkiyat_evrak_indir', sevkiyat_id=sevkiyat.id, belge_id=evr.id) }}" target="_blank" class="fiori-btn fiori-btn--sm">Önizle</a>
+                <a href="{{ url_for('sevkiyat.sevkiyat_evrak_indir', sevkiyat_id=sevkiyat.id, belge_id=evr.id, download='1') }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">İndir</a>
+                {% if can_write('sevkiyat') %}
+                  <form method="post" action="{{ url_for('sevkiyat.sevkiyat_evrak_sil', sevkiyat_id=sevkiyat.id, belge_id=evr.id) }}" style="display:inline;" onsubmit="return confirm('Bu evrakı kalıcı olarak silmek istediğinize emin misiniz?');">
+                    <button type="submit" class="fiori-btn fiori-btn--danger fiori-btn--sm">Sil</button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty" style="padding:0.9rem;">
+      <p class="fiori-empty-title" style="font-size:0.9rem;">Henüz evrak yüklenmedi</p>
+      <p class="fiori-empty-desc">Konşimento (BL), GÇB, Menşe, Fümigasyon veya konteyner yükleme fotoğraflarını yukarıdan ekleyebilirsiniz.</p>
+    </div>
+  {% endif %}
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Yüklenen Stok Kalemleri <span class="fiori-count-badge">{{ kalemler|length }}</span></h2>
+  </div>
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Stok Kodu</th>
+          <th>Bundle</th>
+          <th>Cinsi &amp; Özellik</th>
+          <th class="num">Adet</th>
+          <th class="num">Miktar</th>
+          <th class="num">Ağırlık (kg)</th>
+          <th class="num">Birim Fiyat</th>
+          <th class="num">Satır Tutarı</th>
+          <th>Stok Durumu</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in kalemler %}
+          {% set k = item.kalem %}
+          <tr>
+            <td class="muted-cell">{{ loop.index }}</td>
+            <td class="code-cell">
+              <a href="{{ url_for('stok.lot_detail', lot_id=k.stok_lot_id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">
+                {{ item.display_code }}
+              </a>
+            </td>
+            <td>{{ k.bundle_no or '-' }}</td>
+            <td>
+              <div class="primary-cell">{{ item.cinsi }}</div>
+              <div class="cell-sub">{{ item.kategori }}{% if item.yuzey_islemi %} &bull; {{ item.yuzey_islemi }}{% endif %}</div>
+            </td>
+            <td class="num">{{ k.adet }}</td>
+            <td class="num primary-cell">{{ k.miktar_m2|tr_num(3) }}</td>
+            <td class="num">{{ k.agirlik_kg|tr_num(2) }}</td>
+            <td class="num">{{ k.birim_fiyat|tr_num(2) }}</td>
+            <td class="num primary-cell">{{ k.satir_tutari|tr_money(siparis.para_birimi if siparis else 'USD') }}</td>
+            <td>
+              <span class="fiori-status {{ 'fiori-status--neutral' if item.durum == 'Sevk Edildi' else 'fiori-status--info' }}">
+                {{ item.durum }}
+              </span>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if sevkiyat.durum == 'HAZIRLANIYOR' and can_write('sevkiyat') %}
+  <section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+    <h2 class="fiori-section-heading" style="color:var(--fiori-neg-text);">Sevkiyatı İptal Et</h2>
+    <form method="post" action="{{ url_for('sevkiyat.sevkiyat_cancel', sevkiyat_id=sevkiyat.id) }}" style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap;">
+      <div class="fiori-field" style="flex:1 1 320px;">
+        <label class="fiori-label" for="iptal_gerekce">İptal Gerekçesi <span class="req">*</span></label>
+        <input id="iptal_gerekce" name="gerekce" type="text" class="fiori-input" minlength="5" required placeholder="Örn: Konteyner değişikliği veya yükleme planı iptali...">
+      </div>
+      <button type="submit" class="fiori-btn fiori-btn--danger">Sevkiyatı İptal Et</button>
+    </form>
+  </section>
+{% endif %}
+
+<!-- Sevkiyat Packing List & Evrak E-Posta Gönderim Modalı -->
+<div id="shipmentEmailModal" class="ortaklik-modal" hidden>
+  <div class="ortaklik-modal-backdrop js-close-shipment-email-modal"></div>
+  <div class="ortaklik-modal-dialog fiori-card">
+    <div class="fiori-toolbar">
+      <div>
+        <h2 class="fiori-toolbar-title">Sevkiyat Evraklarını E-Posta Gönder</h2>
+        <p class="fiori-page-subtitle" style="margin:0.15rem 0 0; font-size:0.8rem;">
+          {% if active_smtp_account %}
+            Gönderen: <strong>{{ 'Kişisel Hesap' if active_smtp_account.kaynak == 'kisisel' else 'Firma Ortak Hesabı' }}</strong> ({{ active_smtp_account.gonderen_adres }})
+          {% else %}
+            <span style="color:var(--fiori-neg-text);">{{ active_smtp_error or 'SMTP ayarı eksik' }}</span>
+          {% endif %}
+        </p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-shipment-email-modal">Kapat</button>
+    </div>
+
+    {% set _pl_mail = build_doc_email_template('packing_list', cari=sevkiyat.cari, doc_no=sevkiyat.sevkiyat_no, firma_unvan=sevkiyat.firma.unvan if sevkiyat.firma else 'MermerERP', konteyner_no=sevkiyat.konteyner_no, bl_no=sevkiyat.bl_no) %}
+    <form id="shipmentEmailForm" data-endpoint="{{ url_for('sevkiyat.sevkiyat_send_email', sevkiyat_id=sevkiyat.id) }}" class="fiori-compact" style="padding:1rem;">
+      <div id="shipmentEmailAlert" class="fiori-messagestrip" hidden style="margin-bottom:0.75rem;"></div>
+
+      <div class="fiori-form-grid">
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="se_alici">Alıcı E-Posta (Müşteri / Forwarder, virgülle çoklu) <span class="req">*</span></label>
+          <input id="se_alici" name="alici" type="text" data-no-uppercase="true" class="fiori-input" required value="{{ sevkiyat.cari.eposta if sevkiyat.cari and sevkiyat.cari.eposta else '' }}" placeholder="customer@company.com, forwarder@logistics.com">
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="se_konu">Konu <span class="req">*</span></label>
+          <input id="se_konu" name="konu" type="text" data-no-uppercase="true" class="fiori-input" required value="{{ _pl_mail.subject }}">
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="se_metin">E-Posta Metni</label>
+          <textarea id="se_metin" name="metin" rows="4" data-no-uppercase="true" class="fiori-input">{{ _pl_mail.body }}</textarea>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label">Eklenecek Belgeler</label>
+          <div style="display:flex; flex-direction:column; gap:0.35rem; background:#f8fafc; border:1px solid var(--fiori-border); border-radius:6px; padding:0.6rem 0.75rem;">
+            <label style="display:flex; align-items:center; gap:0.45rem; font-size:12.5px; font-weight:600;">
+              <input type="checkbox" name="include_packing_list" value="1" checked>
+              Packing List PDF (Otomatik oluşturulan çeki listesi)
+              <select name="packing_list_lang" class="fiori-select" style="width:auto; height:26px; padding:0 0.4rem; font-size:11.5px; margin-left:auto;">
+                <option value="en" {% if _pl_mail.lang == 'en' %}selected{% endif %}>EN</option>
+                <option value="tr" {% if _pl_mail.lang == 'tr' %}selected{% endif %}>TR</option>
+              </select>
+            </label>
+            {% for evr in evraklar %}
+              <label style="display:flex; align-items:center; gap:0.45rem; font-size:12.5px;">
+                <input type="checkbox" name="belge_ids" value="{{ evr.id }}" checked>
+                <span><strong>{{ evr.belge_turu_etiketi }}</strong> — {{ evr.dosya_adi }} ({{ evr.boyut_metni }})</span>
+              </label>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.85rem;">
+        <button type="button" class="fiori-btn js-close-shipment-email-modal">İptal</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Gönder</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% include 'partials/_quick_liman_modal.html' %}
+<script src="{{ url_for('sevkiyat.static', filename='sevkiyat/ihracat.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,248 @@
+{% extends 'base.html' %}
+
+{% block title %}Gelen Fatura: {{ fatura.fatura_no }}{% endblock %}
+{% block current_app_label %}Gelen Faturalar{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('gelen_fatura.gelen_faturalar_list') }}">Gelen Faturalar</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ fatura.fatura_no }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">
+      {{ fatura.fatura_no }}
+      {% if fatura.durum == 'ONAYLANDI' %}
+        <span class="fiori-status fiori-status--positive" style="vertical-align:middle; margin-left:6px;">Onaylandı</span>
+      {% elif fatura.durum == 'ODENDI' %}
+        <span class="fiori-status fiori-status--info" style="vertical-align:middle; margin-left:6px;">Ödendi</span>
+      {% elif fatura.durum == 'IPTAL' %}
+        <span class="fiori-status fiori-status--negative" style="vertical-align:middle; margin-left:6px;">İptal</span>
+      {% else %}
+        <span class="fiori-status fiori-status--neutral" style="vertical-align:middle; margin-left:6px;">Taslak</span>
+      {% endif %}
+    </h1>
+    <p class="fiori-page-subtitle">
+      {{ fatura.cari.unvan if fatura.cari else '-' }} &bull; {{ fatura.gider_tipi_etiketi }} &bull; {{ fatura.fatura_tarihi|tr_date }}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    {% if fatura.durum == 'TASLAK' and can_write('finans') %}
+      <a href="{{ url_for('gelen_fatura.gelen_fatura_edit', fatura_id=fatura.id) }}" class="fiori-btn">Düzenle</a>
+      <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_approve', fatura_id=fatura.id) }}" style="display:inline;" onsubmit="return confirm('Bu gelen faturayı onaylayıp tedarikçi carisine ALACAK işlemek istediğinize emin misiniz?');">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Onayla &amp; Cariye ALACAK İşle</button>
+      </form>
+    {% endif %}
+    {% if fatura.durum == 'ONAYLANDI' and can_write('finans') %}
+      <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_mark_paid', fatura_id=fatura.id) }}" style="display:inline;" onsubmit="return confirm('Bu faturayı ÖDENDİ olarak işaretlemek istiyor musunuz?');">
+        <button type="submit" class="fiori-btn">Ödendi İşaretle</button>
+      </form>
+    {% endif %}
+    <a href="{{ url_for('gelen_fatura.gelen_faturalar_list') }}" class="fiori-btn">&larr; Liste</a>
+  </div>
+</div>
+
+<section class="fiori-kpi-strip" aria-label="Fatura Tutarları">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Matrah (KDV Hariç)</span>
+    <span class="fiori-kpi-value">{{ fatura.matrah|tr_money(fatura.para_birimi) }}</span>
+    <span class="fiori-kpi-sub">Kur: {{ fatura.kur|tr_rate }} ({{ fatura.para_birimi }})</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">İndirilecek KDV (%{{ fatura.kdv_orani|tr_num(0) }})</span>
+    <span class="fiori-kpi-value" style="color: var(--fiori-brand-hover);">{{ fatura.kdv_tutari|tr_money(fatura.para_birimi) }}</span>
+    <span class="fiori-kpi-sub">Tedarikçiye KDV: {{ fatura.odenecek_kdv_tutari|tr_money(fatura.para_birimi) }}</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Tevkifat{% if fatura.tevkifat_orani %} ({{ fatura.tevkifat_orani }}){% endif %}</span>
+    <span class="fiori-kpi-value" style="color: #b45309;">{{ fatura.tevkifat_tutari|tr_money(fatura.para_birimi) }}</span>
+    <span class="fiori-kpi-sub">{{ 'KDV-2 ile beyan edilecek' if fatura.tevkifat_orani else 'Tevkifat uygulanmadı' }}</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Genel Toplam (Cari ALACAK)</span>
+    <span class="fiori-kpi-value" style="color: var(--fiori-pos-text);">{{ fatura.genel_toplam|tr_money(fatura.para_birimi) }}</span>
+    <span class="fiori-kpi-sub">
+      {% if cari_hareket %}
+        Cari Hareket #{{ cari_hareket.id }} ({{ cari_hareket.yon }})
+      {% elif fatura.durum == 'IPTAL' %}
+        İptal — Cari hareket terslendi
+      {% else %}
+        Onay bekliyor
+      {% endif %}
+    </span>
+  </div>
+</section>
+
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">Fatura &amp; Muhasebe Bilgileri</h2>
+  <div class="fiori-form-grid fiori-form-grid--4">
+    <div class="fiori-field">
+      <span class="fiori-label">Tedarikçi (Cari)</span>
+      <div class="primary-cell">
+        {% if fatura.cari %}
+          <a href="{{ url_for('cari.cari_detail', cari_id=fatura.cari.id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">
+            {{ fatura.cari.unvan }}
+          </a>
+        {% else %}-{% endif %}
+      </div>
+      <div class="cell-sub cell-sub--code">{{ fatura.cari.cari_kodu if fatura.cari else '' }}</div>
+    </div>
+    <div class="fiori-field">
+      <span class="fiori-label">Gider Tipi</span>
+      <div><span class="fiori-status fiori-status--info">{{ fatura.gider_tipi_etiketi }}</span></div>
+    </div>
+    <div class="fiori-field">
+      <span class="fiori-label">Fatura / Vade Tarihi</span>
+      <div class="primary-cell">{{ fatura.fatura_tarihi|tr_date }}</div>
+      <div class="cell-sub">Vade: {{ fatura.vade_tarihi|tr_date if fatura.vade_tarihi else 'Belirtilmedi' }}</div>
+    </div>
+    <div class="fiori-field">
+      <span class="fiori-label">Kur Farkı &amp; Onay</span>
+      <div class="primary-cell">{{ 'Kur Farkına Tabi' if fatura.kur_farkina_tabi else 'Kur Farkından Muaf' }}</div>
+      <div class="cell-sub">
+        {% if fatura.onay_tarihi %}
+          Onay: {{ fatura.onaylayan.ad_soyad if fatura.onaylayan else 'Sistem' }} ({{ fatura.onay_tarihi.strftime('%d.%m.%Y %H:%M') }})
+        {% else %}
+          Henüz onaylanmadı
+        {% endif %}
+      </div>
+    </div>
+    {% if fatura.aciklama %}
+      <div class="fiori-field fiori-field--full">
+        <span class="fiori-label">Açıklama</span>
+        <div>{{ fatura.aciklama }}</div>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="fiori-card fiori-object-section">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; margin-bottom:0.65rem; flex-wrap:wrap;">
+    <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">
+      Fatura Kopyası &amp; Dijital Arşiv <span class="fiori-count-badge">{{ evraklar|length }}</span>
+    </h2>
+    <span class="muted-cell" style="font-size:11.5px;">PDF, JPG, PNG &bull; Maks. 15 MB</span>
+  </div>
+
+  {% if can_write('finans') %}
+    <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_evrak_yukle', fatura_id=fatura.id) }}" enctype="multipart/form-data" class="fiori-compact" style="margin-bottom:0.8rem;">
+      <div class="fiori-form-grid fiori-form-grid--4">
+        <div class="fiori-field">
+          <label class="fiori-label" for="gf_evrak_turu">Belge Türü</label>
+          <select id="gf_evrak_turu" name="belge_turu" class="fiori-select">
+            {% for kod, lbl in belge_turleri %}
+              <option value="{{ kod }}" {% if kod == 'DIGER' %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="gf_evrak_dosya">Dosya (PDF / JPG / PNG) <span class="req">*</span></label>
+          <input id="gf_evrak_dosya" name="dosya" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="fiori-input" required>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="gf_evrak_aciklama">Açıklama</label>
+          <input id="gf_evrak_aciklama" name="aciklama" type="text" class="fiori-input" placeholder="Örn: e-Fatura PDF veya irsaliye taraması">
+        </div>
+        <div class="fiori-field" style="display:flex; align-items:flex-end;">
+          <button type="submit" class="fiori-btn fiori-btn--emphasized" style="width:100%;">+ Evrak Yükle</button>
+        </div>
+      </div>
+    </form>
+  {% endif %}
+
+  {% if evraklar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Belge Türü</th>
+            <th>Dosya Adı / Açıklama</th>
+            <th class="num">Boyut</th>
+            <th>Yükleyen / Tarih</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for evr in evraklar %}
+            <tr>
+              <td><span class="fiori-status fiori-status--info">{{ evr.belge_turu_etiketi }}</span></td>
+              <td>
+                <div class="primary-cell">{{ evr.dosya_adi }}</div>
+                {% if evr.aciklama %}<div class="cell-sub">{{ evr.aciklama }}</div>{% endif %}
+              </td>
+              <td class="num muted-cell">{{ evr.boyut_metni }}</td>
+              <td>
+                <div>{{ evr.yukleyen.ad_soyad if evr.yukleyen else 'Sistem' }}</div>
+                <div class="cell-sub">{{ evr.yukleme_tarihi.strftime('%d.%m.%Y %H:%M') if evr.yukleme_tarihi else '' }}</div>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('gelen_fatura.gelen_fatura_evrak_indir', fatura_id=fatura.id, belge_id=evr.id) }}" target="_blank" class="fiori-btn fiori-btn--sm">Önizle</a>
+                <a href="{{ url_for('gelen_fatura.gelen_fatura_evrak_indir', fatura_id=fatura.id, belge_id=evr.id, download='1') }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">İndir</a>
+                {% if can_write('finans') %}
+                  <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_evrak_sil', fatura_id=fatura.id, belge_id=evr.id) }}" style="display:inline;" onsubmit="return confirm('Bu evrakı kalıcı olarak silmek istediğinize emin misiniz?');">
+                    <button type="submit" class="fiori-btn fiori-btn--danger fiori-btn--sm">Sil</button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted-cell" style="margin:0; font-size:12.5px;">Bu gelen faturaya henüz PDF veya fotoğraf kopyası eklenmemiş.</p>
+  {% endif %}
+</section>
+
+{% if fatura.durum != 'IPTAL' and can_write('finans') %}
+  <section class="fiori-card fiori-object-section" style="border-left: 3px solid var(--fiori-neg-border, #dc2626);">
+    <h2 class="fiori-section-heading" style="color: var(--fiori-neg-text, #b91c1c);">İptal / Geri Alma</h2>
+    <p class="muted-cell" style="margin-top:0; font-size:12.5px;">
+      Fatura iptal edildiğinde bağlı cari ALACAK hareketi güvenle terslenir ve işlem merkezi Denetim Kayıtlarına yazılır.
+    </p>
+    <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_cancel', fatura_id=fatura.id) }}" class="fiori-compact" onsubmit="return confirm('Bu gelen faturayı iptal edip bağlı cari hareketini geri almak istediğinize emin misiniz?');">
+      <div class="fiori-form-grid fiori-form-grid--4">
+        <div class="fiori-field" style="grid-column: span 3;">
+          <label class="fiori-label" for="gf_iptal_gerekce">İptal Gerekçesi <span class="req">*</span></label>
+          <input id="gf_iptal_gerekce" name="gerekce" type="text" class="fiori-input" minlength="5" placeholder="En az 5 karakter iptal gerekçesi giriniz..." required>
+        </div>
+        <div class="fiori-field" style="display:flex; align-items:flex-end;">
+          <button type="submit" class="fiori-btn fiori-btn--danger" style="width:100%;">Faturayı İptal Et</button>
+        </div>
+        {% if evraklar|length > 0 %}
+          <div class="fiori-field fiori-field--full" style="margin-top:0.2rem;">
+            <label class="fiori-checkbox-label" style="display:inline-flex; align-items:center; gap:0.45rem; font-size:12.5px; cursor:pointer; color: var(--fiori-neg-text, #b91c1c);">
+              <input type="checkbox" id="gf_sil_ekler" name="sil_ekler" value="1" checked>
+              <span>Bu faturaya bağlı <strong>{{ evraklar|length }}</strong> adet belge eki de silinsin mi?</span>
+            </label>
+          </div>
+        {% endif %}
+      </div>
+    </form>
+  </section>
+{% endif %}
+
+{% if fatura.durum in ('TASLAK', 'IPTAL') and can_write('finans') %}
+  <section class="fiori-card fiori-object-section">
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap;">
+      <div>
+        <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">Kalıcı Silme</h2>
+        <p class="muted-cell" style="margin:0.2rem 0 0; font-size:12px;">
+          Taslak veya iptal edilmiş bu kayıt kalıcı olarak silinir; bağlı tüm belge ekleri de diskten otomatik temizlenir.
+        </p>
+      </div>
+      <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_delete', fatura_id=fatura.id) }}" onsubmit="return confirm('Bu gelen faturayı ve bağlı tüm belge eklerini kalıcı olarak silmek istediğinize emin misiniz?');">
+        <button type="submit" class="fiori-btn fiori-btn--danger">Kaydı Kalıcı Sil</button>
+      </form>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,113 @@
+{% extends 'base.html' %}
+
+{% block title %}Yeni Tahsilat / Ödeme{% endblock %}
+{% block current_app_label %}Tahsilat & Ödeme{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('finans.hareketler_list') }}">Tahsilat &amp; Ödeme</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Yeni Kayıt</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Yeni Tahsilat / Ödeme Kaydı</h1>
+    <p class="fiori-page-subtitle">Kasa/Banka hesabı ile cari ekstresi tek atomik işlemde güncellenir; farklı dövizde TCMB/işlem kuru uygulanır.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('finans.hareketler_list') }}" class="fiori-btn">&larr; Liste</a>
+  </div>
+</div>
+
+<form method="post" action="{{ url_for('finans.hareket_create') }}" class="fiori-compact">
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. İşlem &amp; Hesap Bilgileri</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="islem_turu">İşlem Türü <span class="req">*</span></label>
+        <select id="islem_turu" name="islem_turu" class="fiori-select" required>
+          {% for kod, lbl in islem_turleri %}
+            <option value="{{ kod }}" {% if form_data.islem_turu == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="tarih">İşlem Tarihi <span class="req">*</span></label>
+        <input id="tarih" name="tarih" type="date" class="fiori-input" value="{{ form_data.tarih }}" required>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="kasa_banka_id">Kasa / Banka Hesabı <span class="req">*</span></label>
+        <select id="kasa_banka_id" name="kasa_banka_id" class="fiori-select" required>
+          <option value="">— Hesap Seçiniz —</option>
+          {% for h in hesaplar %}
+            <option value="{{ h.id }}" {% if form_data.kasa_banka_id == (h.id|string) %}selected{% endif %}>
+              {{ h.hesap_adi }} ({{ h.hesap_tipi }} • {{ h.para_birimi }} • Bakiye: {{ h.guncel_bakiye|tr_num(2) }}{% if h.hesap_tipi == 'Banka' and h.kmh_limiti > 0 %} / KMH: {{ h.kmh_limiti|tr_num(2) }}{% endif %})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="cari_id">Cari Hesap <span class="req">*</span></label>
+        <select id="cari_id" name="cari_id" class="fiori-select" required>
+          <option value="">— Cari Seçiniz —</option>
+          {% for c in cariler %}
+            <option value="{{ c.id }}" {% if form_data.cari_id == (c.id|string) %}selected{% endif %}>{{ c.unvan }} ({{ c.cari_kodu }})</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.65rem;">
+      <div class="fiori-field">
+        <label class="fiori-label" for="tutar">Tutar (Hesap Dövizi) <span class="req">*</span></label>
+        <input id="tutar" name="tutar" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.tutar or '' }}" placeholder="0,00" required>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="cari_para_birimi">Cari Hareket Dövizi</label>
+        <select id="cari_para_birimi" name="cari_para_birimi" class="fiori-select">
+          <option value="">Hesap / Fatura Dövizi ile Aynı</option>
+          {% for pb in para_birimleri %}
+            <option value="{{ pb }}" {% if form_data.cari_para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="kur_degeri">İşlem Kuru (Farklı Dövizde)</label>
+        <input id="kur_degeri" name="kur_degeri" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.kur_degeri or '' }}" placeholder="Boş bırakılırsa TCMB">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="belge_no">Dekont / Makbuz No</label>
+        <input id="belge_no" name="belge_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.belge_no or '' }}" placeholder="DKT-2026-001">
+      </div>
+    </div>
+
+    <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.65rem;">
+      <div class="fiori-field">
+        <label class="fiori-label" for="fatura_id">Bağlı Satış Faturası (Opsiyonel)</label>
+        <select id="fatura_id" name="fatura_id" class="fiori-select">
+          <option value="">— Fatura İlişkilendirme —</option>
+          {% for f in faturalar %}
+            <option value="{{ f.id }}" {% if form_data.fatura_id == (f.id|string) %}selected{% endif %}>
+              {{ f.fatura_no }} — {{ f.cari_unvan or '-' }} ({{ f.genel_toplam|tr_money(f.para_birimi) }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="aciklama">Açıklama</label>
+        <input id="aciklama" name="aciklama" type="text" class="fiori-input" value="{{ form_data.aciklama or '' }}" placeholder="SWIFT referansı, banka dekont notu vb.">
+      </div>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('finans.hareketler_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">Kaydet ve İşle</button>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,222 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Müşteri Kartları' if sadece_musteri else 'Cari Kartları' }}{% endblock %}
+{% block current_app_label %}{{ 'Müşteri Kartları' if sadece_musteri else 'Cari Kartları' }}{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  {% if sadece_musteri %}
+    <a href="{{ url_for('launchpad.hub_view', hub_kodu='pazarlama-satis') }}">Pazarlama &amp; Satış</a>
+    <span class="fiori-breadcrumb-sep">/</span>
+    <span>Müşteri Kartları</span>
+  {% else %}
+    <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+    <span class="fiori-breadcrumb-sep">/</span>
+    <span>Cari Kartları</span>
+  {% endif %}
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ 'Müşteri Kartları' if sadece_musteri else 'Cari Kartları' }}</h1>
+    <p class="fiori-page-subtitle">
+      {% if sadece_musteri %}
+        Pazarlama &amp; Satış portföyü — yalnızca MÜŞTERİ rolündeki cariler listelenir.
+      {% else %}
+        Müşteri, üretici, tedarikçi ve diğer cari kartlarını çoklu rol desteğiyle yönetin.
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a
+      href="{{ url_for('master_data.cariler_export', format='excel', q=filters.q or None, cari_tipi=filters.cari_tipi or None, para_birimi=filters.para_birimi or None, ulke_kodu=filters.ulke_kodu or None, durum=filters.durum or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+      title="Aktif filtrelerle Excel (.xlsx) indir"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('master_data.cariler_export', format='pdf', q=filters.q or None, cari_tipi=filters.cari_tipi or None, para_birimi=filters.para_birimi or None, ulke_kodu=filters.ulke_kodu or None, durum=filters.durum or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+      title="Aktif filtrelerle PDF (.pdf) indir"
+    >PDF İndir</a>
+    {% if can_write('master_data') %}
+      {% if sadece_musteri %}
+        <a href="{{ url_for('master_data.cari_create', sadece_musteri='1') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Müşteri Kartı</a>
+      {% else %}
+        <a href="{{ url_for('master_data.cari_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Cari Kartı</a>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<!-- Fiori Filter Bar -->
+{% set has_active_filters = filters.q or (filters.cari_tipi and not sadece_musteri) or filters.para_birimi or filters.ulke_kodu or filters.durum %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('master_data.cariler_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    {% if sadece_musteri %}
+      <input type="hidden" name="sadece_musteri" value="1">
+    {% endif %}
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Kod, ünvan, vergi no, şehir...">
+    </div>
+
+    {% if not sadece_musteri %}
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_tip">Cari Rolü</label>
+      <select id="f_tip" name="cari_tipi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for rol in cari_rolleri %}
+          <option value="{{ rol }}" {% if filters.cari_tipi == rol %}selected{% endif %}>{{ rol }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_pb">Para Birimi</label>
+      <select id="f_pb" name="para_birimi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for pb in para_birimleri %}
+          <option value="{{ pb }}" {% if filters.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_ulke">Ülke</label>
+      <select id="f_ulke" name="ulke_kodu" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for u in ulkeler %}
+          <option value="{{ u.iso_kod }}" {% if filters.ulke_kodu == u.iso_kod %}selected{% endif %}>{{ u.ad_tr }} ({{ u.iso_kod }})</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        <option value="aktif" {% if filters.durum == 'aktif' %}selected{% endif %}>Aktif</option>
+        <option value="pasif" {% if filters.durum == 'pasif' %}selected{% endif %}>Pasif</option>
+      </select>
+    </div>
+
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('master_data.cariler_list', sadece_musteri='1' if sadece_musteri else None) }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Fiori List Report Table -->
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Cariler <span class="fiori-count-badge">{{ cariler|length }}</span>
+    </h2>
+  </div>
+
+  {% if cariler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Ünvan</th>
+            <th>Cari Rolleri</th>
+            <th>Vergi Dairesi / No</th>
+            <th>Ülke / Şehir</th>
+            <th>Para Birimi</th>
+            <th class="num">Aktif Firma Bakiyesi</th>
+            <th>İletişim</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for cari in cariler %}
+            <tr>
+              <td>
+                <a href="{{ url_for('cari.cari_detail', cari_id=cari.id) }}" class="primary-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ cari.unvan }}</a>
+                <div class="cell-sub cell-sub--code">{{ cari.cari_kodu }}</div>
+              </td>
+              <td>
+                <div class="fiori-badge-list">
+                  {% for rol in cari.roller %}
+                    <span class="fiori-status {{ 'fiori-status--critical' if rol == 'ÜRETİCİ' else ('fiori-status--info' if rol == 'MÜŞTERİ' else 'fiori-status--neutral') }}">
+                      {{ rol }}
+                    </span>
+                  {% endfor %}
+                </div>
+              </td>
+              <td class="muted-cell">
+                {% if cari.vergi_dairesi or cari.vergi_no %}
+                  {{ cari.vergi_dairesi or '-' }} / {{ cari.vergi_no or '-' }}
+                {% else %}
+                  -
+                {% endif %}
+              </td>
+              <td class="muted-cell">
+                {% if cari.ulke_kodu %}
+                  <span class="fiori-status {{ 'fiori-status--neutral' if cari.ulke_kodu == 'TR' else 'fiori-status--info' }}" style="padding:1px 5px; font-size:0.7rem; margin-right:4px;">{{ cari.ulke_kodu }}</span>
+                {% endif %}
+                {{ cari.ulke }}{% if cari.sehir %} / {{ cari.sehir }}{% endif %}
+              </td>
+              <td><span class="currency-badge">{{ cari.para_birimi }}</span></td>
+              <td class="num">
+                {% set cb_list = bakiyeler_map.get(cari.id, []) %}
+                {% if cb_list %}
+                  {% for cb in cb_list %}
+                    <div style="white-space:nowrap;">
+                      <strong>{{ cb.bakiye_mutlak|tr_money(cb.para_birimi) }}</strong>
+                      {% if cb.bakiye_yonu == 'BORÇLU' %}
+                        <span class="fiori-status fiori-status--negative" style="margin-left:4px; padding:1px 6px; font-size:0.7rem;">BORÇLU</span>
+                      {% elif cb.bakiye_yonu == 'ALACAKLI' %}
+                        <span class="fiori-status fiori-status--positive" style="margin-left:4px; padding:1px 6px; font-size:0.7rem;">ALACAKLI</span>
+                      {% else %}
+                        <span class="fiori-status fiori-status--neutral" style="margin-left:4px; padding:1px 6px; font-size:0.7rem;">0</span>
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                {% else %}
+                  <span class="muted-cell">0,00 {{ cari.para_birimi }}</span>
+                {% endif %}
+              </td>
+              <td class="muted-cell">
+                {% if cari.telefon %}{{ cari.telefon }}{% endif %}
+                {% if cari.telefon and cari.eposta %}<br>{% endif %}
+                {% if cari.eposta %}{{ cari.eposta }}{% endif %}
+                {% if not cari.telefon and not cari.eposta %}-{% endif %}
+              </td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if cari.aktif else 'fiori-status--negative' }}">
+                  {{ 'Aktif' if cari.aktif else 'Pasif' }}
+                </span>
+              </td>
+              <td class="actions-col" style="white-space:nowrap;">
+                <a href="{{ url_for('cari.cari_detail', cari_id=cari.id) }}" class="fiori-btn fiori-btn--emphasized fiori-btn--sm">Detay</a>
+                <a href="{{ url_for('cari.cari_ekstre', cari_id=cari.id) }}" class="fiori-btn fiori-btn--sm">Ekstre</a>
+                {% if can_write('master_data') %}
+                  <a href="{{ url_for('master_data.cari_edit', cari_id=cari.id) }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Düzenle</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kayıtlı cari bulunamadı</p>
+      <p class="fiori-empty-desc">Filtre kriterlerinize uyan bir cari kartı yok veya henüz ilk cari kartı oluşturulmadı.</p>
+      {% if can_write('master_data') %}
+        <a href="{{ url_for('master_data.cari_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Cari Kartı Ekle</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

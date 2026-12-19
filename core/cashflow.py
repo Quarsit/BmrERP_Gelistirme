@@ -1,0 +1,795 @@
+"""Nakit Akışı & Vade Projeksiyonu (Salt-Okunur Dinamik Hesaplama Servisi).
+
+Modüller arası cross-module import yasağına uygun olarak tüm ortak tabloları
+`core.database.Base.metadata.tables` ve `core.models` üzerinden salt-okunur sorgular.
+Tüm parasal hesaplamalar kesin `Decimal` (ROUND_HALF_UP, 2 ondalık) ile yapılır.
+"""
+
+from __future__ import annotations
+
+import calendar
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from core.accounting import get_invoices_paid_map
+from core.database import Base
+from core.models import (
+    MONEY_QUANT,
+    PARA_BIRIMLERI,
+    CariHareketleri,
+    Cariler,
+    CekSenetler,
+    KasaBanka,
+)
+from core.reklamasyon import get_konsinye_blocked_amounts_by_invoice
+from core.utils import format_tr_date
+
+OPEN_CEK_DURUMLARI: tuple[str, ...] = ("PORTFOYDE", "TAHSILDE_BANKADA")
+CONFIRMED_ORDER_DURUMLARI: tuple[str, ...] = (
+    "ONAYLANDI",
+    "ÜRETİMDE",
+    "SEVKİYATA HAZIR",
+    "KISMİ SEVK",
+)
+HORIZON_OPTIONS: tuple[tuple[str, str, int | None], ...] = (
+    ("30", "30 Gün", 30),
+    ("60", "60 Gün", 60),
+    ("90", "90 Gün", 90),
+    ("ozel", "Özel Aralık", None),
+)
+VIEW_MODES: tuple[str, ...] = ("gunluk", "haftalik", "takvim")
+
+TR_MONTH_NAMES: tuple[str, ...] = (
+    "",
+    "Ocak",
+    "Şubat",
+    "Mart",
+    "Nisan",
+    "Mayıs",
+    "Haziran",
+    "Temmuz",
+    "Ağustos",
+    "Eylül",
+    "Ekim",
+    "Kasım",
+    "Aralık",
+)
+TR_WEEKDAYS_SHORT: tuple[str, ...] = ("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")
+
+
+def _q2(val: Any) -> Decimal:
+    if val is None:
+        return Decimal("0.00")
+    if isinstance(val, Decimal):
+        return val.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return Decimal(str(val)).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+
+@dataclass(slots=True)
+class CashflowItem:
+    """Projeksiyon takvimine giren tek bir tahsilat veya ödeme kalemi."""
+
+    vade_tarihi: date
+    yon: str  # "GIRIS" | "CIKIS"
+    kaynak_turu: str  # "SATIS_FATURASI" | "ALINAN_CEK_SENET" | "SIPARIS" | "GELEN_FATURA" | "VERILEN_CEK_SENET"
+    kaynak_etiketi: str
+    belge_id: int
+    belge_no: str
+    cari_id: int | None
+    cari_unvan: str
+    para_birimi: str
+    tutar: Decimal
+    detay_url: str
+    durum: str
+    aciklama: str = ""
+    vadesi_gecmis: bool = False
+
+
+def resolve_horizon_dates(
+    *,
+    ufuk: str = "30",
+    baslangic_str: str = "",
+    bitis_str: str = "",
+    today: date | None = None,
+) -> tuple[str, date, date]:
+    """Zaman ufku parametresinden (ufuk_kodu, baslangic, bitis) üçlüsünü çözer."""
+    ref_today = today or date.today()
+    clean_ufuk = (ufuk or "30").strip().lower()
+
+    if clean_ufuk == "ozel":
+        start_d = ref_today
+        end_d = ref_today + timedelta(days=30)
+        if baslangic_str:
+            try:
+                start_d = date.fromisoformat(baslangic_str.strip())
+            except ValueError:
+                start_d = ref_today
+        if bitis_str:
+            try:
+                end_d = date.fromisoformat(bitis_str.strip())
+            except ValueError:
+                end_d = start_d + timedelta(days=30)
+        if end_d < start_d:
+            end_d = start_d
+        return "ozel", start_d, end_d
+
+    days_map = {"30": 30, "60": 60, "90": 90}
+    if clean_ufuk not in days_map:
+        clean_ufuk = "30"
+    start_d = ref_today
+    end_d = ref_today + timedelta(days=days_map[clean_ufuk])
+    return clean_ufuk, start_d, end_d
+
+
+def _load_opening_balances(
+    session: Session,
+    *,
+    firma_id: int | None,
+) -> tuple[dict[str, Decimal], dict[str, Decimal], list[dict[str, Any]]]:
+    """Aktif KasaBanka hesaplarının döviz bazlı güncel bakiye ve KMH limit toplamlarını döndürür."""
+    balances: dict[str, Decimal] = {pb: Decimal("0.00") for pb in PARA_BIRIMLERI}
+    kmh_limits: dict[str, Decimal] = {pb: Decimal("0.00") for pb in PARA_BIRIMLERI}
+
+    stmt = select(KasaBanka).where(KasaBanka.aktif.is_(True))
+    if firma_id is not None:
+        stmt = stmt.where(KasaBanka.firma_id == firma_id)
+    stmt = stmt.order_by(KasaBanka.para_birimi.asc(), KasaBanka.hesap_adi.asc())
+
+    accounts: list[dict[str, Any]] = []
+    for kb in session.scalars(stmt).all():
+        pb = (kb.para_birimi or "TRY").upper()
+        if pb not in balances:
+            balances[pb] = Decimal("0.00")
+            kmh_limits[pb] = Decimal("0.00")
+        bak = _q2(kb.guncel_bakiye)
+        kmh = _q2(kb.kmh_limiti) if kb.hesap_tipi == "Banka" else Decimal("0.00")
+        balances[pb] = _q2(balances[pb] + bak)
+        kmh_limits[pb] = _q2(kmh_limits[pb] + kmh)
+        accounts.append(
+            {
+                "id": kb.id,
+                "hesap_kodu": kb.hesap_kodu,
+                "hesap_adi": kb.hesap_adi,
+                "hesap_tipi": kb.hesap_tipi,
+                "para_birimi": pb,
+                "guncel_bakiye": bak,
+                "kmh_limiti": kmh,
+                "kullanilabilir_limit": _q2(bak + kmh),
+            }
+        )
+    return balances, kmh_limits, accounts
+
+
+def _collect_open_sales_invoices(
+    session: Session,
+    *,
+    firma_id: int | None,
+) -> list[CashflowItem]:
+    """Açık (ONAYLANDI ve kalan tutarı > 0) satış faturalarını tahsilat girişi olarak toplar."""
+    ftr_tbl = Base.metadata.tables.get("faturalar")
+    cari_tbl = Base.metadata.tables.get("cariler")
+    if ftr_tbl is None:
+        return []
+
+    conds = [ftr_tbl.c.durum == "ONAYLANDI"]
+    if firma_id is not None:
+        conds.append(ftr_tbl.c.firma_id == firma_id)
+
+    cols = [
+        ftr_tbl.c.id,
+        ftr_tbl.c.fatura_no,
+        ftr_tbl.c.cari_id,
+        ftr_tbl.c.fatura_tarihi,
+        ftr_tbl.c.vade_tarihi,
+        ftr_tbl.c.para_birimi,
+        ftr_tbl.c.genel_toplam,
+        ftr_tbl.c.fatura_tipi,
+    ]
+    j = ftr_tbl
+    if cari_tbl is not None:
+        j = j.outerjoin(cari_tbl, ftr_tbl.c.cari_id == cari_tbl.c.id)
+        cols.append(cari_tbl.c.unvan.label("cari_unvan"))
+
+    rows = session.execute(select(*cols).select_from(j).where(*conds)).mappings().all()
+    if not rows:
+        return []
+
+    fatura_ids = [int(r["id"]) for r in rows]
+    paid_map = get_invoices_paid_map(session, fatura_ids)
+    konsinye_map = get_konsinye_blocked_amounts_by_invoice(session, fatura_ids)
+    items: list[CashflowItem] = []
+    for r in rows:
+        fid = int(r["id"])
+        toplam = _q2(r["genel_toplam"])
+        odenen = _q2(paid_map.get(fid, Decimal("0.00")))
+        konsinye_bloke = _q2(konsinye_map.get(fid, Decimal("0.00")))
+        kalan = _q2(toplam - odenen - konsinye_bloke)
+        if kalan <= Decimal("0.00"):
+            continue
+        vade = r["vade_tarihi"] or r["fatura_tarihi"]
+        if vade is None:
+            continue
+        pb = (r["para_birimi"] or "USD").upper()
+        aciklama = f"Fatura Toplamı: {toplam} {pb}"
+        if odenen > Decimal("0.00"):
+            aciklama += f" (Tahsil/Alacak: {odenen} {pb})"
+        if konsinye_bloke > Decimal("0.00"):
+            aciklama += f" (Konsinye Hariç: {konsinye_bloke} {pb})"
+        items.append(
+            CashflowItem(
+                vade_tarihi=vade,
+                yon="GIRIS",
+                kaynak_turu="SATIS_FATURASI",
+                kaynak_etiketi="Satış Faturası",
+                belge_id=fid,
+                belge_no=str(r["fatura_no"] or f"FTR-{fid}"),
+                cari_id=int(r["cari_id"]) if r["cari_id"] is not None else None,
+                cari_unvan=str(r.get("cari_unvan") or "-"),
+                para_birimi=pb,
+                tutar=kalan,
+                detay_url=f"/fatura/{fid}",
+                durum="ONAYLANDI",
+                aciklama=aciklama,
+            )
+        )
+    return items
+
+
+def _collect_open_gelen_faturalar(
+    session: Session,
+    *,
+    firma_id: int | None,
+) -> list[CashflowItem]:
+    """Açık (ONAYLANDI, henüz ödenmemiş) gelen faturaları beklenen çıkış olarak toplar."""
+    gf_tbl = Base.metadata.tables.get("gelen_faturalar")
+    cari_tbl = Base.metadata.tables.get("cariler")
+    if gf_tbl is None:
+        return []
+
+    conds = [gf_tbl.c.durum == "ONAYLANDI"]
+    if firma_id is not None:
+        conds.append(gf_tbl.c.firma_id == firma_id)
+
+    cols = [
+        gf_tbl.c.id,
+        gf_tbl.c.fatura_no,
+        gf_tbl.c.cari_id,
+        gf_tbl.c.fatura_tarihi,
+        gf_tbl.c.vade_tarihi,
+        gf_tbl.c.para_birimi,
+        gf_tbl.c.genel_toplam,
+        gf_tbl.c.gider_tipi,
+    ]
+    j = gf_tbl
+    if cari_tbl is not None:
+        j = j.outerjoin(cari_tbl, gf_tbl.c.cari_id == cari_tbl.c.id)
+        cols.append(cari_tbl.c.unvan.label("cari_unvan"))
+
+    rows = session.execute(select(*cols).select_from(j).where(*conds)).mappings().all()
+    items: list[CashflowItem] = []
+    for r in rows:
+        fid = int(r["id"])
+        tutar = _q2(r["genel_toplam"])
+        if tutar <= Decimal("0.00"):
+            continue
+        vade = r["vade_tarihi"] or r["fatura_tarihi"]
+        if vade is None:
+            continue
+        pb = (r["para_birimi"] or "TRY").upper()
+        items.append(
+            CashflowItem(
+                vade_tarihi=vade,
+                yon="CIKIS",
+                kaynak_turu="GELEN_FATURA",
+                kaynak_etiketi="Gelen Fatura",
+                belge_id=fid,
+                belge_no=str(r["fatura_no"] or f"GF-{fid}"),
+                cari_id=int(r["cari_id"]) if r["cari_id"] is not None else None,
+                cari_unvan=str(r.get("cari_unvan") or "-"),
+                para_birimi=pb,
+                tutar=tutar,
+                detay_url=f"/gelen-faturalar/{fid}",
+                durum="ONAYLANDI",
+                aciklama=str(r.get("gider_tipi") or ""),
+            )
+        )
+    return items
+
+
+def _collect_open_cek_senetler(
+    session: Session,
+    *,
+    firma_id: int | None,
+) -> list[CashflowItem]:
+    """Portföyde veya bankada tahsilde olan alınan (giriş) ve verilen (çıkış) çek/senetleri toplar."""
+    stmt = (
+        select(CekSenetler, Cariler.unvan.label("cari_unvan"))
+        .outerjoin(Cariler, CekSenetler.kesideci_cari_id == Cariler.id)
+        .where(CekSenetler.durum.in_(OPEN_CEK_DURUMLARI))
+    )
+    if firma_id is not None:
+        stmt = stmt.where(CekSenetler.firma_id == firma_id)
+
+    items: list[CashflowItem] = []
+    for cek, cari_unvan in session.execute(stmt).all():
+        tutar = _q2(cek.tutar)
+        if tutar <= Decimal("0.00") or cek.vade_tarihi is None:
+            continue
+        is_inflow = (cek.yon or "").upper() == "ALINAN"
+        tur_lbl = "Çek" if (cek.evrak_turu or "CEK").upper() == "CEK" else "Senet"
+        kaynak_etiketi = f"Alınan {tur_lbl}" if is_inflow else f"Verilen {tur_lbl}"
+        items.append(
+            CashflowItem(
+                vade_tarihi=cek.vade_tarihi,
+                yon="GIRIS" if is_inflow else "CIKIS",
+                kaynak_turu="ALINAN_CEK_SENET" if is_inflow else "VERILEN_CEK_SENET",
+                kaynak_etiketi=kaynak_etiketi,
+                belge_id=cek.id,
+                belge_no=cek.portfoy_no or cek.belge_no or f"CS-{cek.id}",
+                cari_id=cek.kesideci_cari_id,
+                cari_unvan=str(cari_unvan or "-"),
+                para_birimi=(cek.para_birimi or "TRY").upper(),
+                tutar=tutar,
+                detay_url=f"/ceksenet/{cek.id}",
+                durum=cek.durum_etiketi,
+                aciklama=f"Evrak No: {cek.belge_no}" + (f" • {cek.banka_adi}" if cek.banka_adi else ""),
+            )
+        )
+    return items
+
+
+def _collect_confirmed_orders(
+    session: Session,
+    *,
+    firma_id: int | None,
+) -> list[CashflowItem]:
+    """Kesinleşmiş açık sipariş/proforma beklenen kalan bakiyelerini (opsiyonel giriş) toplar.
+
+    Çifte sayımı önlemek için siparişe bağlı onaylı satış faturaları ve bağlı cari avans
+    tahsilatları sipariş toplamından düşülür.
+    """
+    sip_tbl = Base.metadata.tables.get("siparisler")
+    cari_tbl = Base.metadata.tables.get("cariler")
+    ftr_tbl = Base.metadata.tables.get("faturalar")
+    if sip_tbl is None:
+        return []
+
+    conds = [sip_tbl.c.durum.in_(CONFIRMED_ORDER_DURUMLARI)]
+    if firma_id is not None:
+        conds.append(sip_tbl.c.firma_id == firma_id)
+
+    cols = [
+        sip_tbl.c.id,
+        sip_tbl.c.siparis_no,
+        sip_tbl.c.belge_tipi,
+        sip_tbl.c.durum,
+        sip_tbl.c.cari_id,
+        sip_tbl.c.siparis_tarihi,
+        sip_tbl.c.tahmini_sevk_tarihi,
+        sip_tbl.c.gecerlilik_tarihi,
+        sip_tbl.c.para_birimi,
+        sip_tbl.c.genel_toplam,
+        sip_tbl.c.cari_borc_tutari,
+    ]
+    j = sip_tbl
+    if cari_tbl is not None:
+        j = j.outerjoin(cari_tbl, sip_tbl.c.cari_id == cari_tbl.c.id)
+        cols.append(cari_tbl.c.unvan.label("cari_unvan"))
+
+    rows = session.execute(select(*cols).select_from(j).where(*conds)).mappings().all()
+    if not rows:
+        return []
+
+    sip_ids = [int(r["id"]) for r in rows]
+
+    # Bağlı onaylı fatura toplamları (çifte sayımı önle)
+    invoiced_map: dict[int, Decimal] = {}
+    if ftr_tbl is not None:
+        inv_rows = session.execute(
+            select(
+                ftr_tbl.c.siparis_id,
+                func.coalesce(func.sum(ftr_tbl.c.genel_toplam), Decimal("0.00")),
+            )
+            .where(
+                ftr_tbl.c.siparis_id.in_(sip_ids),
+                ftr_tbl.c.durum == "ONAYLANDI",
+            )
+            .group_by(ftr_tbl.c.siparis_id)
+        ).all()
+        for sid, total in inv_rows:
+            if sid is not None:
+                invoiced_map[int(sid)] = _q2(total)
+
+    # Siparişe bağlı avans / ön tahsilat toplamları (faturaya bağlı olmayanlar)
+    advance_map: dict[int, Decimal] = {}
+    adv_rows = session.execute(
+        select(
+            CariHareketleri.bagli_siparis_id,
+            func.coalesce(func.sum(CariHareketleri.alacak), Decimal("0.00")),
+        )
+        .where(
+            CariHareketleri.bagli_siparis_id.in_(sip_ids),
+            CariHareketleri.bagli_fatura_id.is_(None),
+            CariHareketleri.aktif.is_(True),
+            CariHareketleri.alacak > Decimal("0.00"),
+        )
+        .group_by(CariHareketleri.bagli_siparis_id)
+    ).all()
+    for sid, total in adv_rows:
+        if sid is not None:
+            advance_map[int(sid)] = _q2(total)
+
+    items: list[CashflowItem] = []
+    for r in rows:
+        sid = int(r["id"])
+        baz = _q2(r["cari_borc_tutari"])
+        if baz <= Decimal("0.00"):
+            baz = _q2(r["genel_toplam"])
+        deducted = _q2(invoiced_map.get(sid, Decimal("0.00")) + advance_map.get(sid, Decimal("0.00")))
+        kalan = _q2(baz - deducted)
+        if kalan <= Decimal("0.00"):
+            continue
+        vade = r["tahmini_sevk_tarihi"] or r["gecerlilik_tarihi"] or r["siparis_tarihi"]
+        if vade is None:
+            continue
+        pb = (r["para_birimi"] or "USD").upper()
+        belge_tipi = str(r.get("belge_tipi") or "SİPARİŞ")
+        items.append(
+            CashflowItem(
+                vade_tarihi=vade,
+                yon="GIRIS",
+                kaynak_turu="SIPARIS",
+                kaynak_etiketi="Sipariş / Proforma",
+                belge_id=sid,
+                belge_no=str(r["siparis_no"] or f"SIP-{sid}"),
+                cari_id=int(r["cari_id"]) if r["cari_id"] is not None else None,
+                cari_unvan=str(r.get("cari_unvan") or "-"),
+                para_birimi=pb,
+                tutar=kalan,
+                detay_url=f"/siparis/{sid}",
+                durum=str(r.get("durum") or "ONAYLANDI"),
+                aciklama=f"{belge_tipi} • Kalan beklenen bakiye",
+            )
+        )
+    return items
+
+
+def _build_calendar_months(
+    start_d: date,
+    end_d: date,
+    daily_map: dict[date, dict[str, Any]],
+    today: date,
+) -> list[dict[str, Any]]:
+    """Seçili tarih aralığını kapsayan aylar için 7 sütunlu (Pzt–Paz) takvim verisi üretir."""
+    months: list[dict[str, Any]] = []
+    cur_y, cur_m = start_d.year, start_d.month
+    end_ym = (end_d.year, end_d.month)
+    cal = calendar.Calendar(firstweekday=0)
+
+    while (cur_y, cur_m) <= end_ym:
+        weeks: list[list[dict[str, Any]]] = []
+        for week in cal.monthdatescalendar(cur_y, cur_m):
+            week_cells: list[dict[str, Any]] = []
+            for d in week:
+                in_month = d.month == cur_m
+                in_range = start_d <= d <= end_d
+                day_info = daily_map.get(d) if in_range else None
+                week_cells.append(
+                    {
+                        "date": d,
+                        "day": d.day,
+                        "in_month": in_month,
+                        "in_range": in_range,
+                        "is_today": d == today,
+                        "has_items": day_info is not None,
+                        "eksi_uyari": bool(day_info["eksi_uyari"]) if day_info else False,
+                        "giris": day_info["giris"] if day_info else {},
+                        "cikis": day_info["cikis"] if day_info else {},
+                        "kumulatif": day_info["kumulatif"] if day_info else {},
+                        "kalemler": day_info["kalemler"] if day_info else [],
+                    }
+                )
+            weeks.append(week_cells)
+        months.append(
+            {
+                "year": cur_y,
+                "month": cur_m,
+                "label": f"{TR_MONTH_NAMES[cur_m]} {cur_y}",
+                "weeks": weeks,
+            }
+        )
+        if cur_m == 12:
+            cur_y += 1
+            cur_m = 1
+        else:
+            cur_m += 1
+        # Aşırı geniş özel aralıklarda (ör. 24+ ay) takvim render'ını sınırla
+        if len(months) >= 12:
+            break
+    return months
+
+
+def build_cashflow_projection(
+    session: Session,
+    *,
+    firma_id: int | None,
+    ufuk: str = "30",
+    baslangic_str: str = "",
+    bitis_str: str = "",
+    para_birimi: str = "",
+    siparis_dahil: bool = False,
+    gorunum: str = "gunluk",
+    today: date | None = None,
+) -> dict[str, Any]:
+    """Nakit Akışı & Vade Projeksiyonu verisini salt-okunur ve kesin Decimal olarak hesaplar."""
+    ref_today = today or date.today()
+    resolved_ufuk, start_d, end_d = resolve_horizon_dates(
+        ufuk=ufuk,
+        baslangic_str=baslangic_str,
+        bitis_str=bitis_str,
+        today=ref_today,
+    )
+    selected_pb = (para_birimi or "").strip().upper()
+    if selected_pb not in PARA_BIRIMLERI:
+        selected_pb = ""
+    active_currencies: tuple[str, ...] = (selected_pb,) if selected_pb else PARA_BIRIMLERI
+
+    resolved_view = (gorunum or "gunluk").strip().lower()
+    if resolved_view not in VIEW_MODES:
+        resolved_view = "gunluk"
+
+    opening_all, kmh_all, accounts = _load_opening_balances(session, firma_id=firma_id)
+    if selected_pb:
+        accounts = [a for a in accounts if a["para_birimi"] == selected_pb]
+
+    all_items: list[CashflowItem] = []
+    all_items.extend(_collect_open_sales_invoices(session, firma_id=firma_id))
+    all_items.extend(_collect_open_cek_senetler(session, firma_id=firma_id))
+    all_items.extend(_collect_open_gelen_faturalar(session, firma_id=firma_id))
+    if siparis_dahil:
+        all_items.extend(_collect_confirmed_orders(session, firma_id=firma_id))
+
+    if selected_pb:
+        all_items = [it for it in all_items if it.para_birimi == selected_pb]
+
+    # Dönem içi ve vadesi geçmiş ayrımı
+    overdue_items: list[CashflowItem] = []
+    period_items: list[CashflowItem] = []
+    for it in all_items:
+        if it.vade_tarihi < start_d:
+            it.vadesi_gecmis = True
+            overdue_items.append(it)
+        elif start_d <= it.vade_tarihi <= end_d:
+            it.vadesi_gecmis = it.vade_tarihi < ref_today
+            period_items.append(it)
+
+    overdue_items.sort(key=lambda x: (x.vade_tarihi, 0 if x.yon == "GIRIS" else 1, x.belge_no))
+    period_items.sort(key=lambda x: (x.vade_tarihi, 0 if x.yon == "GIRIS" else 1, x.belge_no))
+
+    # Vadesi geçmiş özetleri
+    overdue_giris: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+    overdue_cikis: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+    for it in overdue_items:
+        if it.para_birimi not in overdue_giris:
+            continue
+        if it.yon == "GIRIS":
+            overdue_giris[it.para_birimi] = _q2(overdue_giris[it.para_birimi] + it.tutar)
+        else:
+            overdue_cikis[it.para_birimi] = _q2(overdue_cikis[it.para_birimi] + it.tutar)
+
+    # Günlük gruplama ve yürüyen bakiye (running balance) hesabı
+    items_by_date: dict[date, list[CashflowItem]] = defaultdict(list)
+    for it in period_items:
+        items_by_date[it.vade_tarihi].append(it)
+
+    running: dict[str, Decimal] = {
+        pb: _q2(opening_all.get(pb, Decimal("0.00"))) for pb in active_currencies
+    }
+    period_giris: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+    period_cikis: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+    min_balance: dict[str, Decimal] = {pb: running[pb] for pb in active_currencies}
+    first_negative_date: dict[str, date | None] = {pb: None for pb in active_currencies}
+    negative_days_by_pb: dict[str, int] = {pb: 0 for pb in active_currencies}
+
+    daily_rows: list[dict[str, Any]] = []
+    daily_map: dict[date, dict[str, Any]] = {}
+    negative_days_list: list[dict[str, Any]] = []
+
+    for day_date in sorted(items_by_date.keys()):
+        day_items = items_by_date[day_date]
+        day_giris: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+        day_cikis: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+
+        for it in day_items:
+            pb = it.para_birimi
+            if pb not in day_giris:
+                continue
+            if it.yon == "GIRIS":
+                day_giris[pb] = _q2(day_giris[pb] + it.tutar)
+                period_giris[pb] = _q2(period_giris[pb] + it.tutar)
+            else:
+                day_cikis[pb] = _q2(day_cikis[pb] + it.tutar)
+                period_cikis[pb] = _q2(period_cikis[pb] + it.tutar)
+
+        day_net: dict[str, Decimal] = {}
+        day_kumulatif: dict[str, Decimal] = {}
+        eksi_pbs: list[str] = []
+
+        for pb in active_currencies:
+            net_v = _q2(day_giris[pb] - day_cikis[pb])
+            day_net[pb] = net_v
+            running[pb] = _q2(running[pb] + net_v)
+            day_kumulatif[pb] = running[pb]
+            if running[pb] < min_balance[pb]:
+                min_balance[pb] = running[pb]
+            if running[pb] < Decimal("0.00"):
+                eksi_pbs.append(pb)
+                negative_days_by_pb[pb] += 1
+                if first_negative_date[pb] is None:
+                    first_negative_date[pb] = day_date
+
+        day_entry = {
+            "tarih": day_date,
+            "tarih_str": format_tr_date(day_date),
+            "gun_adi": TR_WEEKDAYS_SHORT[day_date.weekday()],
+            "kalemler": day_items,
+            "giris": day_giris,
+            "cikis": day_cikis,
+            "net": day_net,
+            "kumulatif": day_kumulatif,
+            "eksi_uyari": bool(eksi_pbs),
+            "eksi_pbs": eksi_pbs,
+        }
+        daily_rows.append(day_entry)
+        daily_map[day_date] = day_entry
+        if eksi_pbs:
+            negative_days_list.append(
+                {
+                    "tarih": day_date,
+                    "tarih_str": format_tr_date(day_date),
+                    "eksi_pbs": eksi_pbs,
+                    "bakiyeler": {pb: day_kumulatif[pb] for pb in eksi_pbs},
+                }
+            )
+
+    # Haftalık özet (Pazartesi–Pazar)
+    weekly_map: dict[date, list[dict[str, Any]]] = defaultdict(list)
+    for drow in daily_rows:
+        d = drow["tarih"]
+        week_start = d - timedelta(days=d.weekday())
+        weekly_map[week_start].append(drow)
+
+    weekly_rows: list[dict[str, Any]] = []
+    for w_start in sorted(weekly_map.keys()):
+        w_days = weekly_map[w_start]
+        w_end = w_start + timedelta(days=6)
+        w_giris: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+        w_cikis: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+        w_net: dict[str, Decimal] = {pb: Decimal("0.00") for pb in active_currencies}
+        w_items: list[CashflowItem] = []
+        w_eksi_pbs: set[str] = set()
+        for drow in w_days:
+            w_items.extend(drow["kalemler"])
+            for pb in active_currencies:
+                w_giris[pb] = _q2(w_giris[pb] + drow["giris"][pb])
+                w_cikis[pb] = _q2(w_cikis[pb] + drow["cikis"][pb])
+                w_net[pb] = _q2(w_net[pb] + drow["net"][pb])
+            w_eksi_pbs.update(drow["eksi_pbs"])
+        last_day_kum = w_days[-1]["kumulatif"]
+        iso_year, iso_week, _ = w_start.isocalendar()
+        weekly_rows.append(
+            {
+                "hafta_no": f"{iso_year}-H{iso_week:02d}",
+                "baslangic": w_start,
+                "bitis": w_end,
+                "aralik_str": f"{format_tr_date(w_start)} – {format_tr_date(w_end)}",
+                "kalemler": w_items,
+                "item_count": len(w_items),
+                "giris": w_giris,
+                "cikis": w_cikis,
+                "net": w_net,
+                "kumulatif": last_day_kum,
+                "eksi_uyari": bool(w_eksi_pbs),
+                "eksi_pbs": sorted(w_eksi_pbs),
+            }
+        )
+
+    # Döviz bazlı KPI özet sözlüğü
+    currency_summary: list[dict[str, Any]] = []
+    for pb in active_currencies:
+        bas = _q2(opening_all.get(pb, Decimal("0.00")))
+        gir = period_giris[pb]
+        cik = period_cikis[pb]
+        net_deg = _q2(gir - cik)
+        proj = _q2(bas + net_deg)
+        currency_summary.append(
+            {
+                "para_birimi": pb,
+                "baslangic": bas,
+                "kmh_limiti": _q2(kmh_all.get(pb, Decimal("0.00"))),
+                "giris": gir,
+                "cikis": cik,
+                "net_degisim": net_deg,
+                "projeksiyon": proj,
+                "min_bakiye": min_balance[pb],
+                "eksi_gun_sayisi": negative_days_by_pb[pb],
+                "ilk_eksi_tarih": first_negative_date[pb],
+                "eksi_uyari": proj < Decimal("0.00") or negative_days_by_pb[pb] > 0,
+            }
+        )
+
+    # Düz satır listesi (Excel dışa aktarma ve tekil belge inceleme için yürüyen bakiyeli)
+    flat_rows: list[dict[str, Any]] = []
+    item_running: dict[str, Decimal] = {
+        pb: _q2(opening_all.get(pb, Decimal("0.00"))) for pb in active_currencies
+    }
+    for it in period_items:
+        pb = it.para_birimi
+        delta = it.tutar if it.yon == "GIRIS" else -it.tutar
+        if pb in item_running:
+            item_running[pb] = _q2(item_running[pb] + delta)
+            kum_val = item_running[pb]
+        else:
+            kum_val = delta
+        flat_rows.append(
+            {
+                "item": it,
+                "giris": it.tutar if it.yon == "GIRIS" else Decimal("0.00"),
+                "cikis": it.tutar if it.yon == "CIKIS" else Decimal("0.00"),
+                "kumulatif": kum_val,
+                "eksi_uyari": kum_val < Decimal("0.00"),
+            }
+        )
+
+    calendar_months = _build_calendar_months(start_d, end_d, daily_map, ref_today)
+
+    return {
+        "today": ref_today,
+        "ufuk": resolved_ufuk,
+        "baslangic": start_d,
+        "bitis": end_d,
+        "para_birimi": selected_pb,
+        "active_currencies": active_currencies,
+        "siparis_dahil": bool(siparis_dahil),
+        "gorunum": resolved_view,
+        "accounts": accounts,
+        "opening_balances": {pb: _q2(opening_all.get(pb, Decimal("0.00"))) for pb in active_currencies},
+        "period_giris": period_giris,
+        "period_cikis": period_cikis,
+        "currency_summary": currency_summary,
+        "daily_rows": daily_rows,
+        "weekly_rows": weekly_rows,
+        "flat_rows": flat_rows,
+        "period_items": period_items,
+        "overdue_items": overdue_items,
+        "overdue_giris": overdue_giris,
+        "overdue_cikis": overdue_cikis,
+        "negative_days": negative_days_list,
+        "has_negative_warning": bool(negative_days_list)
+        or any(cs["projeksiyon"] < Decimal("0.00") for cs in currency_summary),
+        "calendar_months": calendar_months,
+        "weekdays_short": TR_WEEKDAYS_SHORT,
+    }
+
+
+def count_upcoming_cashflow_items(
+    session: Session,
+    *,
+    firma_id: int | None,
+    days: int = 30,
+    today: date | None = None,
+) -> int:
+    """Hub kart sayacı için önümüzdeki N gün içinde vadesi gelen açık nakit akışı kalemi sayısını döndürür."""
+    ref_today = today or date.today()
+    end_d = ref_today + timedelta(days=days)
+    items: list[CashflowItem] = []
+    items.extend(_collect_open_sales_invoices(session, firma_id=firma_id))
+    items.extend(_collect_open_cek_senetler(session, firma_id=firma_id))
+    items.extend(_collect_open_gelen_faturalar(session, firma_id=firma_id))
+    return sum(1 for it in items if ref_today <= it.vade_tarihi <= end_d)

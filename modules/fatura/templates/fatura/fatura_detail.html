@@ -1,0 +1,173 @@
+{% extends 'base.html' %}
+
+{% block title %}Fatura {{ fatura.fatura_no }}{% endblock %}
+{% block current_app_label %}Satış Faturaları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('fatura.faturalar_list') }}">Satış Faturaları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ fatura.fatura_no }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+      <h1 class="fiori-page-title">{{ fatura.fatura_no }}</h1>
+      {% if fatura.durum == 'ONAYLANDI' %}
+        <span class="fiori-status fiori-status--positive">Onaylandı (Cariye İşlendi)</span>
+      {% elif fatura.durum == 'İPTAL' %}
+        <span class="fiori-status fiori-status--negative">İptal</span>
+      {% else %}
+        <span class="fiori-status fiori-status--neutral">Taslak</span>
+      {% endif %}
+      <span class="fiori-status fiori-status--info">{{ fatura.fatura_tipi_etiketi }}</span>
+    </div>
+    <p class="fiori-page-subtitle">
+      {{ fatura.cari.unvan if fatura.cari else '-' }}
+      &bull; Fatura Tarihi: {{ fatura.fatura_tarihi|tr_date }}
+      {% if sevkiyat %} &bull; Sevkiyat: <a href="{{ url_for('sevkiyat.sevkiyat_detail', sevkiyat_id=sevkiyat.id) }}">{{ sevkiyat.sevkiyat_no }}</a>{% endif %}
+      {% if siparis %} &bull; Sipariş: <a href="{{ url_for('siparis.siparis_detail', siparis_id=siparis.id) }}">{{ siparis.siparis_no }}</a>{% endif %}
+    </p>
+  </div>
+
+  <div class="fiori-page-actions" style="flex-wrap:wrap;">
+    {% if fatura.durum == 'TASLAK' and can_write('finans') %}
+      <a href="{{ url_for('fatura.fatura_edit', fatura_id=fatura.id) }}" class="fiori-btn">Düzenle</a>
+      <form method="post" action="{{ url_for('fatura.fatura_approve', fatura_id=fatura.id) }}" style="display:inline;" onsubmit="return confirm('Faturayı onaylamak istediğinizden emin misiniz? Müşteri cari hesabına borç kaydı işlenecektir.');">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Faturayı Onayla (Cariye İşle)</button>
+      </form>
+    {% endif %}
+    {% if fatura.durum == 'ONAYLANDI' and kalan_tutar > 0 and can_write('finans') %}
+      <a href="{{ url_for('finans.hareket_create', islem_turu='TAHSILAT', cari_id=fatura.cari_id, fatura_id=fatura.id) }}" class="fiori-btn fiori-btn--emphasized">+ Tahsilat Kaydet</a>
+    {% endif %}
+    <a href="{{ url_for('fatura.fatura_print', fatura_id=fatura.id, lang='tr') }}" target="_blank" class="fiori-btn">Yazdır (TR)</a>
+    <a href="{{ url_for('fatura.fatura_print', fatura_id=fatura.id, lang='en') }}" target="_blank" class="fiori-btn">Commercial Invoice (EN)</a>
+    {% set _fatura_mail = build_doc_email_template('fatura', cari=fatura.cari, doc_no=fatura.fatura_no, firma_unvan=active_firma.unvan if active_firma else 'MermerERP') %}
+    <button
+      type="button"
+      class="fiori-btn js-open-doc-email-modal"
+      data-endpoint="{{ url_for('eposta.api_send_fatura_email', fatura_id=fatura.id) }}"
+      data-default-to="{{ fatura.cari.eposta if fatura.cari and fatura.cari.eposta else '' }}"
+      data-default-lang="{{ _fatura_mail.lang }}"
+      data-default-subject="{{ _fatura_mail.subject }}"
+      data-default-body="{{ _fatura_mail.body }}"
+      data-attachment-label="{{ _fatura_mail.attachment_label }}"
+    >E-Posta Gönder</button>
+    <a href="{{ url_for('fatura.faturalar_list') }}" class="fiori-btn">&larr; Liste</a>
+  </div>
+</div>
+
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">Fatura &amp; Finans Özeti</h2>
+  <div class="lot-summary-grid">
+    <div class="lot-metric">
+      <span class="lot-metric-label">Ara Toplam</span>
+      <span class="lot-metric-val">{{ fatura.ara_toplam|tr_money(fatura.para_birimi) }}</span>
+      <span class="lot-metric-sub">Kur: {{ fatura.kur|tr_rate }}</span>
+    </div>
+    <div class="lot-metric">
+      <span class="lot-metric-label">KDV (%{{ fatura.kdv_orani|tr_num(0) }})</span>
+      <span class="lot-metric-val">{{ fatura.kdv_tutari|tr_money(fatura.para_birimi) }}</span>
+      <span class="lot-metric-sub">{{ 'İhracat İstisnası' if fatura.fatura_tipi == 'SATIS_IHRACAT' else 'Yurt İçi KDV' }}</span>
+    </div>
+    <div class="lot-metric lot-metric--highlight">
+      <span class="lot-metric-label">Genel Toplam</span>
+      <span class="lot-metric-val" style="color: var(--fiori-brand);">{{ fatura.genel_toplam|tr_money(fatura.para_birimi) }}</span>
+      <span class="lot-metric-sub">{% if fatura.vade_tarihi %}Vade: {{ fatura.vade_tarihi|tr_date }}{% else %}Vade belirtilmedi{% endif %}</span>
+    </div>
+    <div class="lot-metric">
+      <span class="lot-metric-label">Ödenen / Kalan Bakiye</span>
+      <span class="lot-metric-val" style="color:{{ 'var(--fiori-pos-text)' if kalan_tutar == 0 and fatura.durum == 'ONAYLANDI' else 'var(--fiori-crit-text)' }};">
+        {{ kalan_tutar|tr_money(fatura.para_birimi) }}
+      </span>
+      <span class="lot-metric-sub">Ödenen: {{ odenen_tutar|tr_money(fatura.para_birimi) }}{% if fatura.cari_hareket_id %} &bull; CH #{{ fatura.cari_hareket_id }}{% endif %}</span>
+    </div>
+  </div>
+  {% if fatura.aciklama %}
+    <div class="fiori-callout" style="margin-top:0.65rem; margin-bottom:0;">
+      <strong>Açıklama:</strong> {{ fatura.aciklama }}
+    </div>
+  {% endif %}
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Fatura Kalemleri <span class="fiori-count-badge">{{ fatura.kalemler|length }}</span></h2>
+  </div>
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Stok Kodu</th>
+          <th>Açıklama</th>
+          <th class="num">Miktar</th>
+          <th>Birim</th>
+          <th class="num">Birim Fiyat</th>
+          <th class="num">Satır Tutarı</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for k in fatura.kalemler %}
+          <tr>
+            <td class="muted-cell">{{ k.sira_no }}</td>
+            <td class="code-cell">{{ k.stok_kodu or '-' }}</td>
+            <td class="primary-cell">{{ k.aciklama }}</td>
+            <td class="num">{{ k.miktar|tr_num(3) }}</td>
+            <td>{{ k.birim }}</td>
+            <td class="num">{{ k.birim_fiyat|tr_num(2) }}</td>
+            <td class="num primary-cell">{{ k.satir_tutari|tr_money(fatura.para_birimi) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="6" class="num">Ara Toplam</td>
+          <td class="num">{{ fatura.ara_toplam|tr_money(fatura.para_birimi) }}</td>
+        </tr>
+        {% if fatura.kdv_tutari and fatura.kdv_tutari > 0 %}
+          <tr>
+            <td colspan="6" class="num">KDV (%{{ fatura.kdv_orani|tr_num(0) }})</td>
+            <td class="num">{{ fatura.kdv_tutari|tr_money(fatura.para_birimi) }}</td>
+          </tr>
+        {% endif %}
+        {% if reklamasyon_indirim_satirlari_tr %}
+          {% for dr in reklamasyon_indirim_satirlari_tr %}
+            <tr style="background:#fff5f5; color:#b42318;">
+              <td colspan="6" class="num" style="font-weight:600;">
+                <a href="{{ url_for('reklamasyon.reklamasyon_detail', reklamasyon_id=dr.reklamasyon_id) }}" style="color:#b42318; text-decoration:underline;">
+                  {{ dr.label }}
+                </a>
+              </td>
+              <td class="num" style="font-weight:700;">-{{ dr.tutar|tr_money(fatura.para_birimi) }}</td>
+            </tr>
+          {% endfor %}
+        {% endif %}
+        <tr>
+          <td colspan="6" class="num"><strong>Genel Toplam</strong></td>
+          <td class="num"><strong>{{ fatura.genel_toplam|tr_money(fatura.para_birimi) }}</strong></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</section>
+
+{% if fatura.durum != 'İPTAL' and can_write('finans') %}
+  <section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+    <h2 class="fiori-section-heading" style="color:var(--fiori-neg-text);">Faturayı İptal Et</h2>
+    <form method="post" action="{{ url_for('fatura.fatura_cancel', fatura_id=fatura.id) }}" style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap;">
+      <div class="fiori-field" style="flex:1 1 320px;">
+        <label class="fiori-label" for="ftr_iptal_gerekce">İptal Gerekçesi <span class="req">*</span></label>
+        <input id="ftr_iptal_gerekce" name="gerekce" type="text" class="fiori-input" minlength="5" required placeholder="Örn: Hatalı fiyat/miktar veya müşteri mutabakat düzeltmesi...">
+      </div>
+      <button type="submit" class="fiori-btn fiori-btn--danger">Faturayı İptal Et</button>
+    </form>
+  </section>
+{% endif %}
+{% include 'partials/_doc_email_modal.html' %}
+{% endblock %}

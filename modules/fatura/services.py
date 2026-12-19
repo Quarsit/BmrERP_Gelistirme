@@ -1,0 +1,1157 @@
+"""Faz 4A — Satış Faturası iş kuralları (sevkiyat/sipariş entegrasyonu + cari borç işleme + iptal)."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+
+from sqlalchemy import desc, or_, select
+from sqlalchemy.orm import Session, joinedload
+
+from core.accounting import cancel_cari_hareket, create_cari_hareket
+from core.audit import log_audit
+from core.auth import get_active_firma_id
+from core.database import safe_commit
+from core.inventory import (
+    get_lots_by_ids,
+    get_order_detail_for_shipment,
+    get_order_snapshot,
+    get_shipment_detail_for_invoice,
+    list_invoiceable_shipments,
+    list_shippable_orders_for_company,
+    search_sellable_stock_lots_with_facets,
+    update_lot_status_and_record_movement,
+)
+from core.models import (
+    MONEY_QUANT,
+    PARA_BIRIMLERI,
+    RATE_QUANT,
+    CariHareketleri,
+    Cariler,
+    Depolar,
+    Firmalar,
+    KasaBanka,
+    KdvOranlari,
+    TasCinsleri,
+    YuzeyIslemleri,
+)
+from core.params import normalize_gtip_input, normalize_port_input
+from core.reklamasyon import (
+    build_mahsup_display_rows,
+    list_mahsuplar_for_target,
+    parse_mahsup_selections_from_form,
+    release_target_reklamasyon_mahsuplari,
+    sync_target_reklamasyon_mahsuplari,
+)
+from core.tcmb import get_usd_conversion_rate
+from core.utils import code_upper, code_upper_opt, is_checked, parse_decimal, tr_upper, tr_upper_opt
+from modules.fatura.models import (
+    FATURA_DURUM_KODLARI,
+    FATURA_TIPI_KODLARI,
+    FaturaKalemleri,
+    Faturalar,
+)
+
+QTY_QUANT = Decimal("0.001")
+
+
+def generate_next_fatura_no(
+    session: Session,
+    *,
+    firma_id: int,
+    fatura_tarihi: date | None = None,
+) -> str:
+    """Şirket kısaltmalı ve tarih bazlı fatura no üretir ({KISA}-FTR-{YY}{MM}{DD}{NN})."""
+    firma = session.get(Firmalar, firma_id)
+    kisa = firma.resolved_kisa_kod if firma is not None else "MRM"
+    dt = fatura_tarihi or date.today()
+    prefix = f"{kisa}-FTR-{dt.strftime('%y%m%d')}"
+
+    existing = session.scalars(
+        select(Faturalar.fatura_no).where(Faturalar.fatura_no.like(f"{prefix}%"))
+    ).all()
+    max_seq = 0
+    for code in existing:
+        tail = (code or "")[len(prefix) :]
+        if tail.isdigit():
+            max_seq = max(max_seq, int(tail))
+    return f"{prefix}{max_seq + 1:02d}"
+
+
+def list_faturalar(
+    session: Session,
+    *,
+    q: str = "",
+    durum: str = "",
+    fatura_tipi: str = "",
+    para_birimi: str = "",
+    baslangic: str = "",
+    bitis: str = "",
+    firma_id: int | None = None,
+) -> list[Faturalar]:
+    stmt = (
+        select(Faturalar)
+        .join(Cariler, Faturalar.cari_id == Cariler.id)
+        .options(
+            joinedload(Faturalar.cari),
+            joinedload(Faturalar.olusturan),
+            joinedload(Faturalar.kalemler),
+        )
+    )
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    if resolved_firma is not None:
+        stmt = stmt.where(Faturalar.firma_id == resolved_firma)
+
+    if q:
+        q_clean = q.strip()
+        like_raw = f"%{q_clean}%"
+        like_up = f"%{tr_upper(q_clean)}%"
+        stmt = stmt.where(
+            or_(
+                Faturalar.fatura_no.ilike(like_raw),
+                Faturalar.aciklama.ilike(like_up),
+                Cariler.unvan.ilike(like_up),
+                Cariler.cari_kodu.ilike(like_raw),
+            )
+        )
+    if durum and durum in FATURA_DURUM_KODLARI:
+        stmt = stmt.where(Faturalar.durum == durum)
+    if fatura_tipi and fatura_tipi.upper() in FATURA_TIPI_KODLARI:
+        stmt = stmt.where(Faturalar.fatura_tipi == fatura_tipi.upper())
+    if para_birimi and para_birimi.upper() in PARA_BIRIMLERI:
+        stmt = stmt.where(Faturalar.para_birimi == para_birimi.upper())
+    if baslangic:
+        try:
+            stmt = stmt.where(Faturalar.fatura_tarihi >= date.fromisoformat(baslangic))
+        except ValueError:
+            pass
+    if bitis:
+        try:
+            stmt = stmt.where(Faturalar.fatura_tarihi <= date.fromisoformat(bitis))
+        except ValueError:
+            pass
+
+    stmt = stmt.order_by(desc(Faturalar.fatura_tarihi), desc(Faturalar.id))
+    return list(session.scalars(stmt).unique().all())
+
+
+def get_fatura_kpi_summary(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+) -> dict[str, Any]:
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(Faturalar)
+    if resolved_firma is not None:
+        stmt = stmt.where(Faturalar.firma_id == resolved_firma)
+    all_rows = list(session.scalars(stmt).all())
+
+    taslak = sum(1 for r in all_rows if r.durum == "TASLAK")
+    onayli = sum(1 for r in all_rows if r.durum == "ONAYLANDI")
+    totals_by_pb: dict[str, Decimal] = {}
+    for r in all_rows:
+        if r.durum == "ONAYLANDI":
+            pb = (r.para_birimi or "USD").upper()
+            totals_by_pb[pb] = (
+                totals_by_pb.get(pb, Decimal("0.00")) + Decimal(r.genel_toplam or Decimal("0.00"))
+            ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+    return {
+        "toplam_count": len(all_rows),
+        "taslak_count": taslak,
+        "onayli_count": onayli,
+        "totals_by_pb": totals_by_pb,
+    }
+
+
+def list_active_kdv_oranlari(session: Session) -> list[KdvOranlari]:
+    return list(
+        session.scalars(
+            select(KdvOranlari)
+            .where(KdvOranlari.aktif.is_(True))
+            .order_by(KdvOranlari.sira_no.asc(), KdvOranlari.oran.desc())
+        ).all()
+    )
+
+
+def list_customer_cariler(session: Session) -> list[Cariler]:
+    return list(
+        session.scalars(
+            select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+        ).all()
+    )
+
+
+def list_invoice_sources(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    return (
+        list_invoiceable_shipments(session, resolved_firma),
+        list_shippable_orders_for_company(session, resolved_firma),
+    )
+
+
+def list_stock_picker_filters(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+) -> tuple[list[TasCinsleri], list[YuzeyIslemleri], list[Depolar]]:
+    """Çoklu stok seçici modalı için aktif taş cinsleri, yüzey işlemleri ve firma depolarını döndürür."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    tas_cinsleri = list(
+        session.scalars(
+            select(TasCinsleri).where(TasCinsleri.aktif.is_(True)).order_by(TasCinsleri.ad.asc())
+        ).all()
+    )
+    yuzeyler = list(
+        session.scalars(
+            select(YuzeyIslemleri)
+            .where(YuzeyIslemleri.aktif.is_(True))
+            .order_by(YuzeyIslemleri.ad.asc())
+        ).all()
+    )
+    depo_stmt = select(Depolar).where(Depolar.aktif.is_(True)).order_by(Depolar.depo_adi.asc())
+    if resolved_firma is not None:
+        depo_stmt = depo_stmt.where(Depolar.firma_id == resolved_firma)
+    depolar = list(session.scalars(depo_stmt).all())
+    return tas_cinsleri, yuzeyler, depolar
+
+
+def search_sellable_lots_with_facets(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+    kategori: str = "",
+    tas_cinsi_id: str = "",
+    yuzey_islemi_id: str = "",
+    depo_id: str = "",
+    q: str = "",
+    cari_id: int | None = None,
+    siparis_id: int | None = None,
+    include_lot_ids: set[int] | None = None,
+    limit: int = 300,
+) -> dict[str, Any]:
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    return search_sellable_stock_lots_with_facets(
+        session,
+        firma_id=resolved_firma,
+        kategori=kategori,
+        tas_cinsi_id=tas_cinsi_id,
+        yuzey_islemi_id=yuzey_islemi_id,
+        depo_id=depo_id,
+        q=q,
+        cari_id=cari_id,
+        siparis_id=siparis_id,
+        include_lot_ids=include_lot_ids,
+        limit=limit,
+    )
+
+
+def create_sales_invoice(
+    session: Session,
+    form: dict[str, Any],
+    *,
+    lines: list[dict[str, Any]],
+    firma_id: int | None = None,
+    user_id: int | None = None,
+) -> tuple[Faturalar | None, list[str]]:
+    """Yeni taslak satış faturası oluşturur (ihracatta otomatik %0 KDV, yurt içinde seçilen KDV)."""
+    errors: list[str] = []
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    if resolved_firma is None:
+        return None, ["Aktif firma bağlamı bulunamadı."]
+
+    fatura_tipi = code_upper(form.get("fatura_tipi") or "SATIS_IHRACAT")
+    if fatura_tipi not in FATURA_TIPI_KODLARI:
+        errors.append("Geçerli bir fatura tipi seçiniz (SATIS_IHRACAT veya SATIS_YURTICI).")
+
+    raw_cari_id = str(form.get("cari_id") or "").strip()
+    cari = session.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
+    if cari is None:
+        errors.append("Geçerli bir müşteri carisi seçiniz.")
+
+    fatura_tarihi = date.today()
+    raw_tarih = str(form.get("fatura_tarihi") or "").strip()
+    if raw_tarih:
+        try:
+            fatura_tarihi = date.fromisoformat(raw_tarih)
+        except ValueError:
+            errors.append("Geçersiz fatura tarihi formatı.")
+
+    vade_tarihi: date | None = None
+    raw_vade = str(form.get("vade_tarihi") or "").strip()
+    if raw_vade:
+        try:
+            vade_tarihi = date.fromisoformat(raw_vade)
+        except ValueError:
+            errors.append("Geçersiz vade tarihi formatı.")
+
+    para_birimi = code_upper(form.get("para_birimi") or "USD")
+    if para_birimi not in PARA_BIRIMLERI:
+        errors.append("Geçerli bir para birimi seçiniz (USD, EUR, TRY).")
+
+    kur = Decimal("1.0000")
+    raw_kur = str(form.get("kur") or "").strip()
+    if raw_kur:
+        try:
+            kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
+            if kur <= Decimal("0.0000"):
+                errors.append("Döviz kuru sıfırdan büyük olmalıdır.")
+        except ValueError as exc:
+            errors.append(f"Döviz Kuru: {exc}")
+    elif para_birimi != "TRY":
+        kur, _ = get_usd_conversion_rate(session, fatura_tarihi, "TRY")
+
+    # İhracat faturalarında KDV otomatik %0
+    if fatura_tipi == "SATIS_IHRACAT":
+        kdv_orani = Decimal("0.00")
+    else:
+        raw_kdv = str(form.get("kdv_orani") if form.get("kdv_orani") is not None else "20").strip()
+        try:
+            kdv_orani = parse_decimal(raw_kdv or "0", decimals=2, allow_negative=False)
+            if kdv_orani < Decimal("0.00") or kdv_orani > Decimal("100.00"):
+                errors.append("KDV oranı %0 ile %100 arasında olmalıdır.")
+        except ValueError as exc:
+            errors.append(f"KDV Oranı: {exc}")
+            kdv_orani = Decimal("0.00")
+
+    siparis_id = int(form["siparis_id"]) if str(form.get("siparis_id") or "").isdigit() else None
+    sevkiyat_id = int(form["sevkiyat_id"]) if str(form.get("sevkiyat_id") or "").isdigit() else None
+
+    parsed_lines: list[dict[str, Any]] = []
+    seen_lot_ids: set[int] = set()
+    for idx, ln in enumerate(lines or [], start=1):
+        aciklama = str(ln.get("aciklama") or "").strip()
+        if not aciklama:
+            continue
+        try:
+            miktar = parse_decimal(ln.get("miktar"), decimals=3, allow_negative=False)
+            birim_fiyat = parse_decimal(ln.get("birim_fiyat"), decimals=4, allow_negative=False)
+            if miktar <= Decimal("0.000"):
+                raise ValueError("Miktar sıfırdan büyük olmalıdır.")
+            satir_tutari = (miktar * birim_fiyat).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+            raw_lot_id = str(ln.get("stok_lot_id") or "").strip()
+            stok_lot_id = int(raw_lot_id) if raw_lot_id.isdigit() else None
+            if stok_lot_id is not None:
+                if stok_lot_id in seen_lot_ids:
+                    raise ValueError("Aynı stok lotu aynı faturaya birden fazla kez eklenemez.")
+                seen_lot_ids.add(stok_lot_id)
+            parsed_lines.append(
+                {
+                    "sira_no": len(parsed_lines) + 1,
+                    "stok_lot_id": stok_lot_id,
+                    "stok_kodu": code_upper_opt(ln.get("stok_kodu")),
+                    "aciklama": aciklama[:240],
+                    "miktar": miktar,
+                    "birim": code_upper(ln.get("birim") or "M2")[:16],
+                    "birim_fiyat": birim_fiyat,
+                    "satir_tutari": satir_tutari,
+                }
+            )
+        except (ValueError, TypeError) as exc:
+            errors.append(f"Fatura Satırı #{idx}: {exc}")
+
+    if seen_lot_ids and sevkiyat_id is None:
+        lot_map = get_lots_by_ids(session, seen_lot_ids)
+        for lid in sorted(seen_lot_ids):
+            linfo = lot_map.get(lid)
+            if linfo is None:
+                errors.append(f"Seçilen stok lotu (ID: {lid}) bulunamadı.")
+            elif linfo.get("firma_id") is not None and linfo.get("firma_id") != resolved_firma:
+                errors.append(f"Stok lotu ({linfo.get('display_code')}) aktif firmaya ait değil.")
+            elif linfo.get("durum") in ("Sevk Edildi", "Tükendi (Kesildi)"):
+                errors.append(
+                    f"Stok lotu ({linfo.get('display_code')}) '{linfo.get('durum')}' durumunda olduğu için faturalanamaz."
+                )
+
+    if not parsed_lines:
+        errors.append("Faturada en az bir geçerli satır kalemi bulunmalıdır.")
+
+    if errors or cari is None:
+        return None, errors
+
+    ara_toplam = sum(
+        (ln["satir_tutari"] for ln in parsed_lines),
+        Decimal("0.00"),
+    ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    kdv_tutari = (ara_toplam * kdv_orani / Decimal("100")).quantize(
+        MONEY_QUANT, rounding=ROUND_HALF_UP
+    )
+    genel_toplam = (ara_toplam + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+    fatura_no = code_upper_opt(form.get("fatura_no")) or generate_next_fatura_no(
+        session,
+        firma_id=resolved_firma,
+        fatura_tarihi=fatura_tarihi,
+    )
+
+    banka_hesap_id: int | None = None
+    raw_banka_id = str(form.get("banka_hesap_id") or "").strip()
+    if raw_banka_id:
+        if raw_banka_id.isdigit():
+            banka_obj = session.get(KasaBanka, int(raw_banka_id))
+            if (
+                banka_obj is None
+                or banka_obj.hesap_tipi != "Banka"
+                or (banka_obj.firma_id is not None and banka_obj.firma_id != resolved_firma)
+            ):
+                return None, ["Seçilen banka hesabı aktif firmada geçerli bir banka hesabı değil."]
+            banka_hesap_id = banka_obj.id
+        else:
+            return None, ["Geçersiz banka hesabı seçimi."]
+
+    kur_farkina_tabi = (
+        False
+        if fatura_tipi == "KUR_FARKI"
+        else (
+            is_checked(form.get("kur_farkina_tabi"))
+            if ("kur_farkina_tabi" in form or "kur_farkina_tabi_present" in form)
+            else True
+        )
+    )
+
+    fatura = Faturalar(
+        firma_id=resolved_firma,
+        fatura_no=fatura_no[:40],
+        fatura_tipi=fatura_tipi,
+        cari_id=cari.id,
+        siparis_id=siparis_id,
+        sevkiyat_id=sevkiyat_id,
+        banka_hesap_id=banka_hesap_id,
+        fatura_tarihi=fatura_tarihi,
+        vade_tarihi=vade_tarihi,
+        para_birimi=para_birimi,
+        kur=kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP),
+        ara_toplam=ara_toplam,
+        kdv_orani=kdv_orani.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+        kdv_tutari=kdv_tutari,
+        yukleme_limani=normalize_port_input(session, form.get("yukleme_limani")),
+        varis_limani=normalize_port_input(session, form.get("varis_limani")),
+        gtip_kodu=normalize_gtip_input(form.get("gtip_kodu")),
+        genel_toplam=genel_toplam,
+        durum="TASLAK",
+        kur_farkina_tabi=kur_farkina_tabi,
+        kur_farki_islendi=(fatura_tipi == "KUR_FARKI"),
+        aciklama=tr_upper_opt(form.get("aciklama")),
+        olusturan_id=user_id,
+    )
+    for ln in parsed_lines:
+        fatura.kalemler.append(FaturaKalemleri(**ln))
+
+    session.add(fatura)
+    session.flush()
+
+    try:
+        mahsup_selections = parse_mahsup_selections_from_form(form)
+    except ValueError as exc:
+        session.rollback()
+        return None, [f"Reklamasyon Mahsubu: {exc}"]
+
+    if mahsup_selections:
+        applied_discount, mahsup_errors = sync_target_reklamasyon_mahsuplari(
+            session,
+            firma_id=resolved_firma,
+            hedef_tip="FATURA",
+            hedef_id=fatura.id,
+            hedef_no=fatura.fatura_no,
+            cari_id=fatura.cari_id,
+            para_birimi=fatura.para_birimi,
+            tarih=fatura.fatura_tarihi,
+            selections=mahsup_selections,
+            max_applicable_total=genel_toplam,
+            user_id=user_id,
+        )
+        if mahsup_errors:
+            session.rollback()
+            return None, mahsup_errors
+        fatura.reklamasyon_indirim_tutari = applied_discount
+        fatura.genel_toplam = max(
+            Decimal("0.00"),
+            (genel_toplam - applied_discount).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+        )
+        session.flush()
+
+    log_audit(
+        session,
+        modul="FATURA",
+        islem_turu="OLUSTURMA",
+        belge_kodu=fatura.fatura_no,
+        gerekce=f"{fatura.fatura_tipi_etiketi} taslağı oluşturuldu ({cari.unvan})",
+        sonraki={
+            "fatura_no": fatura.fatura_no,
+            "fatura_tipi": fatura.fatura_tipi,
+            "cari": cari.unvan,
+            "ara_toplam": fatura.ara_toplam,
+            "kdv_tutari": fatura.kdv_tutari,
+            "genel_toplam": fatura.genel_toplam,
+            "para_birimi": fatura.para_birimi,
+            "durum": fatura.durum,
+        },
+        firma_id=resolved_firma,
+    )
+
+    ok, err = safe_commit(
+        session,
+        duplicate_message=f"'{fatura.fatura_no}' fatura numarası zaten kayıtlı.",
+    )
+    if not ok:
+        return None, [err or "Satış faturası kaydedilemedi."]
+    return fatura, []
+
+
+def update_sales_invoice(
+    session: Session,
+    fatura: Faturalar,
+    form: dict[str, Any],
+    *,
+    lines: list[dict[str, Any]],
+) -> tuple[Faturalar | None, list[str]]:
+    """TASLAK durumundaki satış faturasını günceller."""
+    if fatura.durum != "TASLAK":
+        return None, ["Yalnızca 'TASLAK' durumundaki satış faturaları düzenlenebilir."]
+
+    errors: list[str] = []
+    resolved_firma = fatura.firma_id
+
+    fatura_tipi = code_upper(form.get("fatura_tipi") or fatura.fatura_tipi)
+    if fatura_tipi not in FATURA_TIPI_KODLARI:
+        errors.append("Geçerli bir fatura tipi seçiniz (SATIS_IHRACAT veya SATIS_YURTICI).")
+
+    raw_cari_id = str(form.get("cari_id") or "").strip()
+    cari = session.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
+    if cari is None:
+        errors.append("Geçerli bir müşteri carisi seçiniz.")
+
+    fatura_tarihi = fatura.fatura_tarihi
+    raw_tarih = str(form.get("fatura_tarihi") or "").strip()
+    if raw_tarih:
+        try:
+            fatura_tarihi = date.fromisoformat(raw_tarih)
+        except ValueError:
+            errors.append("Geçersiz fatura tarihi formatı.")
+
+    vade_tarihi: date | None = None
+    raw_vade = str(form.get("vade_tarihi") or "").strip()
+    if raw_vade:
+        try:
+            vade_tarihi = date.fromisoformat(raw_vade)
+        except ValueError:
+            errors.append("Geçersiz vade tarihi formatı.")
+
+    para_birimi = code_upper(form.get("para_birimi") or fatura.para_birimi)
+    if para_birimi not in PARA_BIRIMLERI:
+        errors.append("Geçerli bir para birimi seçiniz (USD, EUR, TRY).")
+
+    kur = Decimal("1.0000")
+    raw_kur = str(form.get("kur") or "").strip()
+    if raw_kur:
+        try:
+            kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
+            if kur <= Decimal("0.0000"):
+                errors.append("Döviz kuru sıfırdan büyük olmalıdır.")
+        except ValueError as exc:
+            errors.append(f"Döviz Kuru: {exc}")
+    elif para_birimi != "TRY":
+        kur, _ = get_usd_conversion_rate(session, fatura_tarihi, "TRY")
+
+    if fatura_tipi == "SATIS_IHRACAT":
+        kdv_orani = Decimal("0.00")
+    else:
+        raw_kdv = str(form.get("kdv_orani") if form.get("kdv_orani") is not None else "20").strip()
+        try:
+            kdv_orani = parse_decimal(raw_kdv or "0", decimals=2, allow_negative=False)
+            if kdv_orani < Decimal("0.00") or kdv_orani > Decimal("100.00"):
+                errors.append("KDV oranı %0 ile %100 arasında olmalıdır.")
+        except ValueError as exc:
+            errors.append(f"KDV Oranı: {exc}")
+            kdv_orani = Decimal("0.00")
+
+    siparis_id = int(form["siparis_id"]) if str(form.get("siparis_id") or "").isdigit() else None
+    sevkiyat_id = int(form["sevkiyat_id"]) if str(form.get("sevkiyat_id") or "").isdigit() else None
+
+    parsed_lines: list[dict[str, Any]] = []
+    seen_lot_ids: set[int] = set()
+    for idx, ln in enumerate(lines or [], start=1):
+        aciklama = str(ln.get("aciklama") or "").strip()
+        if not aciklama:
+            continue
+        try:
+            miktar = parse_decimal(ln.get("miktar"), decimals=3, allow_negative=False)
+            birim_fiyat = parse_decimal(ln.get("birim_fiyat"), decimals=4, allow_negative=False)
+            if miktar <= Decimal("0.000"):
+                raise ValueError("Miktar sıfırdan büyük olmalıdır.")
+            satir_tutari = (miktar * birim_fiyat).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+            raw_lot_id = str(ln.get("stok_lot_id") or "").strip()
+            stok_lot_id = int(raw_lot_id) if raw_lot_id.isdigit() else None
+            if stok_lot_id is not None:
+                if stok_lot_id in seen_lot_ids:
+                    raise ValueError("Aynı stok lotu aynı faturaya birden fazla kez eklenemez.")
+                seen_lot_ids.add(stok_lot_id)
+            parsed_lines.append(
+                {
+                    "sira_no": len(parsed_lines) + 1,
+                    "stok_lot_id": stok_lot_id,
+                    "stok_kodu": code_upper_opt(ln.get("stok_kodu")),
+                    "aciklama": aciklama[:240],
+                    "miktar": miktar,
+                    "birim": code_upper(ln.get("birim") or "M2")[:16],
+                    "birim_fiyat": birim_fiyat,
+                    "satir_tutari": satir_tutari,
+                }
+            )
+        except (ValueError, TypeError) as exc:
+            errors.append(f"Fatura Satırı #{idx}: {exc}")
+
+    if not parsed_lines:
+        errors.append("Faturada en az bir geçerli satır kalemi bulunmalıdır.")
+
+    if seen_lot_ids and sevkiyat_id is None:
+        lot_map = get_lots_by_ids(session, seen_lot_ids)
+        for lid in sorted(seen_lot_ids):
+            linfo = lot_map.get(lid)
+            if linfo is None:
+                errors.append(f"Seçilen stok lotu (ID: {lid}) bulunamadı.")
+            elif linfo.get("firma_id") is not None and linfo.get("firma_id") != resolved_firma:
+                errors.append(f"Stok lotu ({linfo.get('display_code')}) aktif firmaya ait değil.")
+            elif linfo.get("durum") in ("Sevk Edildi", "Tükendi (Kesildi)"):
+                errors.append(
+                    f"Stok lotu ({linfo.get('display_code')}) '{linfo.get('durum')}' durumunda olduğu için faturalanamaz."
+                )
+
+    if errors or cari is None:
+        return None, errors
+
+    ara_toplam = sum(
+        (ln["satir_tutari"] for ln in parsed_lines),
+        Decimal("0.00"),
+    ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    kdv_tutari = (ara_toplam * kdv_orani / Decimal("100")).quantize(
+        MONEY_QUANT, rounding=ROUND_HALF_UP
+    )
+    genel_toplam = (ara_toplam + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+    fatura_no = code_upper_opt(form.get("fatura_no")) or fatura.fatura_no
+    prev_total = fatura.genel_toplam
+
+    banka_hesap_id: int | None = None
+    raw_banka_id = str(form.get("banka_hesap_id") or "").strip()
+    if raw_banka_id:
+        if raw_banka_id.isdigit():
+            banka_obj = session.get(KasaBanka, int(raw_banka_id))
+            if (
+                banka_obj is None
+                or banka_obj.hesap_tipi != "Banka"
+                or (banka_obj.firma_id is not None and banka_obj.firma_id != resolved_firma)
+            ):
+                return None, ["Seçilen banka hesabı aktif firmada geçerli bir banka hesabı değil."]
+            banka_hesap_id = banka_obj.id
+        else:
+            return None, ["Geçersiz banka hesabı seçimi."]
+
+    fatura.fatura_no = fatura_no[:40]
+    fatura.fatura_tipi = fatura_tipi
+    fatura.cari_id = cari.id
+    fatura.siparis_id = siparis_id
+    fatura.sevkiyat_id = sevkiyat_id
+    fatura.banka_hesap_id = banka_hesap_id
+    fatura.fatura_tarihi = fatura_tarihi
+    fatura.vade_tarihi = vade_tarihi
+    fatura.para_birimi = para_birimi
+    fatura.kur = kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+    fatura.ara_toplam = ara_toplam
+    fatura.kdv_orani = kdv_orani.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    fatura.kdv_tutari = kdv_tutari
+    fatura.genel_toplam = genel_toplam
+    if fatura_tipi == "KUR_FARKI":
+        fatura.kur_farkina_tabi = False
+    elif "kur_farkina_tabi" in form or "kur_farkina_tabi_present" in form:
+        fatura.kur_farkina_tabi = is_checked(form.get("kur_farkina_tabi"))
+    fatura.aciklama = tr_upper_opt(form.get("aciklama"))
+    if "yukleme_limani" in form:
+        fatura.yukleme_limani = normalize_port_input(session, form.get("yukleme_limani"))
+    if "varis_limani" in form:
+        fatura.varis_limani = normalize_port_input(session, form.get("varis_limani"))
+    if "gtip_kodu" in form:
+        fatura.gtip_kodu = normalize_gtip_input(form.get("gtip_kodu"))
+
+    fatura.kalemler.clear()
+    session.flush()
+    for ln in parsed_lines:
+        fatura.kalemler.append(FaturaKalemleri(**ln))
+    session.flush()
+
+    try:
+        mahsup_selections = parse_mahsup_selections_from_form(form)
+    except ValueError as exc:
+        session.rollback()
+        return None, [f"Reklamasyon Mahsubu: {exc}"]
+
+    applied_discount, mahsup_errors = sync_target_reklamasyon_mahsuplari(
+        session,
+        firma_id=resolved_firma,
+        hedef_tip="FATURA",
+        hedef_id=fatura.id,
+        hedef_no=fatura.fatura_no,
+        cari_id=fatura.cari_id,
+        para_birimi=fatura.para_birimi,
+        tarih=fatura.fatura_tarihi,
+        selections=mahsup_selections,
+        max_applicable_total=genel_toplam,
+    )
+    if mahsup_errors:
+        session.rollback()
+        return None, mahsup_errors
+    fatura.reklamasyon_indirim_tutari = applied_discount
+    fatura.genel_toplam = max(
+        Decimal("0.00"),
+        (genel_toplam - applied_discount).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+    )
+    session.flush()
+
+    log_audit(
+        session,
+        modul="FATURA",
+        islem_turu="GUNCELLEME",
+        belge_kodu=fatura.fatura_no,
+        gerekce=f"Taslak satış faturası güncellendi ({cari.unvan})",
+        onceki={"genel_toplam": prev_total},
+        sonraki={"genel_toplam": fatura.genel_toplam, "satir_sayisi": len(parsed_lines)},
+        firma_id=resolved_firma,
+    )
+
+    ok, err = safe_commit(
+        session,
+        duplicate_message=f"'{fatura.fatura_no}' fatura numarası zaten kayıtlı.",
+    )
+    if not ok:
+        return None, [err or "Satış faturası güncellenemedi."]
+    return fatura, []
+
+
+def create_draft_invoice_from_shipment(
+    session: Session,
+    sevkiyat_id: int,
+    *,
+    firma_id: int | None = None,
+    user_id: int | None = None,
+) -> tuple[Faturalar | None, list[str]]:
+    """Tamamlanmış (SEVK_EDILDI) sevkiyattan tek tıkla taslak satış faturası üretir."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    svk = get_shipment_detail_for_invoice(session, sevkiyat_id)
+    if svk is None or (resolved_firma is not None and svk.get("firma_id") != resolved_firma):
+        return None, ["Sevkiyat kaydı bulunamadı veya aktif firmaya ait değil."]
+    if svk.get("durum") != "SEVK_EDILDI":
+        return None, [
+            f"Yalnızca 'SEVK_EDILDI' durumundaki sevkiyatlardan fatura kesilebilir (Mevcut: {svk.get('durum')})."
+        ]
+
+    satis_turu = str(svk.get("siparis_satis_turu") or "IHRACAT").upper()
+    fatura_tipi = "SATIS_IHRACAT" if satis_turu == "IHRACAT" else "SATIS_YURTICI"
+    kdv_orani = (
+        Decimal("0.00")
+        if fatura_tipi == "SATIS_IHRACAT"
+        else Decimal(svk.get("siparis_kdv_orani") or Decimal("20.00"))
+    )
+    para_birimi = str(svk.get("siparis_para_birimi") or "USD").upper()
+    kur = Decimal(svk.get("siparis_tcmb_kuru") or Decimal("1.0000"))
+
+    lines: list[dict[str, Any]] = []
+    for it in svk.get("kalemler", []):
+        yuzey = f" ({it['yuzey_islemi']})" if it.get("yuzey_islemi") else ""
+        bnd = f" [BND:{it['bundle_no']}]" if it.get("bundle_no") else ""
+        lines.append(
+            {
+                "stok_lot_id": str(it["stok_lot_id"]) if it.get("stok_lot_id") else "",
+                "stok_kodu": it.get("display_code"),
+                "aciklama": f"{it.get('kategori', 'PLAKA')} - {it.get('cinsi', '-')}{yuzey}{bnd}",
+                "miktar": str(it.get("miktar_m2") or Decimal("0.000")),
+                "birim": "M2",
+                "birim_fiyat": str(it.get("birim_fiyat") or Decimal("0.0000")),
+            }
+        )
+
+    konteyner = svk.get("konteyner_no") or svk.get("arac_plaka") or ""
+    note = f"SEVKİYAT: {svk['sevkiyat_no']}" + (f" • KONTEYNER: {konteyner}" if konteyner else "")
+
+    return create_sales_invoice(
+        session,
+        {
+            "fatura_tipi": fatura_tipi,
+            "cari_id": str(svk["cari_id"]),
+            "siparis_id": str(svk["siparis_id"]) if svk.get("siparis_id") else "",
+            "sevkiyat_id": str(svk["id"]),
+            "fatura_tarihi": date.today().isoformat(),
+            "para_birimi": para_birimi,
+            "kur": str(kur),
+            "kdv_orani": str(kdv_orani),
+            "aciklama": note,
+        },
+        lines=lines,
+        firma_id=int(svk["firma_id"]),
+        user_id=user_id,
+    )
+
+
+def approve_sales_invoice(
+    session: Session,
+    fatura: Faturalar,
+    *,
+    user_id: int | None = None,
+) -> tuple[bool, list[str]]:
+    """Satış faturasını ONAYLANDI yapar, cari borç işler ve doğrudan stoktan kesildiyse lotları Sevk Edildi yapar."""
+    if fatura.durum != "TASLAK":
+        return False, [
+            f"Yalnızca 'TASLAK' durumundaki faturalar onaylanabilir (Mevcut: {fatura.durum})."
+        ]
+    if Decimal(fatura.genel_toplam or Decimal("0.00")) <= Decimal("0.00"):
+        return False, ["Genel toplamı sıfır olan bir fatura onaylanamaz."]
+
+    direct_lot_ids: list[int] = []
+    if fatura.sevkiyat_id is None:
+        direct_lot_ids = sorted({int(k.stok_lot_id) for k in fatura.kalemler if k.stok_lot_id})
+        if direct_lot_ids:
+            lot_map = get_lots_by_ids(session, set(direct_lot_ids))
+            lot_errors: list[str] = []
+            for lid in direct_lot_ids:
+                linfo = lot_map.get(lid)
+                if linfo is None:
+                    lot_errors.append(f"Faturaya bağlı stok lotu (ID: {lid}) bulunamadı.")
+                elif linfo.get("firma_id") is not None and linfo.get("firma_id") != fatura.firma_id:
+                    lot_errors.append(
+                        f"Stok lotu ({linfo.get('display_code')}) aktif firmaya ait değil."
+                    )
+                elif linfo.get("durum") in ("Sevk Edildi", "Tükendi (Kesildi)"):
+                    lot_errors.append(
+                        f"Stok lotu ({linfo.get('display_code')}) zaten '{linfo.get('durum')}' durumunda; tekrar satılamaz."
+                    )
+            if lot_errors:
+                return False, lot_errors
+
+    cari_obj = session.get(Cariler, fatura.cari_id)
+    cari_unvan = cari_obj.unvan if cari_obj is not None else f"Cari #{fatura.cari_id}"
+
+    try:
+        ch_tip = "KUR_FARKI_BORC" if fatura.fatura_tipi == "KUR_FARKI" else "SATIS_FATURASI"
+        hareket = create_cari_hareket(
+            session,
+            firma_id=fatura.firma_id,
+            cari_id=fatura.cari_id,
+            tarih=fatura.fatura_tarihi,
+            hareket_tipi=ch_tip,
+            islem_alt_tipi=ch_tip,
+            yon="BORC",
+            belge_no=fatura.fatura_no,
+            aciklama=f"{fatura.fatura_no} - {fatura.fatura_tipi_etiketi}",
+            para_birimi=fatura.para_birimi,
+            borc=Decimal(fatura.genel_toplam).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+            alacak=Decimal("0.00"),
+            kur_degeri=Decimal(fatura.kur or Decimal("1.0000")).quantize(
+                RATE_QUANT, rounding=ROUND_HALF_UP
+            ),
+            vade_tarihi=fatura.vade_tarihi,
+            kaynak_modul="fatura",
+            kaynak_id=fatura.id,
+            kur_farkina_tabi=bool(fatura.kur_farkina_tabi and fatura.fatura_tipi != "KUR_FARKI"),
+            kur_farki_islendi=(fatura.fatura_tipi == "KUR_FARKI"),
+            olusturan_id=user_id,
+        )
+        fatura.cari_hareket_id = hareket.id
+        fatura.durum = "ONAYLANDI"
+
+        # Reklamasyon kredisi kullanıldıysa, daha önce işlenen ALACAK kredisini dengelemek için mahsup kaydı yaz
+        rek_ind = Decimal(fatura.reklamasyon_indirim_tutari or Decimal("0.00")).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+        if rek_ind > Decimal("0.00"):
+            create_cari_hareket(
+                session,
+                firma_id=fatura.firma_id,
+                cari_id=fatura.cari_id,
+                tarih=fatura.fatura_tarihi,
+                hareket_tipi="REKLAMASYON_KULLANIM",
+                islem_alt_tipi="REKLAMASYON_KULLANIM",
+                yon="BORC",
+                belge_no=fatura.fatura_no,
+                aciklama=f"{fatura.fatura_no} - Reklamasyon Kredisi Mahsubu",
+                para_birimi=fatura.para_birimi,
+                borc=rek_ind,
+                alacak=Decimal("0.00"),
+                kur_degeri=Decimal(fatura.kur or Decimal("1.0000")).quantize(
+                    RATE_QUANT, rounding=ROUND_HALF_UP
+                ),
+                bagli_fatura_id=fatura.id,
+                kaynak_modul="fatura_reklamasyon",
+                kaynak_id=fatura.id,
+                kur_farkina_tabi=False,
+                olusturan_id=user_id,
+            )
+
+        # Sevkiyat bağlantısı olmadan doğrudan stoktan kesilen fatura -> bağlı lotları Sevk Edildi yap + StokHareketi yaz
+        for lid in direct_lot_ids:
+            update_lot_status_and_record_movement(
+                session,
+                lot_id=lid,
+                new_status="Sevk Edildi",
+                hareket_tipi="SATIS_FATURASI_CIKIS",
+                tarih=fatura.fatura_tarihi,
+                belge_no=fatura.fatura_no,
+                aciklama=f"SATIŞ FATURASI ÇIKIŞI ({fatura.fatura_no}) — {cari_unvan}"[:300],
+            )
+
+        log_audit(
+            session,
+            modul="FATURA",
+            islem_turu="ONAY",
+            belge_kodu=fatura.fatura_no,
+            gerekce=f"Satış faturası onaylandı ve müşteri carisine {fatura.genel_toplam} {fatura.para_birimi} borç işlendi",
+            onceki={"durum": "TASLAK"},
+            sonraki={
+                "durum": "ONAYLANDI",
+                "cari_hareket_id": hareket.id,
+                "genel_toplam": fatura.genel_toplam,
+                "para_birimi": fatura.para_birimi,
+                "sevk_edilen_lot_ids": direct_lot_ids,
+            },
+            firma_id=fatura.firma_id,
+        )
+        session.flush()
+    except (ValueError, TypeError) as exc:
+        session.rollback()
+        return False, [str(exc)]
+
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Fatura onayı kaydedilemedi."]
+    return True, []
+
+
+def cancel_sales_invoice(
+    session: Session,
+    fatura: Faturalar,
+    *,
+    gerekce: str,
+) -> tuple[bool, list[str]]:
+    """Satış faturasını zorunlu gerekçeyle iptal eder; onaylıysa bağlı cari borç ve doğrudan stok çıkışlarını geri alır."""
+    clean_reason = (gerekce or "").strip()
+    if len(clean_reason) < 5:
+        return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
+    if fatura.durum == "İPTAL":
+        return False, ["Bu fatura zaten İPTAL durumundadır."]
+
+    prev_durum = fatura.durum
+    restored_lot_ids: list[int] = []
+    try:
+        cancelled_ch_id = None
+        if fatura.cari_hareket_id is not None:
+            cancel_cari_hareket(session, fatura.cari_hareket_id)
+            cancelled_ch_id = fatura.cari_hareket_id
+
+        # Reklamasyon kredisi mahsup cari hareketlerini ve mahsup kayıtlarını geri al
+        rek_ch_rows = session.scalars(
+            select(CariHareketleri).where(
+                CariHareketleri.kaynak_modul == "fatura_reklamasyon",
+                CariHareketleri.kaynak_id == fatura.id,
+                CariHareketleri.aktif.is_(True),
+            )
+        ).all()
+        for rch in rek_ch_rows:
+            cancel_cari_hareket(session, rch.id)
+        release_target_reklamasyon_mahsuplari(
+            session,
+            hedef_tip="FATURA",
+            hedef_id=fatura.id,
+        )
+        fatura.reklamasyon_indirim_tutari = Decimal("0.00")
+
+        # Doğrudan stoktan onaylanmış fatura iptalinde Sevk Edildi lotları tekrar Stokta durumuna döndür
+        if prev_durum == "ONAYLANDI" and fatura.sevkiyat_id is None:
+            direct_lot_ids = sorted({int(k.stok_lot_id) for k in fatura.kalemler if k.stok_lot_id})
+            if direct_lot_ids:
+                lot_map = get_lots_by_ids(session, set(direct_lot_ids))
+                for lid in direct_lot_ids:
+                    linfo = lot_map.get(lid)
+                    if linfo is not None and linfo.get("durum") == "Sevk Edildi":
+                        update_lot_status_and_record_movement(
+                            session,
+                            lot_id=lid,
+                            new_status="Stokta",
+                            hareket_tipi="SATIS_FATURASI_IPTAL",
+                            tarih=date.today(),
+                            belge_no=fatura.fatura_no,
+                            aciklama=f"SATIŞ FATURASI İPTALİ ({fatura.fatura_no}): {tr_upper(clean_reason)}"[:300],
+                        )
+                        restored_lot_ids.append(lid)
+
+        fatura.durum = "İPTAL"
+        note = f"İPTAL GEREKÇESİ: {tr_upper(clean_reason)}"
+        fatura.aciklama = f"{fatura.aciklama} | {note}" if fatura.aciklama else note
+
+        log_audit(
+            session,
+            modul="FATURA",
+            islem_turu="IPTAL",
+            belge_kodu=fatura.fatura_no,
+            gerekce=clean_reason,
+            onceki={"durum": prev_durum, "cari_hareket_id": cancelled_ch_id},
+            sonraki={
+                "durum": "İPTAL",
+                "cari_hareket_iptal": bool(cancelled_ch_id),
+                "iade_edilen_lot_ids": restored_lot_ids,
+            },
+            firma_id=fatura.firma_id,
+        )
+        session.flush()
+    except (ValueError, TypeError) as exc:
+        session.rollback()
+        return False, [str(exc)]
+
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Fatura iptal edilemedi."]
+    return True, []
+
+
+def get_fatura_detail(session: Session, fatura_id: int) -> dict[str, Any] | None:
+    fatura = session.scalar(
+        select(Faturalar)
+        .options(
+            joinedload(Faturalar.firma),
+            joinedload(Faturalar.cari),
+            joinedload(Faturalar.banka_hesabi),
+            joinedload(Faturalar.olusturan),
+            joinedload(Faturalar.kalemler),
+        )
+        .where(Faturalar.id == fatura_id)
+    )
+    if fatura is None:
+        return None
+    siparis = get_order_snapshot(session, fatura.siparis_id) if fatura.siparis_id else None
+    sevkiyat = (
+        get_shipment_detail_for_invoice(session, fatura.sevkiyat_id)
+        if fatura.sevkiyat_id
+        else None
+    )
+    mahsuplar = list_mahsuplar_for_target(
+        session,
+        hedef_tip="FATURA",
+        hedef_id=fatura.id,
+    )
+    return {
+        "fatura": fatura,
+        "siparis": siparis,
+        "sevkiyat": sevkiyat,
+        "reklamasyon_mahsuplari": mahsuplar,
+        "reklamasyon_indirim_satirlari_tr": build_mahsup_display_rows(
+            mahsuplar, fatura.para_birimi, lang="tr"
+        ),
+        "reklamasyon_indirim_satirlari_en": build_mahsup_display_rows(
+            mahsuplar, fatura.para_birimi, lang="en"
+        ),
+    }
+
+
+def build_prefill_from_source(
+    session: Session,
+    *,
+    sevkiyat_id: int | None = None,
+    siparis_id: int | None = None,
+    firma_id: int | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Yeni fatura formunu seçilen sevkiyat veya siparişten ön-doldurur."""
+    if sevkiyat_id:
+        svk = get_shipment_detail_for_invoice(session, sevkiyat_id)
+        if svk and (firma_id is None or svk.get("firma_id") == firma_id):
+            satis_turu = str(svk.get("siparis_satis_turu") or "IHRACAT").upper()
+            ftip = "SATIS_IHRACAT" if satis_turu == "IHRACAT" else "SATIS_YURTICI"
+            kdv = (
+                "0"
+                if ftip == "SATIS_IHRACAT"
+                else str(int(Decimal(svk.get("siparis_kdv_orani") or Decimal("20"))))
+            )
+            lines = [
+                {
+                    "stok_lot_id": str(it["stok_lot_id"]) if it.get("stok_lot_id") else "",
+                    "stok_kodu": it.get("display_code") or "",
+                    "aciklama": f"{it.get('kategori', 'PLAKA')} - {it.get('cinsi', '-')}",
+                    "miktar": str(it.get("miktar_m2") or "0").replace(".", ","),
+                    "birim": "M2",
+                    "birim_fiyat": str(it.get("birim_fiyat") or "0").replace(".", ","),
+                }
+                for it in svk.get("kalemler", [])
+            ]
+            return (
+                {
+                    "fatura_tipi": ftip,
+                    "cari_id": str(svk["cari_id"]),
+                    "siparis_id": str(svk["siparis_id"]) if svk.get("siparis_id") else "",
+                    "sevkiyat_id": str(svk["id"]),
+                    "para_birimi": str(svk.get("siparis_para_birimi") or "USD").upper(),
+                    "kur": str(svk.get("siparis_tcmb_kuru") or "1.0000").replace(".", ","),
+                    "kdv_orani": kdv,
+                    "aciklama": f"SEVKİYAT: {svk['sevkiyat_no']}",
+                },
+                lines,
+            )
+
+    if siparis_id:
+        ord_d = get_order_detail_for_shipment(session, siparis_id)
+        if ord_d and (firma_id is None or ord_d.get("firma_id") == firma_id):
+            satis_turu = str(ord_d.get("satis_turu") or "IHRACAT").upper()
+            ftip = "SATIS_IHRACAT" if satis_turu == "IHRACAT" else "SATIS_YURTICI"
+            kdv = (
+                "0"
+                if ftip == "SATIS_IHRACAT"
+                else str(int(Decimal(ord_d.get("kdv_orani") or Decimal("20"))))
+            )
+            lines = [
+                {
+                    "stok_kodu": "",
+                    "aciklama": k["aciklama"],
+                    "miktar": str(k["miktar"]).replace(".", ","),
+                    "birim": k["birim"],
+                    "birim_fiyat": str(k["birim_fiyat"]).replace(".", ","),
+                }
+                for k in ord_d.get("kalemler", [])
+            ]
+            return (
+                {
+                    "fatura_tipi": ftip,
+                    "cari_id": str(ord_d["cari_id"]),
+                    "siparis_id": str(ord_d["id"]),
+                    "sevkiyat_id": "",
+                    "para_birimi": str(ord_d.get("para_birimi") or "USD").upper(),
+                    "kur": str(ord_d.get("tcmb_kuru") or "1.0000").replace(".", ","),
+                    "kdv_orani": kdv,
+                    "aciklama": f"SİPARİŞ: {ord_d['siparis_no']}",
+                },
+                lines,
+            )
+
+    return {}, []
+
+
+def search_fatura_for_global_search(
+    session: Session,
+    query: str,
+    firma_id: int | None = None,
+) -> dict[str, Any] | None:
+    matches = list_faturalar(session, q=query, firma_id=firma_id)[:10]
+    if not matches:
+        return None
+    rows = []
+    for f in matches:
+        cari_ad = f.cari.unvan if f.cari else "-"
+        rows.append(
+            {
+                "code": f.fatura_no,
+                "title": f"{cari_ad} • {f.genel_toplam} {f.para_birimi}",
+                "subtitle": f"{f.fatura_tipi_etiketi} • {f.durum_etiketi}",
+                "endpoint": "fatura.fatura_detail",
+                "params": {"fatura_id": f.id},
+            }
+        )
+    return {"title": "Satış Faturaları", "rows": rows}

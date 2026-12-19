@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block title %}{{ kocan.kocan_adi }} — Çek Koçanı Yaprakları{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div class="fiori-breadcrumb">
+      <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+      <span class="sep">/</span>
+      <a href="{{ url_for('ceksenet.ceksenet_list') }}">Çek &amp; Senetler</a>
+      <span class="sep">/</span>
+      <a href="{{ url_for('ceksenet.kocanlar_list') }}">Çek Koçanları</a>
+      <span class="sep">/</span>
+      <span>{{ kocan.kocan_adi }}</span>
+    </div>
+    <h1 class="fiori-page-title">
+      {{ kocan.kocan_adi }}
+      <span class="currency-badge" style="margin-left:0.4rem;vertical-align:middle;">{{ kocan.para_birimi }}</span>
+    </h1>
+    <p class="fiori-page-subtitle">
+      {{ kocan.banka_hesap.hesap_adi if kocan.banka_hesap else '—' }}
+      &bull; Koçan Dövizi: <strong>{{ kocan.para_birimi }}</strong>
+      &bull; Aralık: <strong>{{ stats.ilk_yaprak_no }} &rarr; {{ stats.son_yaprak_no }}</strong>
+      &bull; Teslim: {{ kocan.teslim_alma_tarihi|tr_date }}
+    </p>
+  </div>
+  <div class="fiori-actions">
+    <a class="fiori-btn" href="{{ url_for('ceksenet.kocanlar_list') }}">&larr; Koçan Listesi</a>
+    {% if can_write('finans') and kocan.aktif and stats.kalan_yaprak > 0 %}
+      <a class="fiori-btn fiori-btn--emphasized" href="{{ url_for('ceksenet.ceksenet_create', evrak_turu='CEK', yon='VERILEN', banka_id=kocan.kasa_banka_hesap_id, kocan_id=kocan.id) }}">+ Sıradaki Yapraktan Çek Kes ({{ stats.siradaki_yaprak_no }})</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- 4 Koçan KPI Kartı -->
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0.75rem;margin-bottom:0.85rem;">
+  <div class="fiori-card" style="padding:0.8rem 1rem;border-left:4px solid var(--sap-brand, #0070f2);">
+    <div style="font-size:0.75rem;color:var(--sap-text-muted);font-weight:600;">Toplam Yaprak</div>
+    <div style="font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums;">{{ stats.toplam_yaprak }}</div>
+  </div>
+  <div class="fiori-card" style="padding:0.8rem 1rem;border-left:4px solid #5d36ff;">
+    <div style="font-size:0.75rem;color:var(--sap-text-muted);font-weight:600;">Kullanılan (Kesilen / Zayi)</div>
+    <div style="font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums;">{{ stats.kullanilan_yaprak }} <span style="font-size:0.8rem;font-weight:500;color:var(--sap-text-muted);">({{ stats.kesilen_yaprak }} kesilen, {{ stats.zayi_yaprak }} zayi)</span></div>
+  </div>
+  <div class="fiori-card" style="padding:0.8rem 1rem;border-left:4px solid #107e3e;">
+    <div style="font-size:0.75rem;color:var(--sap-text-muted);font-weight:600;">Kalan Boş Yaprak</div>
+    <div style="font-size:1.25rem;font-weight:700;color:#107e3e;font-variant-numeric:tabular-nums;">{{ stats.kalan_yaprak }}</div>
+  </div>
+  <div class="fiori-card" style="padding:0.8rem 1rem;border-left:4px solid #e76500;">
+    <div style="font-size:0.75rem;color:var(--sap-text-muted);font-weight:600;">Sıradaki Boş Yaprak No</div>
+    <div style="font-size:1.15rem;font-weight:700;font-variant-numeric:tabular-nums;">
+      <code>{{ stats.siradaki_yaprak_no or 'TÜKENDİ' }}</code>
+    </div>
+  </div>
+</div>
+
+<!-- Yaprak Kırılım Tablosu -->
+<div class="fiori-card">
+  <div class="fiori-toolbar">
+    <div class="fiori-toolbar__title">
+      Koçan Yaprak Dökümü <span class="fiori-count-badge">{{ stats.yapraklar|length }}</span>
+    </div>
+  </div>
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th class="num" style="width:56px;">Sıra</th>
+          <th>Yaprak / Çek No</th>
+          <th>Yaprak Durumu</th>
+          <th>Düzenleme / Vade</th>
+          <th>Cari Hesap</th>
+          <th class="num">Tutar</th>
+          <th>Not / Gerekçe</th>
+          <th style="text-align:right;">İşlem</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for y in stats.yapraklar %}
+          <tr>
+            <td class="num">{{ y.sira }}</td>
+            <td><code><strong>{{ y.yaprak_no }}</strong></code></td>
+            <td>
+              {% if y.durum == 'KESILDI' %}
+                <span class="fiori-status fiori-status--info">Kesildi ({{ y.cek.durum_etiketi }})</span>
+              {% elif y.durum == 'ZAYI' %}
+                <span class="fiori-status fiori-status--negative">Zayi / İptal Yaprak</span>
+              {% else %}
+                <span class="fiori-status fiori-status--positive">Boş (Kullanılabilir)</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if y.cek %}
+                {{ y.cek.duzenleme_tarihi|tr_date }} &rarr; <strong>{{ y.cek.vade_tarihi|tr_date }}</strong>
+              {% elif y.zayi %}
+                {{ y.zayi.tarih|tr_date }}
+              {% else %}—{% endif %}
+            </td>
+            <td>
+              {% if y.cek and y.cek.kesideci_cari %}
+                <a href="{{ url_for('cari.cari_detail', cari_id=y.cek.kesideci_cari_id) }}" class="fiori-link">{{ y.cek.kesideci_cari.unvan }}</a>
+              {% else %}—{% endif %}
+            </td>
+            <td class="num">
+              {% if y.cek %}
+                <strong>{{ y.cek.tutar|tr_money(y.cek.para_birimi) }}</strong>
+              {% else %}—{% endif %}
+            </td>
+            <td>
+              {% if y.cek %}
+                {{ y.cek.aciklama or y.cek.portfoy_no }}
+              {% elif y.zayi %}
+                {{ y.zayi.gerekce }}
+              {% else %}—{% endif %}
+            </td>
+            <td style="text-align:right;white-space:nowrap;">
+              {% if y.cek %}
+                <a class="fiori-btn fiori-btn--sm" href="{{ url_for('ceksenet.ceksenet_detail', cek_id=y.cek.id) }}">Çek Detayı</a>
+              {% elif y.durum == 'BOS' and can_write('finans') %}
+                <button
+                  type="button"
+                  class="fiori-btn fiori-btn--sm fiori-btn--negative js-kocan-zayi"
+                  data-yaprak-no="{{ y.yaprak_no }}"
+                >Zayi / İptal Yaprak</button>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Zayi / İptal Yaprak Modalı -->
+<div id="csZayiModal" class="fiori-modal-backdrop" data-cs-modal="1" role="dialog" aria-modal="true" style="display:none;">
+  <div class="fiori-modal-dialog">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 class="fiori-modal-title" style="color:var(--sap-negative, #aa0808);">Zayi / İptal Yaprak İşaretle</h2>
+        <p id="csZayiSummary" class="fiori-modal-subtitle"></p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-cs-close-modal" aria-label="Kapat">&times;</button>
+    </div>
+    <form method="post" action="{{ url_for('ceksenet.kocan_yaprak_zayi', kocan_id=kocan.id) }}" class="fiori-compact">
+      <input type="hidden" id="cs_zayi_yaprak_no" name="yaprak_no" value="">
+      <div class="fiori-modal-body">
+        <div class="fiori-messagestrip fiori-messagestrip--critical" style="margin-bottom:0.75rem;">
+          İşaretlenen yaprak koçandan düşülür ve sıradaki boş yaprak numarası otomatik olarak bir sonraki numaraya ilerler.
+        </div>
+        <div class="fiori-form-grid">
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_zayi_tarih">Tarih</label>
+            <input id="cs_zayi_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}">
+          </div>
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="cs_zayi_gerekce">Zayi / İptal Gerekçesi <span class="req">*</span></label>
+            <textarea id="cs_zayi_gerekce" name="gerekce" class="fiori-textarea" rows="3" minlength="5" required placeholder="Örn: Yazım hatası nedeniyle çek yaprağı iptal edildi / yırtıldı"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-cs-close-modal">Vazgeç</button>
+        <button type="submit" class="fiori-btn fiori-btn--negative">Zayi İşaretle</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+  <script src="{{ url_for('ceksenet.static', filename='ceksenet/ceksenet.js') }}"></script>
+{% endblock %}

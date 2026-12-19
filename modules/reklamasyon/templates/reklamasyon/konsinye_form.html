@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Yeni Konsinye Kaydı{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div class="fiori-breadcrumb">
+      <a href="{{ url_for('reklamasyon.index', tab='konsinye') }}">İade, Reklamasyon &amp; Konsinye</a>
+      <span>/</span>
+      <span>Yeni Konsinye Kaydı</span>
+    </div>
+    <h1 class="fiori-page-title">Malı Konsinye Pozisyonuna Al</h1>
+  </div>
+</div>
+
+<form method="post" action="{{ url_for('reklamasyon.konsinye_create') }}" class="fiori-compact">
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Müşteri, Kaynak Belge &amp; Lot</h2>
+    <div class="fiori-form-grid--4">
+      <div class="fiori-field" style="grid-column: span 2;">
+        <label class="fiori-label" for="cari_id">Müşteri / Konsinye Alan Cari <span class="req">*</span></label>
+        <select id="cari_id" name="cari_id" class="fiori-select" required>
+          <option value="">-- Cari Seçiniz --</option>
+          {% for c in cariler %}
+            <option value="{{ c.id }}" {% if form_data.get('cari_id')|string == c.id|string %}selected{% endif %}>
+              {{ c.unvan }} ({{ c.cari_kodu }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="tarih">Tarih <span class="req">*</span></label>
+        <input id="tarih" name="tarih" type="date" class="fiori-input" value="{{ form_data.get('tarih', '') }}" required>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="lot_no">Lot / Bandıl / Kasa No</label>
+        <input id="lot_no" name="lot_no" type="text" class="fiori-input" value="{{ form_data.get('lot_no', '') }}" placeholder="Örn: BND-42">
+      </div>
+    </div>
+
+    <div class="fiori-form-grid--3" style="margin-top:0.65rem;">
+      <div class="fiori-field">
+        <label class="fiori-label" for="kaynak_fatura_id">Kaynak Satış Faturası (Nakit Akışından Düşülür)</label>
+        <select id="kaynak_fatura_id" name="kaynak_fatura_id" class="fiori-select">
+          <option value="" data-odeme-durumu="ODENMEDI">-- Fatura Bağlantısı Yok --</option>
+          {% for f in faturalar %}
+            <option
+              value="{{ f.id }}"
+              data-odeme-durumu="{{ f.odeme_durumu or 'ODENMEDI' }}"
+              {% if form_data.get('kaynak_fatura_id')|string == f.id|string %}selected{% endif %}
+            >
+              {{ f.fatura_no }} — {{ f.cari_unvan or '' }} ({{ f.genel_toplam|tr_money(f.para_birimi) }}{% if f.kalan_tutar is defined and f.kalan_tutar > 0 %} • Kalan: {{ f.kalan_tutar|tr_money(f.para_birimi) }}{% else %} • Kapalı{% endif %})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="kaynak_odeme_durumu">Kaynak Fatura Ödeme Durumu <span class="req">*</span></label>
+        <select id="kaynak_odeme_durumu" name="kaynak_odeme_durumu" class="fiori-select" required>
+          {% for kod, lbl in odeme_durumlari %}
+            <option value="{{ kod }}" {% if form_data.get('kaynak_odeme_durumu', 'ODENMEDI') == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+        <span class="fiori-help">Fatura seçildiğinde açık bakiyeye göre otomatik önerilir; isteğe bağlı değiştirilebilir.</span>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="kaynak_sevkiyat_id">Kaynak Sevkiyat (Opsiyonel)</label>
+        <select id="kaynak_sevkiyat_id" name="kaynak_sevkiyat_id" class="fiori-select">
+          <option value="">-- Seçiniz --</option>
+          {% for s in sevkiyatlar %}
+            <option value="{{ s.id }}" {% if form_data.get('kaynak_sevkiyat_id')|string == s.id|string %}selected{% endif %}>
+              {{ s.sevkiyat_no }} — {{ s.cari_unvan or '' }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section" style="margin-top:0.8rem;">
+    <h2 class="fiori-section-heading">2. Konsinye Miktarı &amp; Birim Fiyatı</h2>
+    <div class="fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="miktar">Miktar <span class="req">*</span></label>
+        <input id="miktar" name="miktar" type="text" class="fiori-input fiori-input--num" inputmode="decimal" required placeholder="0,000" value="{{ form_data.get('miktar', '') }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="birim">Birim <span class="req">*</span></label>
+        <select id="birim" name="birim" class="fiori-select">
+          {% for b in ('M2', 'ADET', 'TON', 'M3') %}
+            <option value="{{ b }}" {% if form_data.get('birim', 'M2') == b %}selected{% endif %}>{{ b }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="birim_fiyat">Hedef Birim Fiyat <span class="req">*</span></label>
+        <input id="birim_fiyat" name="birim_fiyat" type="text" class="fiori-input fiori-input--num" inputmode="decimal" required placeholder="0,00" value="{{ form_data.get('birim_fiyat', '') }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="para_birimi">Para Birimi <span class="req">*</span></label>
+        <select id="para_birimi" name="para_birimi" class="fiori-select">
+          {% for pb in para_birimleri %}
+            <option value="{{ pb }}" {% if form_data.get('para_birimi', 'USD') == pb %}selected{% endif %}>{{ pb }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="fiori-field" style="margin-top:0.65rem;">
+      <label class="fiori-label" for="aciklama">Konsinye Şartları / Açıklama</label>
+      <textarea id="aciklama" name="aciklama" class="fiori-textarea" rows="2" placeholder="Depo/showroom konsinye şartları ve mutabakat notu...">{{ form_data.get('aciklama', '') }}</textarea>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('reklamasyon.index', tab='konsinye') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">Konsinye Kaydını Oluştur</button>
+  </div>
+</form>
+
+<script>
+(function () {
+  var ftrSel = document.getElementById("kaynak_fatura_id");
+  var odemeSel = document.getElementById("kaynak_odeme_durumu");
+  if (!ftrSel || !odemeSel) return;
+  ftrSel.addEventListener("change", function () {
+    var opt = ftrSel.options[ftrSel.selectedIndex];
+    if (!opt) return;
+    var suggested = opt.getAttribute("data-odeme-durumu");
+    if (suggested === "ODENMEDI" || suggested === "ODENDI") {
+      odemeSel.value = suggested;
+    }
+  });
+})();
+</script>
+{% endblock %}

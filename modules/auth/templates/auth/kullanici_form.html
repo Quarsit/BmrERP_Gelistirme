@@ -1,0 +1,318 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Kullanıcı Düzenle' if is_edit else 'Yeni Kullanıcı' }}{% endblock %}
+{% block current_app_label %}Kullanıcı & Yetki Yönetimi{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('auth.kullanicilar_list') }}">Kullanıcı & Yetki Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ hedef_user.kullanici_adi if is_edit else 'Yeni Kullanıcı' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ hedef_user.ad_soyad if is_edit else 'Yeni Kullanıcı Hesabı' }}</h1>
+    <p class="fiori-page-subtitle">
+      {% if is_edit %}
+        Kullanıcı kimlik bilgilerini, yetkili olduğu firmaları ve Ana Hub / Alt Kart erişim yetkilerini tek ekrandan yönetin.
+      {% else %}
+        Yeni kullanıcı oluşturun; yetkili firmalarını, genel işlem yetkisini ve erişeceği Hub/alt kartları tek seferde belirleyin.
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('auth.kullanicilar_list') }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+<form method="post" novalidate class="fiori-compact">
+  <input type="hidden" name="hub_matrix_submitted" value="1">
+  <script id="rbacPresetsJson" type="application/json">{{ birim_presets_json|safe }}</script>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Kullanıcı Kimlik, Birim &amp; Firma Erişimi</h2>
+    <div class="fiori-form-grid fiori-form-grid--3">
+      <div class="fiori-field">
+        <label class="fiori-label" for="kullanici_adi">Kullanıcı Adı <span class="req">*</span></label>
+        <input
+          id="kullanici_adi"
+          name="kullanici_adi"
+          type="text"
+          data-no-uppercase="true"
+          class="fiori-input"
+          value="{{ form_data.get('kullanici_adi', '') }}"
+          placeholder="ÖRN: OPERASYON1 veya ad@firma.com"
+          required
+          maxlength="120"
+        >
+        <span class="fiori-help">ASCII büyük harf kullanıcı adı veya e-posta adresi girebilirsiniz.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="ad_soyad">Ad Soyad <span class="req">*</span></label>
+        <input
+          id="ad_soyad"
+          name="ad_soyad"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('ad_soyad', '') }}"
+          required
+          maxlength="160"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="eposta">E-posta</label>
+        <input
+          id="eposta"
+          name="eposta"
+          type="email"
+          data-no-uppercase="true"
+          class="fiori-input"
+          value="{{ form_data.get('eposta', '') }}"
+          maxlength="160"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="sifre">
+          {{ 'Yeni Şifre (Sıfırlamak için doldurun)' if is_edit else 'Şifre' }}
+          {% if not is_edit %}<span class="req">*</span>{% endif %}
+        </label>
+        <input
+          id="sifre"
+          name="sifre"
+          type="password"
+          data-no-uppercase="true"
+          class="fiori-input"
+          placeholder="{{ 'Değiştirmek istemiyorsanız boş bırakın' if is_edit else 'En az 4 karakter' }}"
+          {% if not is_edit %}required{% endif %}
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="birim">Birim / Departman</label>
+        <select id="birim" name="birim" class="fiori-select">
+          <option value="">— Birim Seçiniz —</option>
+          {% for b_kod, b_lbl in birim_secenekleri %}
+            <option value="{{ b_kod }}" {% if form_data.get('birim') == b_kod %}selected{% endif %}>{{ b_lbl }}</option>
+          {% endfor %}
+        </select>
+        <span class="fiori-help">Birim seçildiğinde ilgili Hub ve alt kartlar otomatik önerilir.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="genel_islem_yetkisi">Genel İşlem Yetkisi <span class="req">*</span></label>
+        <select id="genel_islem_yetkisi" name="genel_islem_yetkisi" class="fiori-select">
+          <option value="TAM_YETKI" {% if genel_islem_yetkisi != 'SALT_OKUNUR' %}selected{% endif %}>Tam Yetki: Okuma + Ekleme / Düzenleme</option>
+          <option value="SALT_OKUNUR" {% if genel_islem_yetkisi == 'SALT_OKUNUR' %}selected{% endif %}>Salt Okunur: Sadece Görüntüleme</option>
+        </select>
+        <span class="fiori-help">İşaretlenen alt kartlardaki yazma/ekleme yetkisini belirler.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="rol_oneri">Rol Şablonu Önerisi</label>
+        <div style="display:flex; gap:0.4rem;">
+          <select id="rol_oneri" class="fiori-select">
+            <option value="">— Rol ile Öner —</option>
+            {% for r in rol_adlari %}
+              <option value="{{ r }}">{{ r }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" id="applyBirimPresetBtn" class="fiori-btn fiori-btn--sm">Öner</button>
+        </div>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <span class="fiori-label">Yetkili Olduğu Firmalar <span class="req">*</span></span>
+        <div class="fiori-checkbox-group">
+          {% for f in firmalar %}
+            <label class="fiori-check-chip">
+              <input
+                type="checkbox"
+                name="yetkili_firma_ids"
+                value="{{ f.id }}"
+                {% if f.id in selected_firma_ids %}checked{% endif %}
+              >
+              <span><strong>{{ f.kod }}</strong> &mdash; {{ f.unvan }}</span>
+            </label>
+          {% endfor %}
+        </div>
+        <span class="fiori-help">Kullanıcının giriş yapıp işlem gerçekleştirebileceği aktif firmaları seçiniz; alt kart yetkileri seçili firmalara otomatik senkronize edilir.</span>
+      </div>
+
+      {% if can_grant_sysadmin %}
+        <div class="fiori-field">
+          <label class="fiori-switch-wrap">
+            <input type="checkbox" name="sistem_yoneticisi" {% if form_data.get('sistem_yoneticisi') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+            <span><strong>Sistem Yöneticisi</strong> (Tüm Hub ve kartlara tam erişim)</span>
+          </label>
+        </div>
+      {% endif %}
+
+      <div class="fiori-field">
+        <label class="fiori-switch-wrap">
+          <input type="checkbox" name="reklamasyon_indirim_onay" {% if form_data.get('reklamasyon_indirim_onay') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+          <span><strong>Reklamasyon / İndirim Onay Yetkisi</strong> (Credit Note &amp; indirimleri doğrudan onaylayabilir)</span>
+        </label>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-switch-wrap">
+          <input type="checkbox" name="aktif" {% if form_data.get('aktif') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+          <span><strong>Aktif Kullanıcı</strong></span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+      <div>
+        <h2 class="fiori-section-heading" style="margin-bottom:0.15rem;">2. Ana Hub &amp; Alt Kart Erişim Matrisi</h2>
+        <p class="fiori-help" style="margin:0;">Kullanıcının ana sayfada görebileceği 6 Ana Hub'ı ve içindeki alt kartları tek tek açıp kapatabilirsiniz. Sistem Yöneticisi her zaman tüm kartlara tam erişimlidir.</p>
+      </div>
+      <div style="display:flex; gap:0.4rem;">
+        <button type="button" id="rbacSelectAllBtn" class="fiori-btn fiori-btn--sm">Tümünü Seç</button>
+        <button type="button" id="rbacClearAllBtn" class="fiori-btn fiori-btn--sm">Tümünü Temizle</button>
+      </div>
+    </div>
+
+    <div class="rbac-hub-matrix">
+      {% for hub in hub_specs %}
+        <div class="rbac-hub-card">
+          <div class="rbac-hub-card-head">
+            <label class="rbac-check-row" style="font-weight:700; color:var(--fiori-brand-hover);">
+              <input
+                type="checkbox"
+                name="izinli_hublar"
+                value="{{ hub.key }}"
+                {% if hub.key in selected_hubs %}checked{% endif %}
+              >
+              <span>{{ hub.title }}</span>
+            </label>
+            <span class="fiori-count-badge">{{ hub.all_card_keys|length }}</span>
+          </div>
+          <div class="rbac-hub-card-body">
+            {% for ck in hub.all_card_keys %}
+              {% set card = card_catalog.get(ck) %}
+              {% if card %}
+                <label class="rbac-check-row">
+                  <input
+                    type="checkbox"
+                    name="izinli_kartlar"
+                    value="{{ card.key }}"
+                    data-parent-hub="{{ hub.key }}"
+                    {% if card.key in selected_cards %}checked{% endif %}
+                  >
+                  <span>{{ card.title }}</span>
+                </label>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if is_edit and hedef_user %}
+  <section class="fiori-card fiori-object-section">
+    <input type="hidden" name="user_smtp_submitted" value="1">
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+      <div>
+        <h2 class="fiori-section-heading" style="margin-bottom:0.15rem;">3. Kişisel E-Posta (SMTP / IMAP) Hesabı (Opsiyonel)</h2>
+        <p class="fiori-help" style="margin:0;">Boş bırakılırsa bu kullanıcı firma ortak e-posta hesabını kullanır. Doldurulursa belge gönderimleri kendi hesabından yapılır.</p>
+      </div>
+      <div style="display:flex; gap:0.4rem; align-items:center;">
+        <input id="user_smtp_test_alici" type="email" data-no-uppercase="true" class="fiori-input" style="height:30px; width:210px;" placeholder="Test alıcı (opsiyonel)">
+        <button type="button" id="testUserSmtpBtn" data-user-id="{{ hedef_user.id }}" class="fiori-btn fiori-btn--sm">Bu hesabı test et</button>
+      </div>
+    </div>
+
+    <div id="userSmtpAlert" class="fiori-messagestrip" hidden style="margin-bottom:0.65rem;"></div>
+
+    {% if user_smtp.guvenlik_uyarisi %}
+      <div class="fiori-messagestrip fiori-messagestrip--negative" style="margin-bottom:0.65rem;">{{ user_smtp.guvenlik_uyarisi }}</div>
+    {% endif %}
+    {% if user_smtp.spf_uyarisi %}
+      <div class="fiori-messagestrip fiori-messagestrip--critical" style="margin-bottom:0.65rem;">
+        <strong>SPF / DMARC Uyarısı:</strong> Gönderen adresi SMTP kullanıcı adından farklı.
+      </div>
+    {% endif %}
+
+    <div class="fiori-form-grid fiori-form-grid--3">
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_smtp_sunucu">SMTP Sunucusu</label>
+        <input id="u_smtp_sunucu" name="smtp_sunucu" type="text" data-no-uppercase="true" class="fiori-input" value="{{ user_smtp.smtp_sunucu }}" placeholder="mail.firmaniz.com">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_smtp_port">SMTP Portu</label>
+        <input id="u_smtp_port" name="smtp_port" type="number" class="fiori-input fiori-input--num" value="{{ user_smtp.smtp_port }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_smtp_guvenlik">Güvenlik</label>
+        <select id="u_smtp_guvenlik" name="smtp_guvenlik" class="fiori-select">
+          <option value="tls" {% if user_smtp.smtp_guvenlik != 'ssl' %}selected{% endif %}>TLS / STARTTLS (587)</option>
+          <option value="ssl" {% if user_smtp.smtp_guvenlik == 'ssl' %}selected{% endif %}>SSL / SMTPS (465)</option>
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_smtp_kullanici">SMTP Kullanıcı Adı</label>
+        <input id="u_smtp_kullanici" name="smtp_kullanici" type="email" data-no-uppercase="true" class="fiori-input" value="{{ user_smtp.smtp_kullanici }}" placeholder="ad@firmaniz.com">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_smtp_parola">SMTP Parolası</label>
+        <input
+          id="u_smtp_parola"
+          name="smtp_parola"
+          type="password"
+          data-no-uppercase="true"
+          class="fiori-input"
+          value=""
+          autocomplete="new-password"
+          placeholder="{{ 'kayıtlı — değiştirmek için yeni şifre girin' if user_smtp.parola_kayitli else 'Parola giriniz' }}"
+        >
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_imap_sunucu">IMAP Sunucusu</label>
+        <input id="u_imap_sunucu" name="imap_sunucu" type="text" data-no-uppercase="true" class="fiori-input" value="{{ user_smtp.imap_sunucu }}" placeholder="mail.firmaniz.com">
+        {% if not user_smtp.imap_sunucu %}
+          <span class="fiori-help">IMAP girilmedi, Gönderilmiş kopyası tutulmaz.</span>
+        {% endif %}
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_imap_port">IMAP Portu</label>
+        <input id="u_imap_port" name="imap_port" type="number" class="fiori-input fiori-input--num" value="{{ user_smtp.imap_port }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_gonderen_ad">Gönderen Adı</label>
+        <input id="u_gonderen_ad" name="gonderen_ad" type="text" data-no-uppercase="true" class="fiori-input" value="{{ user_smtp.gonderen_ad }}" placeholder="{{ hedef_user.ad_soyad }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="u_gonderen_adres">Gönderen Adresi</label>
+        <input id="u_gonderen_adres" name="gonderen_adres" type="email" data-no-uppercase="true" class="fiori-input" value="{{ user_smtp.gonderen_adres }}" placeholder="Boşsa SMTP kullanıcı adı kullanılır">
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('auth.kullanicilar_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Değişiklikleri Kaydet' if is_edit else 'Kullanıcıyı Oluştur' }}
+    </button>
+  </div>
+</form>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/rbac_matrix.js') }}"></script>
+{% if is_edit and hedef_user %}
+<script src="{{ url_for('eposta.static', filename='eposta/eposta.js') }}"></script>
+{% endif %}
+{% endblock %}

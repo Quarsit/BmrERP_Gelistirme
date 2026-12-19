@@ -1,0 +1,268 @@
+{% extends 'base.html' %}
+
+{% block title %}Yeni Sevkiyat / Konteyner Yükleme{% endblock %}
+{% block current_app_label %}Sevkiyat & Konteyner{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('sevkiyat.sevkiyat_list') }}">Sevkiyat &amp; Konteyner</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Yeni Sevkiyat</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Yeni Konteyner / Tır Sevkiyatı</h1>
+    <p class="fiori-page-subtitle">Yalnızca onaylı Kesin Siparişler seçilebilir; sevk edilecek plakaları veya lotları işaretleyerek kısmi/tam yükleme oluşturun.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('sevkiyat.sevkiyat_list') }}" class="fiori-btn">&larr; Liste</a>
+  </div>
+</div>
+
+<form method="post" action="{{ url_for('sevkiyat.sevkiyat_create') }}" class="fiori-compact">
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Sipariş &amp; Sevkiyat Kimliği</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="siparis_id">Kesin Sipariş <span class="req">*</span></label>
+        <select id="siparis_id" name="siparis_id" class="fiori-select" required onchange="if(this.value){ window.location.href='{{ url_for('sevkiyat.sevkiyat_create') }}?siparis_id='+this.value; }">
+          <option value="">— Onaylı Kesin Sipariş Seçiniz —</option>
+          {% for o in orders %}
+            <option value="{{ o.id }}" {% if form_data.siparis_id == (o.id|string) %}selected{% endif %}>
+              {{ o.siparis_no }} — {{ o.cari_unvan or '-' }} ({{ o.durum }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="sevkiyat_no">Sevkiyat No</label>
+        <input id="sevkiyat_no" name="sevkiyat_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.sevkiyat_no or suggested_no }}" placeholder="{{ suggested_no }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="sevkiyat_tarihi">Sevkiyat Tarihi <span class="req">*</span></label>
+        <input id="sevkiyat_tarihi" name="sevkiyat_tarihi" type="date" class="fiori-input" value="{{ form_data.sevkiyat_tarihi }}" required>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="irsaliye_no">Sevk İrsaliyesi No</label>
+        <input id="irsaliye_no" name="irsaliye_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.irsaliye_no or '' }}" placeholder="IRS-2026-0001">
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">2. Taşıma, Konteyner &amp; Mühür Bilgileri</h2>
+    <div class="fiori-form-grid fiori-form-grid--3">
+      <div class="fiori-field">
+        <label class="fiori-label" for="tasima_tipi">Taşıma Tipi <span class="req">*</span></label>
+        <select id="tasima_tipi" name="tasima_tipi" class="fiori-select" required>
+          {% for kod, lbl in tasima_tipleri %}
+            <option value="{{ kod }}" {% if (form_data.tasima_tipi or 'KONTEYNER') == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="konteyner_no">Konteyner No</label>
+        <input id="konteyner_no" name="konteyner_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.konteyner_no or '' }}" placeholder="MSKU1234567">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="muhur_no">Mühür No (Seal No)</label>
+        <input id="muhur_no" name="muhur_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.muhur_no or '' }}" placeholder="SL-998877">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="arac_plaka">Araç / Çekici Plaka</label>
+        <input id="arac_plaka" name="arac_plaka" type="text" class="fiori-input fiori-input--code" value="{{ form_data.arac_plaka or '' }}" placeholder="35 ABC 123">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="sofor_bilgisi">Şoför Bilgisi</label>
+        <input id="sofor_bilgisi" name="sofor_bilgisi" type="text" class="fiori-input" value="{{ form_data.sofor_bilgisi or '' }}" placeholder="Ad Soyad / Telefon">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gemi_acente">Gemi / Acente / Hat</label>
+        <input id="gemi_acente" name="gemi_acente" type="text" class="fiori-input" value="{{ form_data.gemi_acente or '' }}" placeholder="MSC / Maersk / Liman Acentesi">
+      </div>
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="aciklama">Yükleme Notları</label>
+        <input id="aciklama" name="aciklama" type="text" class="fiori-input" value="{{ form_data.aciklama or '' }}" placeholder="Kasa / A-Frame / konteyner sabitleme notları...">
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">İhracat Operasyon &amp; Gümrük Bilgileri (Opsiyonel)</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="bl_no">Konşimento No (B/L)</label>
+        <input id="bl_no" name="bl_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.bl_no or '' }}" placeholder="MEDU12345678">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gcb_no">GÇB No</label>
+        <input id="gcb_no" name="gcb_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.gcb_no or '' }}" placeholder="26350100EX001234">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="hat_acente">Hat / Armatör / Forwarder</label>
+        <input id="hat_acente" name="hat_acente" type="text" class="fiori-input" value="{{ form_data.hat_acente or '' }}" placeholder="MSC / Maersk">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gemi_adi">Gemi Adı</label>
+        <input id="gemi_adi" name="gemi_adi" type="text" class="fiori-input" value="{{ form_data.gemi_adi or '' }}" placeholder="MSC ISTANBUL">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="sefer_no">Sefer No</label>
+        <input id="sefer_no" name="sefer_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.sefer_no or '' }}" placeholder="VY-412W">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="yukleme_limani">Yükleme Limanı (POL)</label>
+        {% set cur_pol = form_data.yukleme_limani or '' %}
+        {% set pol_labels = pol_limanlar | map(attribute='display_label') | list %}
+        <div style="display:flex; gap:0.35rem; align-items:center;">
+          <select id="yukleme_limani" name="yukleme_limani" class="fiori-select" data-liman-select="pol" style="flex:1 1 auto; min-width:0;">
+            <option value="">-- Seçiniz --</option>
+            {% if cur_pol and cur_pol not in pol_labels %}
+              <option value="{{ cur_pol }}" selected>{{ cur_pol }}</option>
+            {% endif %}
+            {% for p in pol_limanlar %}
+              <option value="{{ p.display_label }}" {% if cur_pol == p.display_label %}selected{% endif %}>{{ p.display_label }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="fiori-btn fiori-btn--sm" data-open-quick-liman data-target-select="#yukleme_limani" data-liman-type="pol">+ Yeni Liman Ekle</button>
+        </div>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="varis_limani">Boşaltma Limanı (POD)</label>
+        {% set cur_pod = form_data.varis_limani or '' %}
+        {% set pod_labels = pod_limanlar | map(attribute='display_label') | list %}
+        <div style="display:flex; gap:0.35rem; align-items:center;">
+          <select id="varis_limani" name="varis_limani" class="fiori-select" data-liman-select="pod" style="flex:1 1 auto; min-width:0;">
+            <option value="">-- Seçiniz --</option>
+            {% if cur_pod and cur_pod not in pod_labels %}
+              <option value="{{ cur_pod }}" selected>{{ cur_pod }}</option>
+            {% endif %}
+            {% for p in pod_limanlar %}
+              <option value="{{ p.display_label }}" {% if cur_pod == p.display_label %}selected{% endif %}>{{ p.display_label }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="fiori-btn fiori-btn--sm" data-open-quick-liman data-target-select="#varis_limani" data-liman-type="pod">+ Yeni Liman Ekle</button>
+        </div>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gtip_kodu">GTİP / HS Kodu</label>
+        {% set cur_gtip = form_data.gtip_kodu or '' %}
+        {% set gtip_codes = gtip_kodlari | map(attribute='kod') | list %}
+        <select id="gtip_kodu" name="gtip_kodu" class="fiori-select">
+          <option value="">-- Seçilmedi --</option>
+          {% if cur_gtip and cur_gtip not in gtip_codes %}
+            <option value="{{ cur_gtip }}" selected>{{ cur_gtip }}</option>
+          {% endif %}
+          {% for g in gtip_kodlari %}
+            <option value="{{ g.kod }}" {% if cur_gtip == g.kod %}selected{% endif %}>{{ g.kod }} — {{ g.aciklama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="etd_tarihi">ETD (Kalkış)</label>
+        <input id="etd_tarihi" name="etd_tarihi" type="date" class="fiori-input" value="{{ form_data.etd_tarihi or '' }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="eta_tarihi">ETA (Varış)</label>
+        <input id="eta_tarihi" name="eta_tarihi" type="date" class="fiori-input" value="{{ form_data.eta_tarihi or '' }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="free_time_bitis">Free Time Bitiş</label>
+        <input id="free_time_bitis" name="free_time_bitis" type="date" class="fiori-input" value="{{ form_data.free_time_bitis or '' }}">
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.65rem;">
+      <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">3. Yüklemeye Dahil Edilecek Stok Kalemleri / Plakalar</h2>
+      {% if selected_order %}
+        <span class="fiori-status fiori-status--info">
+          Kalan: {{ selected_order.remaining_lot_count }} / {{ selected_order.total_lot_count }} stok
+        </span>
+      {% endif %}
+    </div>
+
+    {% if selected_order and selected_order.shippable_items %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th class="select-col">
+                <input type="checkbox" id="cbSelectAllShipItems" onclick="document.querySelectorAll('.js-ship-lot-cb:not(:disabled)').forEach(c => c.checked = this.checked);" checked>
+              </th>
+              <th>Stok Kodu</th>
+              <th>Bundle</th>
+              <th>Cinsi &amp; Özellik</th>
+              <th>Depo</th>
+              <th class="num">Adet</th>
+              <th class="num">Miktar</th>
+              <th class="num">Ağırlık (kg)</th>
+              <th class="num">Birim Fiyat</th>
+              <th class="num">Satır Tutarı</th>
+              <th>Durum</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for it in selected_order.shippable_items %}
+              <tr style="{% if it.already_shipped %}opacity:0.55;{% endif %}">
+                <td class="select-col">
+                  <input
+                    type="checkbox"
+                    name="stok_lot_ids"
+                    class="js-ship-lot-cb"
+                    value="{{ it.stok_lot_id }}"
+                    {% if it.already_shipped %}disabled{% elif (not selected_lot_ids) or (it.stok_lot_id in selected_lot_ids) %}checked{% endif %}
+                  >
+                </td>
+                <td class="code-cell">{{ it.display_code }}</td>
+                <td>{{ it.bundle_no or '-' }}</td>
+                <td>
+                  <div class="primary-cell">{{ it.cinsi }}</div>
+                  <div class="cell-sub">{{ it.kategori }}{% if it.yuzey_islemi %} &bull; {{ it.yuzey_islemi }}{% endif %}</div>
+                </td>
+                <td class="muted-cell">{{ it.depo_adi }}</td>
+                <td class="num">{{ it.adet }}</td>
+                <td class="num primary-cell">{{ it.miktar_m2|tr_num(3) }}</td>
+                <td class="num">{{ it.agirlik_kg|tr_num(2) }}</td>
+                <td class="num">{{ it.birim_fiyat|tr_num(2) }}</td>
+                <td class="num primary-cell">{{ it.satir_tutari|tr_num(2) }} {{ selected_order.para_birimi }}</td>
+                <td>
+                  {% if it.already_shipped %}
+                    <span class="fiori-status fiori-status--neutral">Sevk Edildi</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--positive">Yüklenebilir</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif selected_order %}
+      <div class="fiori-empty" style="padding:1rem;">
+        <p class="fiori-empty-title">Bu siparişe bağlı stok lotu / plaka bulunamadı</p>
+        <p class="fiori-empty-desc">Sevkiyat oluşturmak için sipariş kalemlerine stok lotu veya tekil plaka bağlanmış olmalıdır.</p>
+      </div>
+    {% else %}
+      <div class="fiori-empty" style="padding:1rem;">
+        <p class="fiori-empty-title">Önce yukarıdan bir Kesin Sipariş seçiniz</p>
+        <p class="fiori-empty-desc">Seçtiğiniz siparişe bağlı sevk edilmemiş stoklar ve bundle'lar otomatik listelenecektir.</p>
+      </div>
+    {% endif %}
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('sevkiyat.sevkiyat_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized" {% if not selected_order or selected_order.remaining_lot_count == 0 %}disabled{% endif %}>
+      Sevkiyatı Kaydet (Hazırlanıyor)
+    </button>
+  </div>
+</form>
+{% include 'partials/_quick_liman_modal.html' %}
+{% endblock %}

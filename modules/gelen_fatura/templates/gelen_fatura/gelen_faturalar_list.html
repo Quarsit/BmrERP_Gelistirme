@@ -1,0 +1,213 @@
+{% extends 'base.html' %}
+
+{% block title %}Gelen Faturalar (Alış &amp; Gider){% endblock %}
+{% block current_app_label %}Gelen Faturalar{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Gelen Faturalar</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Gelen Faturalar (Alış &amp; Gider Onayı)</h1>
+    <p class="fiori-page-subtitle">Tedarikçi, fasoncu ve nakliyeci alış faturaları; onaylandığında tedarikçi carisine otomatik ALACAK işlenir.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a
+      href="{{ url_for('gelen_fatura.gelen_faturalar_export', format='excel', q=filters.q or None, durum=filters.durum or None, gider_tipi=filters.gider_tipi or None, para_birimi=filters.para_birimi or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('gelen_fatura.gelen_faturalar_export', format='pdf', q=filters.q or None, durum=filters.durum or None, gider_tipi=filters.gider_tipi or None, para_birimi=filters.para_birimi or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+    >PDF İndir</a>
+    {% if can_write('finans') %}
+      <a href="{{ url_for('gelen_fatura.gelen_fatura_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Gelen Fatura</a>
+    {% endif %}
+  </div>
+</div>
+
+<section class="fiori-kpi-strip" aria-label="Dönem KDV ve Gider Özeti">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">İndirilecek KDV</span>
+    <span class="fiori-kpi-value" style="color: var(--fiori-brand-hover);">{{ kpi.indirilecek_kdv_try|tr_money('TRY') }}</span>
+    <span class="fiori-kpi-sub">
+      {% if kpi.kdv_by_pb %}
+        {% for pb, val in kpi.kdv_by_pb.items()|sort %}{{ val|tr_money(pb) }}{% if not loop.last %} &bull; {% endif %}{% endfor %}
+      {% else %}
+        Dönem KDV toplamı (İptal hariç)
+      {% endif %}
+    </span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Tevkifat Toplamı</span>
+    <span class="fiori-kpi-value" style="color: #b45309;">{{ kpi.tevkifat_try|tr_money('TRY') }}</span>
+    <span class="fiori-kpi-sub">
+      {% if kpi.tevkifat_by_pb %}
+        {% for pb, val in kpi.tevkifat_by_pb.items()|sort %}{{ val|tr_money(pb) }}{% if not loop.last %} &bull; {% endif %}{% endfor %}
+      {% else %}
+        KDV-2 tevkifat kesintisi
+      {% endif %}
+    </span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Toplam Alış / Gider</span>
+    <span class="fiori-kpi-value" style="color: var(--fiori-pos-text);">{{ kpi.toplam_alis_try|tr_money('TRY') }}</span>
+    <span class="fiori-kpi-sub">
+      {% if kpi.alis_by_pb %}
+        {% for pb, val in kpi.alis_by_pb.items()|sort %}{{ val|tr_money(pb) }}{% if not loop.last %} &bull; {% endif %}{% endfor %}
+      {% else %}
+        Matrah: {{ kpi.matrah_try|tr_money('TRY') }}
+      {% endif %}
+    </span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Belge Durumu</span>
+    <span class="fiori-kpi-value">{{ kpi.toplam_count }}</span>
+    <span class="fiori-kpi-sub">{{ kpi.taslak_count }} taslak &bull; {{ kpi.onayli_count }} onaylı &bull; {{ kpi.odendi_count }} ödendi</span>
+  </div>
+</section>
+
+{% set has_active_filters = filters.q or filters.durum or filters.gider_tipi or filters.para_birimi or filters.baslangic or filters.bitis %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('gelen_fatura.gelen_faturalar_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="gf_q">Arama</label>
+      <input id="gf_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Fatura no, tedarikçi ünvanı, açıklama...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="gf_tip">Gider Tipi</label>
+      <select id="gf_tip" name="gider_tipi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kod, lbl in gider_tipleri %}
+          <option value="{{ kod }}" {% if filters.gider_tipi == kod %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="gf_durum">Durum</label>
+      <select id="gf_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kod, lbl in durumlar %}
+          <option value="{{ kod }}" {% if filters.durum == kod %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="gf_pb">Döviz</label>
+      <select id="gf_pb" name="para_birimi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for pb in para_birimleri %}
+          <option value="{{ pb }}" {% if filters.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="gf_bas">Başlangıç</label>
+      <input id="gf_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="gf_bit">Bitiş</label>
+      <input id="gf_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('gelen_fatura.gelen_faturalar_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Gelen Faturalar <span class="fiori-count-badge">{{ faturalar|length }}</span></h2>
+  </div>
+
+  {% if faturalar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Fatura No / Tarih</th>
+            <th>Tedarikçi (Cari)</th>
+            <th>Gider Tipi</th>
+            <th class="num">Matrah</th>
+            <th class="num">KDV / Tevkifat</th>
+            <th class="num">Genel Toplam</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in faturalar %}
+            {% set ek_sayisi = evrak_counts.get(f.id, 0) %}
+            <tr>
+              <td>
+                <div class="code-cell">
+                  <a href="{{ url_for('gelen_fatura.gelen_fatura_detail', fatura_id=f.id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">
+                    {{ f.fatura_no }}
+                  </a>
+                  {% if ek_sayisi %}
+                    <span class="fiori-status fiori-status--info" style="font-size:0.68rem; margin-left:4px;">{{ ek_sayisi }} Ek</span>
+                  {% endif %}
+                </div>
+                <div class="cell-sub">{{ f.fatura_tarihi|tr_date }}{% if f.vade_tarihi %} &bull; Vade: {{ f.vade_tarihi|tr_date }}{% endif %}</div>
+              </td>
+              <td>
+                <div class="primary-cell">{{ f.cari.unvan if f.cari else '-' }}</div>
+                <div class="cell-sub cell-sub--code">{{ f.cari.cari_kodu if f.cari else '' }}</div>
+              </td>
+              <td>
+                <span class="fiori-status fiori-status--info">{{ f.gider_tipi_etiketi }}</span>
+                {% if f.para_birimi != 'TRY' %}
+                  <div class="cell-sub">Kur: {{ f.kur|tr_rate }}{% if not f.kur_farkina_tabi %} &bull; Kur Farkı Muaf{% endif %}</div>
+                {% endif %}
+              </td>
+              <td class="num">{{ f.matrah|tr_money(f.para_birimi) }}</td>
+              <td class="num muted-cell">
+                <div>{{ f.kdv_tutari|tr_money(f.para_birimi) }} <span class="cell-sub">(%{{ f.kdv_orani|tr_num(0) }})</span></div>
+                {% if f.tevkifat_orani %}
+                  <div class="cell-sub" style="color:#b45309;">Tev. {{ f.tevkifat_orani }}: -{{ f.tevkifat_tutari|tr_money(f.para_birimi) }}</div>
+                {% endif %}
+              </td>
+              <td class="num primary-cell">{{ f.genel_toplam|tr_money(f.para_birimi) }}</td>
+              <td>
+                {% if f.durum == 'ONAYLANDI' %}
+                  <span class="fiori-status fiori-status--positive">Onaylandı</span>
+                {% elif f.durum == 'ODENDI' %}
+                  <span class="fiori-status fiori-status--info">Ödendi</span>
+                {% elif f.durum == 'IPTAL' %}
+                  <span class="fiori-status fiori-status--negative">İptal</span>
+                {% else %}
+                  <span class="fiori-status fiori-status--neutral">Taslak</span>
+                {% endif %}
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('gelen_fatura.gelen_fatura_detail', fatura_id=f.id) }}" class="fiori-btn fiori-btn--sm">Detay</a>
+                {% if f.durum == 'TASLAK' and can_write('finans') %}
+                  <a href="{{ url_for('gelen_fatura.gelen_fatura_edit', fatura_id=f.id) }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Düzenle</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kayıtlı gelen fatura bulunamadı</p>
+      <p class="fiori-empty-sub">Filtreleri temizleyin veya yeni bir tedarikçi alış/gider faturası kaydedin.</p>
+      {% if can_write('finans') %}
+        <a href="{{ url_for('gelen_fatura.gelen_fatura_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Gelen Fatura</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

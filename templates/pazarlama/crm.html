@@ -1,0 +1,840 @@
+{% extends 'base.html' %}
+
+{% block title %}CRM Formu — Müşteri Temas &amp; Numune Takibi{% endblock %}
+{% block current_app_label %}CRM Formu{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='pazarlama-satis') }}">Pazarlama &amp; Satış</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>CRM Formu</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">CRM Formu</h1>
+    <p class="fiori-page-subtitle">Müşteri görüşmeleri, teklif takibi, çoklu numune gönderimleri ve satış fırsatlarını tek ekranda yönetin.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('master_data.cariler_list', sadece_musteri='1') }}" class="fiori-btn">Müşteri Kartları</a>
+    {% if can_write('master_data') %}
+      <a href="{{ url_for('master_data.cari_create', sadece_musteri='1') }}" class="fiori-btn">+ Yeni Müşteri Kartı</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- CRM Sekme Çubuğu: Temaslar | Numune Gönderimleri -->
+<div class="fiori-card" style="padding:0.45rem 0.75rem; margin-bottom:0.85rem;">
+  <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;" role="tablist" aria-label="CRM Sekmeleri">
+    <a
+      href="{{ url_for('launchpad.pazarlama_crm', tab='temaslar') }}"
+      role="tab"
+      aria-selected="{{ 'true' if active_tab != 'numuneler' else 'false' }}"
+      class="fiori-btn {{ 'fiori-btn--emphasized' if active_tab != 'numuneler' else 'fiori-btn--transparent' }}"
+    >
+      Temas &amp; Görüşmeler <span class="fiori-count-badge" style="margin-left:0.35rem;">{{ temas_count }}</span>
+    </a>
+    <a
+      href="{{ url_for('launchpad.pazarlama_crm', tab='numuneler') }}"
+      role="tab"
+      aria-selected="{{ 'true' if active_tab == 'numuneler' else 'false' }}"
+      class="fiori-btn {{ 'fiori-btn--emphasized' if active_tab == 'numuneler' else 'fiori-btn--transparent' }}"
+    >
+      Numune Gönderimleri <span class="fiori-count-badge" style="margin-left:0.35rem;">{{ numune_count }}</span>
+    </a>
+  </div>
+</div>
+
+{% if active_tab == 'numuneler' %}
+  {# ==================== SEKME 2: ÇOKLU NUMUNE GÖNDERİM TAKİBİ & FOTOĞRAFLAR ==================== #}
+  <datalist id="crmTasCinsiList">
+    {% for tc in tas_cinsleri %}
+      <option value="{{ tc.ad }}"></option>
+    {% endfor %}
+  </datalist>
+  <datalist id="crmYuzeyList">
+    {% for yi in yuzey_islemleri %}
+      <option value="{{ yi.ad }}"></option>
+    {% endfor %}
+  </datalist>
+
+  {% if can_write('master_data') %}
+  <section class="fiori-card fiori-object-section {% if open_form %}fiori-section-highlight{% endif %}" id="numuneQuickFormSection">
+    <h2 class="fiori-section-heading">+ Yeni Numune Gönderimi (Çoklu Kalem &amp; Fotoğraf)</h2>
+    <form
+      method="post"
+      action="{{ url_for('launchpad.pazarlama_crm_numune_create') }}"
+      enctype="multipart/form-data"
+      class="fiori-compact"
+    >
+      <!-- Gönderi Başlık Bilgileri -->
+      <div class="fiori-form-grid fiori-form-grid--4">
+        <div class="fiori-field">
+          <label class="fiori-label" for="num_cari_id">Müşteri <span class="req">*</span></label>
+          <select id="num_cari_id" name="cari_id" class="fiori-select" required>
+            <option value="">— Müşteri seçiniz —</option>
+            {% for m in musteriler %}
+              <option value="{{ m.id }}">{{ m.unvan }} ({{ m.cari_kodu }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="num_tarih">Gönderim Tarihi <span class="req">*</span></label>
+          <input id="num_tarih" name="gonderim_tarihi" type="date" class="fiori-input" value="{{ today_iso }}" required>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="num_kargo">Kargo Firması</label>
+          <input id="num_kargo" name="kargo_firmasi" type="text" class="fiori-input" placeholder="DHL, UPS, FedEx, Yurtiçi..." maxlength="100">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="num_takip">Kargo Takip No</label>
+          <input id="num_takip" name="takip_no" type="text" class="fiori-input fiori-input--code" placeholder="AWB / Takip Kodu" maxlength="100">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="num_durum">Durum <span class="req">*</span></label>
+          <select id="num_durum" name="durum" class="fiori-select" required>
+            {% for kod, lbl in numune_durumlari %}
+              <option value="{{ kod }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field" style="grid-column: span 3;">
+          <label class="fiori-label" for="num_aciklama">Genel Gönderi Notu / Proje Açıklaması</label>
+          <input
+            id="num_aciklama"
+            name="aciklama"
+            type="text"
+            class="fiori-input"
+            placeholder="Örn: Otel lobi ve banyo projesi onay numuneleri, tek pakette 3 taş cinsi..."
+          >
+        </div>
+      </div>
+
+      <!-- Dinamik Numune Kalemleri Tablosu -->
+      <div style="margin-top:0.85rem; padding-top:0.7rem; border-top:1px solid var(--fiori-border);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.45rem; gap:0.5rem; flex-wrap:wrap;">
+          <strong style="font-size:0.84rem; color:var(--fiori-text);">Gönderi İçindeki Numune Kalemleri <span class="req">*</span></strong>
+          <button type="button" id="btnAddNumuneRow" class="fiori-btn fiori-btn--sm">+ Numune Satırı Ekle</button>
+        </div>
+
+        <div class="fiori-table-wrap">
+          <table class="fiori-table fiori-table--compact" style="border-spacing:0 3px;">
+            <thead>
+              <tr>
+                <th style="width:28px;">#</th>
+                <th>Taş Cinsi <span class="req">*</span></th>
+                <th>Yüzey İşlemi</th>
+                <th>Ebat / Adet <span class="req">*</span></th>
+                <th>Satır Notu</th>
+                <th>Kalem Fotoğrafları</th>
+                <th style="width:48px;" class="actions-col">Sil</th>
+              </tr>
+            </thead>
+            <tbody id="numuneItemsBody">
+              <tr>
+                <td class="muted-cell">
+                  <span data-row-index>1</span>
+                  <input type="hidden" name="satir_index[]" value="0" data-row-idx-input>
+                </td>
+                <td>
+                  <input
+                    name="tas_cinsi[]"
+                    type="text"
+                    list="crmTasCinsiList"
+                    class="fiori-input"
+                    placeholder="Örn: Traverten Vein Cut"
+                    maxlength="120"
+                    required
+                  >
+                </td>
+                <td>
+                  <input
+                    name="yuzey_islemi[]"
+                    type="text"
+                    list="crmYuzeyList"
+                    class="fiori-input"
+                    placeholder="Honlu, Cilalı, Fırçalı..."
+                    maxlength="80"
+                  >
+                </td>
+                <td>
+                  <input
+                    name="ebat_adet[]"
+                    type="text"
+                    class="fiori-input"
+                    placeholder="10x10x2 cm · 4 Adet"
+                    maxlength="120"
+                    required
+                  >
+                </td>
+                <td>
+                  <input
+                    name="satir_aciklama[]"
+                    type="text"
+                    class="fiori-input"
+                    placeholder="Damar tonu / seleksiyon notu..."
+                  >
+                </td>
+                <td style="min-width:170px;">
+                  <input
+                    type="file"
+                    name="kalem_fotolar_0"
+                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                    multiple
+                    class="fiori-input js-row-photo-input"
+                    style="padding:3px 6px; font-size:0.75rem;"
+                  >
+                  <div class="js-row-photo-preview" style="display:none; gap:4px; flex-wrap:wrap; margin-top:4px;"></div>
+                </td>
+                <td class="actions-col">
+                  <button type="button" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" data-remove-numune-row disabled>&times;</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <template id="numuneItemRowTpl">
+          <tr>
+            <td class="muted-cell">
+              <span data-row-index>1</span>
+              <input type="hidden" name="satir_index[]" value="0" data-row-idx-input>
+            </td>
+            <td>
+              <input
+                name="tas_cinsi[]"
+                type="text"
+                list="crmTasCinsiList"
+                class="fiori-input"
+                placeholder="Örn: Silver Roots"
+                maxlength="120"
+                required
+              >
+            </td>
+            <td>
+              <input
+                name="yuzey_islemi[]"
+                type="text"
+                list="crmYuzeyList"
+                class="fiori-input"
+                placeholder="Honlu, Cilalı, Fırçalı..."
+                maxlength="80"
+              >
+            </td>
+            <td>
+              <input
+                name="ebat_adet[]"
+                type="text"
+                class="fiori-input"
+                placeholder="15x15x2 cm · 2 Adet"
+                maxlength="120"
+                required
+              >
+            </td>
+            <td>
+              <input
+                name="satir_aciklama[]"
+                type="text"
+                class="fiori-input"
+                placeholder="Damar tonu / seleksiyon notu..."
+              >
+            </td>
+            <td style="min-width:170px;">
+              <input
+                type="file"
+                name="kalem_fotolar_0"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                multiple
+                class="fiori-input js-row-photo-input"
+                style="padding:3px 6px; font-size:0.75rem;"
+              >
+              <div class="js-row-photo-preview" style="display:none; gap:4px; flex-wrap:wrap; margin-top:4px;"></div>
+            </td>
+            <td class="actions-col">
+              <button type="button" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" data-remove-numune-row>&times;</button>
+            </td>
+          </tr>
+        </template>
+      </div>
+
+      <!-- Opsiyonel Genel / Koli & Kargo Fotoğrafı -->
+      <div style="margin-top:0.75rem; padding-top:0.65rem; border-top:1px solid var(--fiori-border); display:flex; justify-content:space-between; align-items:flex-end; gap:0.85rem; flex-wrap:wrap;">
+        <div class="fiori-field" style="flex:1 1 320px; margin:0;">
+          <label class="fiori-label" for="numunePhotoInput">Genel / Koli &amp; Kargo Fotoğrafı (Opsiyonel) <span class="muted-cell" style="font-weight:400;">(JPG, PNG, WEBP · Çoklu seçim · Maks. 15 MB)</span></label>
+          <input
+            id="numunePhotoInput"
+            name="fotograflar"
+            type="file"
+            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+            multiple
+            class="fiori-input"
+            style="padding:4px 8px;"
+          >
+        </div>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Numune Gönderimini Kaydet</button>
+      </div>
+      <div id="numunePhotoPreviewStrip" style="display:none; gap:0.5rem; flex-wrap:wrap; margin-top:0.55rem;"></div>
+    </form>
+  </section>
+  {% endif %}
+
+  <!-- Numune Filtre Çubuğu -->
+  {% set has_num_filters = filters.cari_id or filters.durum or filters.q %}
+  <section class="fiori-card fiori-filterbar">
+    <form method="get" action="{{ url_for('launchpad.pazarlama_crm') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+      <input type="hidden" name="tab" value="numuneler">
+      <div class="fiori-field">
+        <label class="fiori-label" for="f_num_q">Arama</label>
+        <input id="f_num_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Taş cinsi, takip no, kargo veya müşteri...">
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="f_num_cari">Müşteri</label>
+        <select id="f_num_cari" name="cari_id" class="fiori-select">
+          <option value="">Tümü</option>
+          {% for m in musteriler %}
+            <option value="{{ m.id }}" {% if filters.cari_id == (m.id|string) %}selected{% endif %}>{{ m.unvan }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="f_num_durum">Durum</label>
+        <select id="f_num_durum" name="durum" class="fiori-select">
+          <option value="">Tümü</option>
+          {% for kod, lbl in numune_durumlari %}
+            <option value="{{ kod }}" {% if filters.durum == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      {% if has_num_filters %}
+        <div class="fiori-filterbar-actions">
+          <a href="{{ url_for('launchpad.pazarlama_crm', tab='numuneler') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+        </div>
+      {% endif %}
+    </form>
+  </section>
+
+  <!-- Numune Gönderimleri Tablosu -->
+  <section class="fiori-card">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">
+        Numune Gönderimleri <span class="fiori-count-badge">{{ numuneler|length }}</span>
+      </h2>
+    </div>
+
+    {% if numuneler %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Tarih</th>
+              <th>Müşteri</th>
+              <th>Numune Kalemleri</th>
+              <th>Fotoğraf</th>
+              <th>Kargo &amp; Takip No</th>
+              <th>Durum</th>
+              <th class="actions-col">İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for n in numuneler %}
+              {% set gen_photos = numune_photos.get(n.id, []) %}
+              {% set ns = namespace(total_photos=gen_photos|length, first_url='', first_dl='', first_title='') %}
+              {% for k in n.kalemler %}
+                {% set k_ph = kalem_photos.get(k.id, []) %}
+                {% set ns.total_photos = ns.total_photos + (k_ph|length) %}
+                {% if not ns.first_url and k_ph %}
+                  {% set ns.first_url = url_for('launchpad.pazarlama_crm_numune_kalem_photo_view', numune_id=n.id, kalem_id=k.id, belge_id=k_ph[0].id) %}
+                  {% set ns.first_dl = url_for('launchpad.pazarlama_crm_numune_kalem_photo_view', numune_id=n.id, kalem_id=k.id, belge_id=k_ph[0].id, download='1') %}
+                  {% set ns.first_title = k.tas_cinsi ~ (' · ' ~ k.yuzey_islemi if k.yuzey_islemi else '') %}
+                {% endif %}
+              {% endfor %}
+              {% if not ns.first_url and gen_photos %}
+                {% set ns.first_url = url_for('launchpad.pazarlama_crm_numune_photo_view', numune_id=n.id, belge_id=gen_photos[0].id) %}
+                {% set ns.first_dl = url_for('launchpad.pazarlama_crm_numune_photo_view', numune_id=n.id, belge_id=gen_photos[0].id, download='1') %}
+                {% set ns.first_title = 'Genel / Koli — ' ~ gen_photos[0].dosya_adi %}
+              {% endif %}
+              {% set is_open = (open_numune_id == (n.id|string)) %}
+              <tr>
+                <td class="muted-cell" style="white-space:nowrap;">{{ n.gonderim_tarihi|tr_date }}</td>
+                <td>
+                  {% if n.cari %}
+                    <a href="{{ url_for('cari.cari_detail', cari_id=n.cari.id) }}" class="primary-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ n.cari.unvan }}</a>
+                    <div class="cell-sub cell-sub--code">{{ n.cari.cari_kodu }}</div>
+                  {% else %}
+                    -
+                  {% endif %}
+                </td>
+                <td>
+                  <div class="primary-cell">
+                    <span class="fiori-status fiori-status--info" style="margin-right:4px;">{{ n.kalem_sayisi }} kalem</span>
+                    {{ n.kalem_ozeti }}
+                  </div>
+                  <div class="cell-sub">
+                    {% if n.kalemler %}
+                      {{ n.kalemler[0].yuzey_islemi or '' }}{% if n.kalemler[0].yuzey_islemi and n.kalemler[0].ebat_adet %} &bull; {% endif %}{{ n.kalemler[0].ebat_adet }}
+                    {% else %}
+                      {{ n.yuzey_islemi or '' }}{% if n.yuzey_islemi and n.ebat_adet %} &bull; {% endif %}{{ n.ebat_adet or '' }}
+                    {% endif %}
+                    {% if n.aciklama %} &bull; {{ n.aciklama }}{% endif %}
+                  </div>
+                </td>
+                <td style="white-space:nowrap;">
+                  {% if ns.total_photos > 0 %}
+                    <div style="display:flex; align-items:center; gap:0.35rem;">
+                      {% if ns.first_url %}
+                        <img
+                          src="{{ ns.first_url }}"
+                          alt="{{ ns.first_title }}"
+                          class="js-numune-lightbox"
+                          data-src="{{ ns.first_url }}"
+                          data-download="{{ ns.first_dl }}"
+                          data-title="{{ ns.first_title }}"
+                          style="width:32px; height:24px; object-fit:cover; border-radius:4px; border:1px solid var(--fiori-border); cursor:pointer;"
+                        >
+                      {% endif %}
+                      <button
+                        type="button"
+                        class="fiori-status fiori-status--positive js-toggle-numune-detail"
+                        data-target="numuneDetailRow-{{ n.id }}"
+                        style="cursor:pointer; border:none;"
+                      >{{ ns.total_photos }} foto</button>
+                    </div>
+                  {% else %}
+                    <span class="muted-cell">0 foto</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if can_write('master_data') %}
+                    <form
+                      id="numUpdateForm{{ n.id }}"
+                      method="post"
+                      action="{{ url_for('launchpad.pazarlama_crm_numune_update', numune_id=n.id) }}"
+                      style="display:flex; gap:0.3rem; align-items:center; flex-wrap:wrap;"
+                    >
+                      <input
+                        type="text"
+                        name="kargo_firmasi"
+                        value="{{ n.kargo_firmasi or '' }}"
+                        class="fiori-input"
+                        placeholder="Kargo"
+                        style="height:26px; width:88px; padding:2px 6px; font-size:0.78rem;"
+                      >
+                      <input
+                        type="text"
+                        name="takip_no"
+                        value="{{ n.takip_no or '' }}"
+                        class="fiori-input fiori-input--code"
+                        placeholder="Takip No"
+                        style="height:26px; width:120px; padding:2px 6px; font-size:0.78rem;"
+                      >
+                    </form>
+                  {% else %}
+                    <div class="primary-cell">{{ n.kargo_firmasi or '-' }}</div>
+                    <div class="cell-sub cell-sub--code">{{ n.takip_no or '-' }}</div>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if can_write('master_data') %}
+                    <select
+                      name="durum"
+                      form="numUpdateForm{{ n.id }}"
+                      class="fiori-select"
+                      style="height:26px; min-width:116px; padding:2px 6px; font-size:0.78rem;"
+                    >
+                      {% for kod, lbl in numune_durumlari %}
+                        <option value="{{ kod }}" {% if n.durum == kod %}selected{% endif %}>{{ lbl }}</option>
+                      {% endfor %}
+                    </select>
+                  {% else %}
+                    {% if n.durum == 'ONAYLANDI' %}
+                      <span class="fiori-status fiori-status--positive">{{ n.durum_etiketi }}</span>
+                    {% elif n.durum == 'RED' %}
+                      <span class="fiori-status fiori-status--negative">{{ n.durum_etiketi }}</span>
+                    {% elif n.durum in ('KARGOLANDI', 'TESLIM_EDILDI') %}
+                      <span class="fiori-status fiori-status--info">{{ n.durum_etiketi }}</span>
+                    {% else %}
+                      <span class="fiori-status fiori-status--neutral">{{ n.durum_etiketi }}</span>
+                    {% endif %}
+                  {% endif %}
+                </td>
+                <td class="actions-col" style="white-space:nowrap;">
+                  <button
+                    type="button"
+                    class="fiori-btn fiori-btn--transparent fiori-btn--sm js-toggle-numune-detail"
+                    data-target="numuneDetailRow-{{ n.id }}"
+                    aria-expanded="{{ 'true' if is_open else 'false' }}"
+                  >Detay</button>
+                  {% if can_write('master_data') %}
+                    <button type="submit" form="numUpdateForm{{ n.id }}" class="fiori-btn fiori-btn--sm">Kaydet</button>
+                    <form method="post" action="{{ url_for('launchpad.pazarlama_crm_numune_delete', numune_id=n.id) }}" style="display:inline;">
+                      <button type="submit" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm">Sil</button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+
+              <!-- Genişletilebilir Detay Paneli: Kalem Bazlı Fotoğraflar + Genel / Koli Fotoğrafları -->
+              <tr id="numuneDetailRow-{{ n.id }}" style="{{ '' if is_open else 'display:none;' }} background:#f8fafc;">
+                <td colspan="7" style="padding:0.75rem 0.9rem;">
+                  <div style="font-size:0.82rem; font-weight:600; margin-bottom:0.45rem; color:var(--fiori-text);">
+                    Numune Kalemleri &amp; Kalem Fotoğrafları ({{ n.kalem_sayisi }})
+                  </div>
+
+                  <table class="fiori-table fiori-table--compact" style="border-spacing:0 4px; margin:0 0 0.85rem;">
+                    <thead>
+                      <tr>
+                        <th style="width:24%;">Taş Cinsi &amp; Yüzey</th>
+                        <th style="width:18%;">Ebat / Adet &amp; Not</th>
+                        <th>Kalem Fotoğrafları</th>
+                        {% if can_write('master_data') %}
+                          <th class="actions-col" style="width:82px;">Kalem</th>
+                        {% endif %}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% if n.kalemler %}
+                        {% for k in n.kalemler %}
+                          {% set k_photos = kalem_photos.get(k.id, []) %}
+                          {% set k_label = k.tas_cinsi ~ (' · ' ~ k.yuzey_islemi if k.yuzey_islemi else '') %}
+                          <tr>
+                            <td>
+                              <div class="primary-cell">{{ k.tas_cinsi }}</div>
+                              <div class="cell-sub">{{ k.yuzey_islemi or 'Yüzey belirtilmedi' }}</div>
+                            </td>
+                            <td>
+                              <div>{{ k.ebat_adet }}</div>
+                              {% if k.aciklama %}
+                                <div class="cell-sub">{{ k.aciklama }}</div>
+                              {% endif %}
+                            </td>
+                            <td>
+                              <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
+                                {% for ph in k_photos %}
+                                  <div style="border:1px solid var(--fiori-border); border-radius:5px; background:#fff; padding:3px; width:88px; display:flex; flex-direction:column; gap:3px;">
+                                    <img
+                                      src="{{ url_for('launchpad.pazarlama_crm_numune_kalem_photo_view', numune_id=n.id, kalem_id=k.id, belge_id=ph.id) }}"
+                                      alt="{{ k_label }}"
+                                      class="js-numune-lightbox"
+                                      data-src="{{ url_for('launchpad.pazarlama_crm_numune_kalem_photo_view', numune_id=n.id, kalem_id=k.id, belge_id=ph.id) }}"
+                                      data-download="{{ url_for('launchpad.pazarlama_crm_numune_kalem_photo_view', numune_id=n.id, kalem_id=k.id, belge_id=ph.id, download='1') }}"
+                                      data-title="{{ k_label }} — {{ ph.dosya_adi }}"
+                                      style="width:100%; height:56px; object-fit:cover; border-radius:3px; cursor:pointer;"
+                                    >
+                                    <div style="display:flex; justify-content:space-between; gap:2px;">
+                                      <a
+                                        href="{{ url_for('launchpad.pazarlama_crm_numune_kalem_photo_view', numune_id=n.id, kalem_id=k.id, belge_id=ph.id, download='1') }}"
+                                        class="fiori-btn fiori-btn--transparent fiori-btn--sm"
+                                        style="padding:0 4px; font-size:10.5px; height:20px;"
+                                      >İndir</a>
+                                      {% if can_write('master_data') %}
+                                        <form
+                                          method="post"
+                                          action="{{ url_for('launchpad.pazarlama_crm_numune_kalem_photo_delete', numune_id=n.id, kalem_id=k.id, belge_id=ph.id) }}"
+                                          style="display:inline;"
+                                        >
+                                          <button type="submit" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" style="padding:0 4px; font-size:10.5px; height:20px;">Sil</button>
+                                        </form>
+                                      {% endif %}
+                                    </div>
+                                  </div>
+                                {% endfor %}
+
+                                {% if can_write('master_data') %}
+                                  <form
+                                    method="post"
+                                    action="{{ url_for('launchpad.pazarlama_crm_numune_kalem_photo_upload', numune_id=n.id, kalem_id=k.id) }}"
+                                    enctype="multipart/form-data"
+                                    style="display:flex; gap:0.3rem; align-items:center; flex-wrap:wrap;"
+                                  >
+                                    <input
+                                      type="file"
+                                      name="fotograflar"
+                                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                      multiple
+                                      required
+                                      class="fiori-input"
+                                      style="width:155px; height:26px; padding:2px 5px; font-size:0.74rem;"
+                                    >
+                                    <button type="submit" class="fiori-btn fiori-btn--sm">+ Fotoğraf Ekle</button>
+                                  </form>
+                                {% elif not k_photos %}
+                                  <span class="muted-cell">Fotoğraf yok</span>
+                                {% endif %}
+                              </div>
+                            </td>
+                            {% if can_write('master_data') %}
+                              <td class="actions-col">
+                                <form
+                                  method="post"
+                                  action="{{ url_for('launchpad.pazarlama_crm_numune_kalem_delete', numune_id=n.id, kalem_id=k.id) }}"
+                                  style="display:inline;"
+                                >
+                                  <button type="submit" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm">Kalemi Sil</button>
+                                </form>
+                              </td>
+                            {% endif %}
+                          </tr>
+                        {% endfor %}
+                      {% else %}
+                        <tr>
+                          <td class="primary-cell">{{ n.tas_cinsi or '-' }}</td>
+                          <td>{{ n.ebat_adet or '-' }}</td>
+                          <td class="muted-cell">-</td>
+                          {% if can_write('master_data') %}<td></td>{% endif %}
+                        </tr>
+                      {% endif %}
+                    </tbody>
+                  </table>
+
+                  <!-- Alt Bölüm: Genel / Koli & Kargo Fotoğrafları (kaynak_tip='NUMUNE') -->
+                  <div style="padding-top:0.6rem; border-top:1px solid var(--fiori-border);">
+                    <div style="font-size:0.78rem; font-weight:600; margin-bottom:0.4rem; color:var(--fiori-text-muted);">
+                      Genel / Koli &amp; Kargo Fotoğrafları ({{ gen_photos|length }})
+                    </div>
+
+                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                      {% for ph in gen_photos %}
+                        <div style="border:1px solid var(--fiori-border); border-radius:6px; background:#fff; padding:4px; width:96px; display:flex; flex-direction:column; gap:3px;">
+                          <img
+                            src="{{ url_for('launchpad.pazarlama_crm_numune_photo_view', numune_id=n.id, belge_id=ph.id) }}"
+                            alt="{{ ph.dosya_adi }}"
+                            class="js-numune-lightbox"
+                            data-src="{{ url_for('launchpad.pazarlama_crm_numune_photo_view', numune_id=n.id, belge_id=ph.id) }}"
+                            data-download="{{ url_for('launchpad.pazarlama_crm_numune_photo_view', numune_id=n.id, belge_id=ph.id, download='1') }}"
+                            data-title="Genel / Koli — {{ ph.dosya_adi }} ({{ ph.boyut_metni }})"
+                            style="width:100%; height:60px; object-fit:cover; border-radius:4px; cursor:pointer;"
+                          >
+                          <div style="display:flex; justify-content:space-between; gap:3px;">
+                            <a
+                              href="{{ url_for('launchpad.pazarlama_crm_numune_photo_view', numune_id=n.id, belge_id=ph.id, download='1') }}"
+                              class="fiori-btn fiori-btn--transparent fiori-btn--sm"
+                              style="padding:0 4px; font-size:10.5px; height:20px;"
+                            >İndir</a>
+                            {% if can_write('master_data') %}
+                              <form
+                                method="post"
+                                action="{{ url_for('launchpad.pazarlama_crm_numune_photo_delete', numune_id=n.id, belge_id=ph.id) }}"
+                                style="display:inline;"
+                              >
+                                <button type="submit" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" style="padding:0 4px; font-size:10.5px; height:20px;">Sil</button>
+                              </form>
+                            {% endif %}
+                          </div>
+                        </div>
+                      {% endfor %}
+
+                      {% if can_write('master_data') %}
+                        <form
+                          method="post"
+                          action="{{ url_for('launchpad.pazarlama_crm_numune_photo_upload', numune_id=n.id) }}"
+                          enctype="multipart/form-data"
+                          style="display:flex; gap:0.35rem; align-items:center; flex-wrap:wrap;"
+                        >
+                          <input
+                            type="file"
+                            name="fotograflar"
+                            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                            multiple
+                            required
+                            class="fiori-input"
+                            style="width:170px; height:26px; padding:2px 5px; font-size:0.74rem;"
+                          >
+                          <button type="submit" class="fiori-btn fiori-btn--sm">+ Koli Fotoğrafı Ekle</button>
+                        </form>
+                      {% elif not gen_photos %}
+                        <span class="muted-cell">Genel/koli fotoğrafı eklenmedi.</span>
+                      {% endif %}
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">
+        <p class="fiori-empty-title">Henüz numune gönderim kaydı bulunmuyor</p>
+        <p class="fiori-empty-desc">Yukarıdaki formdan müşterilerinize gönderdiğiniz taş numunelerini, kalem detaylarını ve fotoğraflarını kaydedebilirsiniz.</p>
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- Fotoğraf Lightbox Modalı -->
+  <div id="numuneLightboxModal" class="fiori-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="numuneLightboxTitle">
+    <div class="fiori-modal-dialog" style="max-width:860px;">
+      <div class="fiori-modal-header">
+        <h3 id="numuneLightboxTitle" class="fiori-modal-title">Numune Fotoğrafı</h3>
+        <div style="display:flex; gap:0.4rem; align-items:center;">
+          <a id="numuneLightboxDownload" href="#" class="fiori-btn fiori-btn--sm">İndir</a>
+          <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm" data-close-lightbox aria-label="Kapat">&times;</button>
+        </div>
+      </div>
+      <div class="fiori-modal-body" style="text-align:center; background:#0f172a; padding:0.75rem;">
+        <img id="numuneLightboxImg" src="" alt="Numune önizleme" style="max-width:100%; max-height:72vh; object-fit:contain; border-radius:4px;">
+      </div>
+    </div>
+  </div>
+
+{% else %}
+  {# ==================== SEKME 1: TEMAS & GÖRÜŞME KAYITLARI ==================== #}
+  {% if can_write('master_data') %}
+  <section class="fiori-card fiori-object-section {% if open_form %}fiori-section-highlight{% endif %}" id="crmQuickFormSection">
+    <h2 class="fiori-section-heading">+ Yeni CRM Temas / Görüşme Kaydı</h2>
+    <form method="post" action="{{ url_for('launchpad.pazarlama_crm') }}" class="fiori-compact">
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field">
+          <label class="fiori-label" for="crm_cari_id">Müşteri <span class="req">*</span></label>
+          <select id="crm_cari_id" name="cari_id" class="fiori-select" required>
+            <option value="">— Müşteri seçiniz —</option>
+            {% for m in musteriler %}
+              <option value="{{ m.id }}">{{ m.unvan }} ({{ m.cari_kodu }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="crm_kanal">İletişim Kanalı <span class="req">*</span></label>
+          <select id="crm_kanal" name="kanal" class="fiori-select" required>
+            {% for kod, lbl in temas_kanallari %}
+              <option value="{{ kod }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="crm_tarih">Görüşme Tarihi <span class="req">*</span></label>
+          <input id="crm_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}" required>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="crm_ozet">Görüşme, Teklif, Numune / Fırsat Özeti <span class="req">*</span></label>
+          <textarea
+            id="crm_ozet"
+            name="ozet"
+            rows="2"
+            class="fiori-input"
+            placeholder="Örn: Honlu Traverten 60x60 numune talebi alındı, FOB İzmir teklif hazırlanacak..."
+            required
+          ></textarea>
+        </div>
+      </div>
+      <div style="margin-top:0.75rem; display:flex; justify-content:flex-end;">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Temas Kaydını Kaydet</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <!-- Filtre Çubuğu -->
+  {% set has_active_filters = filters.cari_id or filters.kanal or filters.q %}
+  <section class="fiori-card fiori-filterbar">
+    <form method="get" action="{{ url_for('launchpad.pazarlama_crm') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+      <div class="fiori-field">
+        <label class="fiori-label" for="f_crm_q">Arama</label>
+        <input id="f_crm_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Müşteri adı veya görüşme notu...">
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="f_crm_cari">Müşteri</label>
+        <select id="f_crm_cari" name="cari_id" class="fiori-select">
+          <option value="">Tümü</option>
+          {% for m in musteriler %}
+            <option value="{{ m.id }}" {% if filters.cari_id == (m.id|string) %}selected{% endif %}>{{ m.unvan }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="f_crm_kanal">Kanal</label>
+        <select id="f_crm_kanal" name="kanal" class="fiori-select">
+          <option value="">Tümü</option>
+          {% for kod, lbl in temas_kanallari %}
+            <option value="{{ kod }}" {% if filters.kanal == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      {% if has_active_filters %}
+        <div class="fiori-filterbar-actions">
+          <a href="{{ url_for('launchpad.pazarlama_crm') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+        </div>
+      {% endif %}
+    </form>
+  </section>
+
+  <!-- Temas Geçmişi Tablosu -->
+  <section class="fiori-card">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">
+        CRM Temas Kayıtları <span class="fiori-count-badge">{{ temaslar|length }}</span>
+      </h2>
+    </div>
+
+    {% if temaslar %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Tarih</th>
+              <th>Müşteri</th>
+              <th>Kanal</th>
+              <th>Görüşme / Fırsat Özeti</th>
+              <th>Kaydeden</th>
+              <th class="actions-col">İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for t in temaslar %}
+              <tr>
+                <td class="muted-cell" style="white-space:nowrap;">{{ t.tarih|tr_date }}</td>
+                <td>
+                  {% if t.cari %}
+                    <a href="{{ url_for('cari.cari_detail', cari_id=t.cari.id) }}" class="primary-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ t.cari.unvan }}</a>
+                    <div class="cell-sub cell-sub--code">{{ t.cari.cari_kodu }}</div>
+                  {% else %}
+                    -
+                  {% endif %}
+                </td>
+                <td><span class="fiori-status fiori-status--info">{{ t.kanal_etiketi }}</span></td>
+                <td>{{ t.ozet }}</td>
+                <td class="muted-cell">{{ t.olusturan.ad_soyad if t.olusturan else '-' }}</td>
+                <td class="actions-col">
+                  {% if can_write('master_data') %}
+                    <form method="post" action="{{ url_for('launchpad.pazarlama_crm_delete', temas_id=t.id) }}" style="display:inline;">
+                      <button type="submit" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm">Sil</button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">
+        <p class="fiori-empty-title">Henüz CRM temas kaydı bulunmuyor</p>
+        <p class="fiori-empty-desc">Yukarıdaki formdan ilk müşteri görüşme veya fırsat kaydınızı ekleyebilirsiniz.</p>
+      </div>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if active_tab == 'numuneler' %}
+  <script src="{{ url_for('static', filename='js/crm_numune.js') }}"></script>
+{% endif %}
+{% endblock %}

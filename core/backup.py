@@ -1,0 +1,1368 @@
+"""MermerERP Yerel + Bulut (rclone) Yedekleme, Doğrulama ve Felaket Kurtarma Motoru.
+
+İki ayrı yedek türü üretir:
+1. Sistem (Uygulama) Yedeği: backups/sistem/sistem_YYYYMMDD_HHMMSS.zip (+ .sha256)
+2. Veri Yedeği:
+   - backups/veri/veri_db_YYYYMMDD_HHMMSS.sql.gz (+ .sha256)
+   - backups/veri/veri_uploads_YYYYMMDD_HHMMSS.zip (+ .sha256)
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.engine.url import make_url
+
+from core.config import BASE_DIR, Config
+
+ALLOWED_BACKUP_EXTENSIONS: frozenset[str] = frozenset({".sql", ".dump", ".backup", ".gz", ".zip"})
+
+SYSTEM_BACKUP_INCLUDE_FILES: tuple[str, ...] = (
+    "app.py",
+    "requirements.txt",
+    "kur.ps1",
+    "kur.sh",
+    ".env.example",
+)
+SYSTEM_BACKUP_INCLUDE_DIRS: tuple[str, ...] = (
+    "core",
+    "modules",
+    "templates",
+    "static",
+    "scripts",
+)
+SYSTEM_BACKUP_EXCLUDED_NAMES: frozenset[str] = frozenset(
+    {
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".git",
+        "backups",
+        "uploads",
+        ".env",
+        ".pytest_cache",
+        ".ruff_cache",
+        "node_modules",
+    }
+)
+SYSTEM_BACKUP_EXCLUDED_SUFFIXES: frozenset[str] = frozenset({".pyc", ".pyo", ".pyd"})
+
+SETTINGS_FILENAME = "backup_settings.json"
+
+
+# ============================================================================
+# DİZİN VE AYAR YARDIMCILARI
+# ============================================================================
+
+
+def get_backup_dir(override: Path | str | None = None) -> Path:
+    """Güvenli yedekleme kök dizinini döndürür ve yoksa oluşturur."""
+    if override is not None:
+        target = Path(override)
+    else:
+        env_val = os.getenv("MERMER_BACKUP_DIR", "").strip()
+        target = Path(env_val) if env_val else Config.BACKUP_DIR
+    target = target.resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def get_system_backup_dir(backup_dir: Path | str | None = None) -> Path:
+    """Sistem (uygulama kodu) yedekleri dizini (backups/sistem/)."""
+    target = get_backup_dir(backup_dir) / "sistem"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def get_data_backup_dir(backup_dir: Path | str | None = None) -> Path:
+    """Veri (veritabanı + uploads) yedekleri dizini (backups/veri/)."""
+    target = get_backup_dir(backup_dir) / "veri"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def get_uploads_dir(override: Path | str | None = None) -> Path:
+    """Belge ekleri ve fotoğrafların bulunduğu uploads/ kök dizinini döndürür."""
+    if override is not None:
+        return Path(override).resolve()
+    env_root = os.getenv("MERMER_UPLOADS_ROOT_DIR", "").strip()
+    if env_root:
+        return Path(env_root).resolve()
+    env_upload = os.getenv("MERMER_UPLOAD_DIR", "").strip()
+    if env_upload:
+        p = Path(env_upload).resolve()
+        return p.parent if p.name == "belgeler" else p
+    return (BASE_DIR / "uploads").resolve()
+
+
+def _parse_bool(val: Any, default: bool = False) -> bool:
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    return str(val).strip().lower() in {"1", "true", "yes", "on", "evet"}
+
+
+def _parse_retention_days(val: Any, default: int = 30) -> int:
+    try:
+        parsed = int(str(val).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(3650, parsed))
+
+
+def load_backup_settings(backup_dir: Path | str | None = None) -> dict[str, Any]:
+    """Yedekleme ve bulut ayarlarını (backup_settings.json -> .env fallback) okur."""
+    bdir = get_backup_dir(backup_dir)
+    settings_path = bdir / SETTINGS_FILENAME
+
+    cloud_enabled = _parse_bool(
+        os.getenv("BACKUP_CLOUD_ENABLED", str(Config.BACKUP_CLOUD_ENABLED)),
+        default=False,
+    )
+    rclone_remote = os.getenv("BACKUP_RCLONE_REMOTE", Config.BACKUP_RCLONE_REMOTE).strip()
+    retention_days = _parse_retention_days(
+        os.getenv("BACKUP_RETENTION_DAYS", str(Config.BACKUP_RETENTION_DAYS)),
+        default=30,
+    )
+
+    if settings_path.is_file():
+        try:
+            raw = json.loads(settings_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if "cloud_enabled" in raw:
+                    cloud_enabled = _parse_bool(raw["cloud_enabled"], default=cloud_enabled)
+                if "rclone_remote" in raw:
+                    rclone_remote = str(raw["rclone_remote"] or "").strip()
+                if "retention_days" in raw:
+                    retention_days = _parse_retention_days(raw["retention_days"], default=retention_days)
+        except (OSError, ValueError):
+            pass
+
+    return {
+        "cloud_enabled": cloud_enabled,
+        "rclone_remote": rclone_remote,
+        "retention_days": retention_days,
+    }
+
+
+def save_backup_settings(
+    *,
+    cloud_enabled: bool,
+    rclone_remote: str,
+    retention_days: int | str,
+    backup_dir: Path | str | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Yedekleme ve bulut ayarlarını doğrular ve backups/backup_settings.json içine kaydeder."""
+    remote_clean = (rclone_remote or "").strip().rstrip("/")
+    if any(ch in remote_clean for ch in ("\n", "\r", "\x00")):
+        return None, "Uzak rclone adresi geçersiz karakter içeriyor."
+    if cloud_enabled and not remote_clean:
+        return None, "Bulut senkronizasyonu etkinleştirildiğinde rclone uzak adresi (ör. gdrive:MermerERP_Backups) zorunludur."
+    if remote_clean and ":" not in remote_clean:
+        return None, "rclone uzak adresi 'remote:klasor' biçiminde olmalıdır (ör. gdrive:MermerERP_Backups)."
+
+    try:
+        days_int = int(str(retention_days).strip())
+    except (TypeError, ValueError):
+        return None, "Saklama süresi (gün) geçerli bir tam sayı olmalıdır."
+    if days_int < 1 or days_int > 3650:
+        return None, "Saklama süresi 1 ile 3650 gün arasında olmalıdır."
+
+    data = {
+        "cloud_enabled": bool(cloud_enabled),
+        "rclone_remote": remote_clean,
+        "retention_days": days_int,
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    bdir = get_backup_dir(backup_dir)
+    settings_path = bdir / SETTINGS_FILENAME
+    try:
+        settings_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as exc:
+        return None, f"Ayarlar kaydedilemedi: {exc}"
+
+    return {
+        "cloud_enabled": data["cloud_enabled"],
+        "rclone_remote": data["rclone_remote"],
+        "retention_days": data["retention_days"],
+    }, None
+
+
+def format_file_size(size_bytes: int) -> str:
+    """Bayt cinsinden dosya boyutunu okunabilir metne çevirir."""
+    size = max(0, int(size_bytes))
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    if size < 1024 * 1024 * 1024:
+        return f"{size / (1024 * 1024):.2f} MB"
+    return f"{size / (1024 * 1024 * 1024):.2f} GB"
+
+
+# ============================================================================
+# SHA-256 DOĞRULAMA YARDIMCILARI
+# ============================================================================
+
+
+def compute_sha256(file_path: Path) -> str:
+    """Dosyanın SHA-256 özetini hesaplar."""
+    digest = hashlib.sha256()
+    with file_path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def sha256_sidecar_path(file_path: Path) -> Path:
+    """Yedek dosyasına eşlik eden .sha256 dosya yolunu döndürür."""
+    return Path(f"{file_path}.sha256")
+
+
+def write_sha256_file(file_path: Path) -> tuple[Path, str]:
+    """Dosya için standart formatta .sha256 checksum dosyası üretir."""
+    checksum = compute_sha256(file_path)
+    sidecar = sha256_sidecar_path(file_path)
+    sidecar.write_text(f"{checksum}  {file_path.name}\n", encoding="utf-8")
+    return sidecar, checksum
+
+
+def read_sha256_file(file_path: Path) -> str | None:
+    """Eşlik eden .sha256 dosyasından beklenen hex özeti okur."""
+    sidecar = sha256_sidecar_path(file_path)
+    if not sidecar.is_file():
+        return None
+    try:
+        content = sidecar.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not content:
+        return None
+    token = content.split()[0].strip().lower()
+    if len(token) == 64 and all(c in "0123456789abcdef" for c in token):
+        return token
+    return None
+
+
+def verify_sha256(file_path: Path) -> tuple[str, str | None]:
+    """Dosyanın SHA-256 bütünlüğünü doğrular.
+
+    Returns:
+        ("valid", actual_hex) | ("missing", None) | ("invalid", detail_msg)
+    """
+    if not file_path.is_file():
+        return "invalid", "Dosya bulunamadı."
+    expected = read_sha256_file(file_path)
+    if expected is None:
+        return "missing", None
+    try:
+        actual = compute_sha256(file_path)
+    except OSError as exc:
+        return "invalid", f"Dosya okunamadı: {exc}"
+    if actual.lower() == expected.lower():
+        return "valid", actual
+    return "invalid", f"Beklenen: {expected[:12]}… / Hesaplanan: {actual[:12]}…"
+
+
+# ============================================================================
+# HARİCİ ARAÇ BULUCULAR (pg_dump, psql, pg_restore, rclone)
+# ============================================================================
+
+
+def _find_pg_tool(tool_name: str, env_var: str) -> str | None:
+    explicit = os.getenv(env_var, "").strip()
+    if explicit and Path(explicit).is_file():
+        return explicit
+
+    found = shutil.which(tool_name)
+    if found:
+        return found
+
+    if sys.platform == "win32":
+        exe_name = f"{tool_name}.exe"
+        pg_root = Path(r"C:\Program Files\PostgreSQL")
+        if pg_root.exists():
+            candidates = sorted(
+                (
+                    p / "bin" / exe_name
+                    for p in pg_root.iterdir()
+                    if p.is_dir() and (p / "bin" / exe_name).is_file()
+                ),
+                key=lambda p: p.parent.parent.name,
+                reverse=True,
+            )
+            if candidates:
+                return str(candidates[0])
+    return None
+
+
+def find_pg_dump_binary() -> str | None:
+    """Sistemdeki pg_dump çalıştırılabilir dosyasını bulur."""
+    return _find_pg_tool("pg_dump", "PG_DUMP_PATH")
+
+
+def find_psql_binary() -> str | None:
+    """Sistemdeki psql çalıştırılabilir dosyasını bulur."""
+    return _find_pg_tool("psql", "PSQL_PATH")
+
+
+def find_pg_restore_binary() -> str | None:
+    """Sistemdeki pg_restore çalıştırılabilir dosyasını bulur."""
+    return _find_pg_tool("pg_restore", "PG_RESTORE_PATH")
+
+
+def find_rclone_binary() -> str | None:
+    """Sistemdeki rclone çalıştırılabilir dosyasını bulur."""
+    explicit = os.getenv("RCLONE_PATH", "").strip()
+    if explicit and Path(explicit).is_file():
+        return explicit
+    return shutil.which("rclone")
+
+
+def get_cloud_status(backup_dir: Path | str | None = None) -> dict[str, Any]:
+    """Bulut yedekleme (rclone) yapılandırma ve hazır olma durumunu döndürür."""
+    settings = load_backup_settings(backup_dir)
+    rclone_path = find_rclone_binary()
+    rclone_available = bool(rclone_path)
+    cloud_enabled = bool(settings["cloud_enabled"])
+    remote = settings["rclone_remote"]
+
+    warning: str | None = None
+    if not rclone_available:
+        warning = (
+            "rclone sistemde kurulu değil. Yerel yedeklemeler sorunsuz çalışmaya devam eder; "
+            "Google Drive / OneDrive bulut eşitlemesi için rclone kurup uzak bağlantıyı tanımlayın."
+        )
+    elif not cloud_enabled:
+        warning = "Bulut senkronizasyonu şu an kapalı. Yedekleme Ayarları bölümünden etkinleştirebilirsiniz."
+    elif not remote:
+        warning = "Bulut senkronizasyonu açık ancak rclone uzak adresi (ör. gdrive:MermerERP_Backups) tanımlanmamış."
+
+    return {
+        "rclone_available": rclone_available,
+        "rclone_path": rclone_path,
+        "cloud_enabled": cloud_enabled,
+        "rclone_remote": remote,
+        "retention_days": settings["retention_days"],
+        "ready": bool(rclone_available and cloud_enabled and remote),
+        "warning": warning,
+    }
+
+
+# ============================================================================
+# SINIFLANDIRMA VE LİSTELEME
+# ============================================================================
+
+
+def classify_backup_filename(filename: str, subdir: str = "") -> tuple[str, str, bool]:
+    """Dosya adına göre (backup_type, Türkçe etiket, geri yüklenebilir mi) döndürür."""
+    low = filename.lower()
+    if low.startswith("sistem_") or subdir == "sistem":
+        return "SISTEM", "Sistem", False
+    if low.startswith("pre_restore_"):
+        return "PRE_RESTORE", "Güvenlik Yedeği (DB)", True
+    if low.startswith("veri_uploads_"):
+        return "UPLOADS", "Uploads", True
+    if low.startswith("veri_db_") or low.endswith((".sql", ".sql.gz", ".dump", ".backup")):
+        return "DB", "DB", True
+    return "DIGER", "Diğer", False
+
+
+def _is_backup_archive(path: Path) -> bool:
+    name_low = path.name.lower()
+    if name_low.endswith(".sha256") or name_low == SETTINGS_FILENAME:
+        return False
+    return path.suffix.lower() in ALLOWED_BACKUP_EXTENSIONS
+
+
+def list_backups(
+    backup_dir: Path | str | None = None,
+    *,
+    include_subdirs: bool = True,
+    verify_checksums: bool = False,
+) -> list[dict[str, Any]]:
+    """Yerel yedekleme dizinindeki (root, sistem/, veri/) yedekleri yeniden eskiye sıralı döndürür."""
+    target_dir = get_backup_dir(backup_dir)
+    scan_dirs: list[tuple[str, Path]] = [("", target_dir)]
+    if include_subdirs:
+        for sub in ("sistem", "veri"):
+            sub_path = target_dir / sub
+            if sub_path.is_dir():
+                scan_dirs.append((sub, sub_path))
+
+    items: list[dict[str, Any]] = []
+    for subdir, folder in scan_dirs:
+        for entry in folder.iterdir():
+            if not entry.is_file() or not _is_backup_archive(entry):
+                continue
+            try:
+                stat = entry.stat()
+            except OSError:
+                continue
+
+            btype, type_label, restorable = classify_backup_filename(entry.name, subdir)
+            rel_path = f"{subdir}/{entry.name}" if subdir else entry.name
+            expected_sha = read_sha256_file(entry)
+            if verify_checksums:
+                sha_status, sha_detail = verify_sha256(entry)
+            else:
+                sha_status = "present" if expected_sha else "missing"
+                sha_detail = expected_sha
+
+            items.append(
+                {
+                    "filename": entry.name,
+                    "rel_path": rel_path,
+                    "subdir": subdir,
+                    "source": "local",
+                    "backup_type": btype,
+                    "type_label": type_label,
+                    "restorable": restorable,
+                    "size_bytes": int(stat.st_size),
+                    "size_label": format_file_size(stat.st_size),
+                    "created_at": datetime.fromtimestamp(stat.st_mtime),
+                    "path": str(entry),
+                    "sha256_status": sha_status,
+                    "sha256_short": (expected_sha[:12] if expected_sha else None),
+                    "sha256_detail": sha_detail,
+                }
+            )
+
+    items.sort(key=lambda x: (x["created_at"], x["filename"]), reverse=True)
+    return items
+
+
+# ============================================================================
+# 1. SİSTEM (UYGULAMA) YEDEĞİ
+# ============================================================================
+
+
+def _is_excluded_rel_path(rel_parts: tuple[str, ...]) -> bool:
+    for part in rel_parts:
+        if part in SYSTEM_BACKUP_EXCLUDED_NAMES:
+            return True
+    if rel_parts:
+        last = rel_parts[-1].lower()
+        for suffix in SYSTEM_BACKUP_EXCLUDED_SUFFIXES:
+            if last.endswith(suffix):
+                return True
+    return False
+
+
+def create_system_backup(
+    *,
+    project_root: Path | str | None = None,
+    backup_dir: Path | str | None = None,
+    upload_cloud: bool = True,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Proje kaynak kodlarını backups/sistem/sistem_YYYYMMDD_HHMMSS.zip olarak paketler."""
+    root = Path(project_root).resolve() if project_root is not None else BASE_DIR.resolve()
+    target_dir = get_system_backup_dir(backup_dir)
+
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"sistem_{ts}.zip"
+    target_path = target_dir / filename
+    counter = 1
+    while target_path.exists():
+        filename = f"sistem_{ts}_{counter}.zip"
+        target_path = target_dir / filename
+        counter += 1
+
+    file_count = 0
+    try:
+        with zipfile.ZipFile(target_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for fname in SYSTEM_BACKUP_INCLUDE_FILES:
+                fpath = root / fname
+                if fpath.is_file() and not _is_excluded_rel_path((fname,)):
+                    zf.write(fpath, arcname=fname)
+                    file_count += 1
+
+            for dname in SYSTEM_BACKUP_INCLUDE_DIRS:
+                dpath = root / dname
+                if not dpath.is_dir():
+                    continue
+                for dirpath, dirnames, filenames in os.walk(dpath):
+                    dirnames[:] = [
+                        d for d in sorted(dirnames) if d not in SYSTEM_BACKUP_EXCLUDED_NAMES
+                    ]
+                    for fname in sorted(filenames):
+                        full = Path(dirpath) / fname
+                        rel = full.relative_to(root)
+                        if _is_excluded_rel_path(rel.parts):
+                            continue
+                        zf.write(full, arcname=rel.as_posix())
+                        file_count += 1
+    except OSError as exc:
+        target_path.unlink(missing_ok=True)
+        return None, f"Sistem yedeği oluşturulamadı: {exc}"
+
+    _, sha256_hex = write_sha256_file(target_path)
+    stat = target_path.stat()
+
+    cloud_uploaded = False
+    cloud_warning: str | None = None
+    if upload_cloud:
+        cloud_uploaded, cloud_warning = upload_file_to_cloud(target_path, "sistem", backup_dir=backup_dir)
+
+    info: dict[str, Any] = {
+        "filename": target_path.name,
+        "rel_path": f"sistem/{target_path.name}",
+        "subdir": "sistem",
+        "backup_type": "SISTEM",
+        "type_label": "Sistem",
+        "size_bytes": int(stat.st_size),
+        "size_label": format_file_size(stat.st_size),
+        "created_at": datetime.fromtimestamp(stat.st_mtime),
+        "path": str(target_path),
+        "file_count": file_count,
+        "sha256": sha256_hex,
+        "sha256_path": str(sha256_sidecar_path(target_path)),
+        "cloud_uploaded": cloud_uploaded,
+        "cloud_warning": cloud_warning,
+    }
+    return info, None
+
+
+# ============================================================================
+# 2. VERİ YEDEĞİ (PostgreSQL .sql.gz + uploads/ .zip)
+# ============================================================================
+
+
+def _run_pg_dump_to_file(
+    *,
+    target_sql_path: Path,
+    database_url: str | None = None,
+) -> tuple[str | None, str | None]:
+    """pg_dump çalıştırır ve çıktıyı target_sql_path konumuna yazar. (db_name, err) döner."""
+    raw_url = database_url or Config.DATABASE_URL
+    try:
+        url = make_url(raw_url)
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Veritabanı bağlantı adresi çözümlenemedi: {exc}"
+
+    if not url.drivername.startswith("postgresql"):
+        return None, f"Yedekleme yalnızca PostgreSQL veritabanları için desteklenir ({url.drivername})."
+
+    pg_dump_bin = find_pg_dump_binary()
+    if not pg_dump_bin:
+        return None, "pg_dump aracı sistemde bulunamadı. PostgreSQL istemci araçlarının kurulu olduğundan emin olun."
+
+    db_name = (url.database or "mermer_erp").strip()
+    cmd: list[str] = [
+        pg_dump_bin,
+        "--format=plain",
+        "--no-owner",
+        "--no-privileges",
+        "--file",
+        str(target_sql_path),
+    ]
+    if url.host:
+        cmd.extend(["--host", str(url.host)])
+    if url.port:
+        cmd.extend(["--port", str(url.port)])
+    if url.username:
+        cmd.extend(["--username", str(url.username)])
+    cmd.append(db_name)
+
+    env = os.environ.copy()
+    if url.password:
+        env["PGPASSWORD"] = str(url.password)
+
+    try:
+        result = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        target_sql_path.unlink(missing_ok=True)
+        return None, "Yedekleme işlemi zaman aşımına uğradı (180 sn)."
+    except OSError as exc:
+        target_sql_path.unlink(missing_ok=True)
+        return None, f"pg_dump çalıştırılamadı: {exc}"
+
+    if result.returncode != 0 or not target_sql_path.is_file():
+        target_sql_path.unlink(missing_ok=True)
+        err_detail = (result.stderr or result.stdout or "").strip()
+        return None, f"Veritabanı yedeği alınamadı: {err_detail or f'çıkış kodu {result.returncode}'}"
+
+    return db_name, None
+
+
+def create_database_backup(
+    *,
+    backup_dir: Path | str | None = None,
+    database_url: str | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Geriye dönük uyumluluk: pg_dump ile doğrudan .sql yedeği oluşturur."""
+    raw_url = database_url or Config.DATABASE_URL
+    try:
+        url = make_url(raw_url)
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Veritabanı bağlantı adresi çözümlenemedi: {exc}"
+
+    target_dir = get_backup_dir(backup_dir)
+    db_name = (url.database or "mermer_erp").strip()
+    safe_db_stem = "".join(ch if (ch.isalnum() or ch in ("_", "-")) else "_" for ch in db_name) or "mermer_erp"
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"{safe_db_stem}_{ts}.sql"
+    target_path = target_dir / filename
+    counter = 1
+    while target_path.exists():
+        filename = f"{safe_db_stem}_{ts}_{counter}.sql"
+        target_path = target_dir / filename
+        counter += 1
+
+    _, err = _run_pg_dump_to_file(target_sql_path=target_path, database_url=raw_url)
+    if err:
+        return None, err
+
+    _, sha256_hex = write_sha256_file(target_path)
+    stat = target_path.stat()
+    info = {
+        "filename": target_path.name,
+        "rel_path": target_path.name,
+        "size_bytes": int(stat.st_size),
+        "size_label": format_file_size(stat.st_size),
+        "created_at": datetime.fromtimestamp(stat.st_mtime),
+        "path": str(target_path),
+        "sha256": sha256_hex,
+    }
+    return info, None
+
+
+def create_db_gz_backup(
+    *,
+    backup_dir: Path | str | None = None,
+    database_url: str | None = None,
+    prefix: str = "veri_db",
+    ts: str | None = None,
+    upload_cloud: bool = True,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """PostgreSQL veritabanını pg_dump + gzip (.sql.gz) + .sha256 olarak backups/veri/ altına yedekler."""
+    target_dir = get_data_backup_dir(backup_dir)
+    stamp = ts or datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"{prefix}_{stamp}.sql.gz"
+    target_path = target_dir / filename
+    counter = 1
+    while target_path.exists():
+        filename = f"{prefix}_{stamp}_{counter}.sql.gz"
+        target_path = target_dir / filename
+        counter += 1
+
+    tmp_sql = target_dir / f".tmp_{prefix}_{stamp}_{os.getpid()}.sql"
+    try:
+        _, err = _run_pg_dump_to_file(target_sql_path=tmp_sql, database_url=database_url)
+        if err:
+            return None, err
+
+        with tmp_sql.open("rb") as src, gzip.open(target_path, "wb", compresslevel=6) as dst:
+            shutil.copyfileobj(src, dst)
+    except OSError as exc:
+        target_path.unlink(missing_ok=True)
+        return None, f"Veritabanı yedeği sıkıştırılamadı: {exc}"
+    finally:
+        tmp_sql.unlink(missing_ok=True)
+
+    _, sha256_hex = write_sha256_file(target_path)
+    stat = target_path.stat()
+
+    cloud_uploaded = False
+    cloud_warning: str | None = None
+    if upload_cloud:
+        cloud_uploaded, cloud_warning = upload_file_to_cloud(target_path, "veri", backup_dir=backup_dir)
+
+    btype, type_label, _ = classify_backup_filename(target_path.name, "veri")
+    return {
+        "filename": target_path.name,
+        "rel_path": f"veri/{target_path.name}",
+        "subdir": "veri",
+        "backup_type": btype,
+        "type_label": type_label,
+        "size_bytes": int(stat.st_size),
+        "size_label": format_file_size(stat.st_size),
+        "created_at": datetime.fromtimestamp(stat.st_mtime),
+        "path": str(target_path),
+        "sha256": sha256_hex,
+        "sha256_path": str(sha256_sidecar_path(target_path)),
+        "cloud_uploaded": cloud_uploaded,
+        "cloud_warning": cloud_warning,
+    }, None
+
+
+def create_uploads_backup(
+    *,
+    uploads_dir: Path | str | None = None,
+    backup_dir: Path | str | None = None,
+    ts: str | None = None,
+    upload_cloud: bool = True,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """uploads/ klasöründeki tüm belge eklerini ve fotoğrafları backups/veri/veri_uploads_*.zip olarak paketler."""
+    src_dir = get_uploads_dir(uploads_dir)
+    target_dir = get_data_backup_dir(backup_dir)
+    stamp = ts or datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"veri_uploads_{stamp}.zip"
+    target_path = target_dir / filename
+    counter = 1
+    while target_path.exists():
+        filename = f"veri_uploads_{stamp}_{counter}.zip"
+        target_path = target_dir / filename
+        counter += 1
+
+    file_count = 0
+    try:
+        with zipfile.ZipFile(target_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            if src_dir.is_dir():
+                for dirpath, dirnames, filenames in os.walk(src_dir):
+                    dirnames.sort()
+                    for fname in sorted(filenames):
+                        full = Path(dirpath) / fname
+                        rel = full.relative_to(src_dir)
+                        zf.write(full, arcname=rel.as_posix())
+                        file_count += 1
+    except OSError as exc:
+        target_path.unlink(missing_ok=True)
+        return None, f"Ekler (uploads) yedeği oluşturulamadı: {exc}"
+
+    _, sha256_hex = write_sha256_file(target_path)
+    stat = target_path.stat()
+
+    cloud_uploaded = False
+    cloud_warning: str | None = None
+    if upload_cloud:
+        cloud_uploaded, cloud_warning = upload_file_to_cloud(target_path, "veri", backup_dir=backup_dir)
+
+    return {
+        "filename": target_path.name,
+        "rel_path": f"veri/{target_path.name}",
+        "subdir": "veri",
+        "backup_type": "UPLOADS",
+        "type_label": "Uploads",
+        "size_bytes": int(stat.st_size),
+        "size_label": format_file_size(stat.st_size),
+        "created_at": datetime.fromtimestamp(stat.st_mtime),
+        "path": str(target_path),
+        "file_count": file_count,
+        "sha256": sha256_hex,
+        "sha256_path": str(sha256_sidecar_path(target_path)),
+        "cloud_uploaded": cloud_uploaded,
+        "cloud_warning": cloud_warning,
+    }, None
+
+
+def create_data_backup(
+    *,
+    backup_dir: Path | str | None = None,
+    database_url: str | None = None,
+    uploads_dir: Path | str | None = None,
+    upload_cloud: bool = True,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Tam veri yedeği alır: PostgreSQL (.sql.gz) + uploads/ (.zip) + SHA-256 + isteğe bağlı bulut yükleme."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    db_info, db_err = create_db_gz_backup(
+        backup_dir=backup_dir,
+        database_url=database_url,
+        prefix="veri_db",
+        ts=ts,
+        upload_cloud=upload_cloud,
+    )
+    if db_err or db_info is None:
+        return None, db_err or "Veritabanı yedeği alınamadı."
+
+    uploads_info, up_err = create_uploads_backup(
+        uploads_dir=uploads_dir,
+        backup_dir=backup_dir,
+        ts=ts,
+        upload_cloud=upload_cloud,
+    )
+    if up_err or uploads_info is None:
+        return None, up_err or "Belge ekleri (uploads) yedeği alınamadı."
+
+    warnings: list[str] = []
+    for item in (db_info, uploads_info):
+        w = item.get("cloud_warning")
+        if w and w not in warnings:
+            warnings.append(w)
+
+    return {
+        "timestamp": ts,
+        "db": db_info,
+        "uploads": uploads_info,
+        "total_size_bytes": db_info["size_bytes"] + uploads_info["size_bytes"],
+        "total_size_label": format_file_size(db_info["size_bytes"] + uploads_info["size_bytes"]),
+        "cloud_uploaded": bool(db_info["cloud_uploaded"] and uploads_info["cloud_uploaded"]),
+        "cloud_warnings": warnings,
+    }, None
+
+
+# ============================================================================
+# 3. BULUT SENKRONİZASYONU (rclone)
+# ============================================================================
+
+
+def upload_file_to_cloud(
+    local_path: Path,
+    subdir: str,
+    *,
+    backup_dir: Path | str | None = None,
+) -> tuple[bool, str | None]:
+    """Tek bir yedek dosyasını (ve varsa .sha256 dosyasını) rclone ile buluta kopyalar."""
+    status = get_cloud_status(backup_dir)
+    if not status["cloud_enabled"]:
+        return False, None
+    if not status["rclone_available"]:
+        return False, status["warning"]
+    if not status["rclone_remote"]:
+        return False, status["warning"]
+
+    rclone_bin = str(status["rclone_path"])
+    remote_dest = f"{status['rclone_remote'].rstrip('/')}/{subdir.strip('/')}" if subdir else status["rclone_remote"]
+
+    files_to_copy = [local_path]
+    sidecar = sha256_sidecar_path(local_path)
+    if sidecar.is_file():
+        files_to_copy.append(sidecar)
+
+    for fpath in files_to_copy:
+        try:
+            res = subprocess.run(
+                [rclone_bin, "copy", str(fpath), remote_dest],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "Bulut yükleme işlemi zaman aşımına uğradı (300 sn)."
+        except OSError as exc:
+            return False, f"rclone çalıştırılamadı: {exc}"
+
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            return False, f"Buluta yükleme başarısız ({fpath.name}): {err or f'çıkış kodu {res.returncode}'}"
+
+    return True, None
+
+
+def sync_backups_to_cloud(
+    *,
+    backup_dir: Path | str | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Yerel backups/sistem ve backups/veri klasörlerini rclone copy ile buluta eşitler."""
+    status = get_cloud_status(backup_dir)
+    if not status["rclone_available"]:
+        return None, status["warning"] or "rclone sistemde kurulu değil."
+    if not status["rclone_remote"]:
+        return None, "rclone uzak adresi (BACKUP_RCLONE_REMOTE) tanımlı değil."
+
+    rclone_bin = str(status["rclone_path"])
+    remote_base = status["rclone_remote"].rstrip("/")
+    bdir = get_backup_dir(backup_dir)
+
+    synced_dirs: list[str] = []
+    for sub in ("sistem", "veri"):
+        local_sub = bdir / sub
+        local_sub.mkdir(parents=True, exist_ok=True)
+        remote_sub = f"{remote_base}/{sub}"
+        try:
+            res = subprocess.run(
+                [rclone_bin, "copy", str(local_sub), remote_sub],
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return None, f"Bulut eşitleme zaman aşımına uğradı ({sub})."
+        except OSError as exc:
+            return None, f"rclone çalıştırılamadı: {exc}"
+
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            return None, f"Bulut eşitleme hatası ({sub}): {err or f'çıkış kodu {res.returncode}'}"
+        synced_dirs.append(sub)
+
+    return {"remote": remote_base, "synced_dirs": synced_dirs}, None
+
+
+def list_cloud_backups(
+    *,
+    backup_dir: Path | str | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """rclone lsf ile buluttaki yedekleri listeler."""
+    status = get_cloud_status(backup_dir)
+    if not status["rclone_available"]:
+        return [], status["warning"]
+    if not status["cloud_enabled"] or not status["rclone_remote"]:
+        return [], status["warning"]
+
+    rclone_bin = str(status["rclone_path"])
+    remote_base = status["rclone_remote"].rstrip("/")
+    try:
+        res = subprocess.run(
+            [rclone_bin, "lsf", "--format", "pst", "--separator", ";", "-R", "--files-only", remote_base],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return [], "Bulut yedek listesi alınırken zaman aşımı oluştu (60 sn)."
+    except OSError as exc:
+        return [], f"rclone çalıştırılamadı: {exc}"
+
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "").strip()
+        return [], f"Bulut yedekleri listelenemedi: {err or f'çıkış kodu {res.returncode}'}"
+
+    sha_set: set[str] = set()
+    raw_entries: list[tuple[str, int, datetime]] = []
+
+    for line in (res.stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(";")
+        if len(parts) < 3:
+            continue
+        rel_path = parts[0].strip().lstrip("/")
+        try:
+            size_bytes = int(parts[1].strip())
+        except ValueError:
+            size_bytes = 0
+        raw_dt = parts[2].strip()
+        try:
+            created_at = datetime.strptime(raw_dt[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            created_at = datetime.now()
+
+        if rel_path.lower().endswith(".sha256"):
+            sha_set.add(rel_path[:-7])
+            continue
+        raw_entries.append((rel_path, size_bytes, created_at))
+
+    items: list[dict[str, Any]] = []
+    for rel_path, size_bytes, created_at in raw_entries:
+        p = Path(rel_path)
+        if not _is_backup_archive(p):
+            continue
+        subdir = p.parts[0] if len(p.parts) > 1 else ""
+        btype, type_label, restorable = classify_backup_filename(p.name, subdir)
+        has_sha = rel_path in sha_set
+        items.append(
+            {
+                "filename": p.name,
+                "rel_path": rel_path,
+                "subdir": subdir,
+                "source": "cloud",
+                "backup_type": btype,
+                "type_label": type_label,
+                "restorable": restorable,
+                "size_bytes": size_bytes,
+                "size_label": format_file_size(size_bytes),
+                "created_at": created_at,
+                "sha256_status": "present" if has_sha else "missing",
+                "sha256_short": None,
+                "sha256_detail": "Bulutta .sha256 mevcut (indirme sonrası doğrulanır)" if has_sha else None,
+            }
+        )
+
+    items.sort(key=lambda x: (x["created_at"], x["filename"]), reverse=True)
+    return items, None
+
+
+def _validate_rel_path(rel_path: str) -> str | None:
+    clean = (rel_path or "").replace("\\", "/").strip().lstrip("/")
+    if not clean or ".." in clean.split("/") or "\x00" in clean:
+        return None
+    parts = [p for p in clean.split("/") if p]
+    if len(parts) > 2:
+        return None
+    if len(parts) == 2 and parts[0] not in {"sistem", "veri"}:
+        return None
+    return "/".join(parts)
+
+
+def resolve_safe_local_backup(rel_path: str, *, backup_dir: Path | str | None = None) -> Path | None:
+    """Göreli yedek yolunu güvenli biçimde yerel backups/ dizinine çözümler (path traversal korumalı)."""
+    clean = _validate_rel_path(rel_path)
+    if not clean:
+        return None
+    bdir = get_backup_dir(backup_dir)
+    candidate = (bdir / clean).resolve()
+    try:
+        candidate.relative_to(bdir)
+    except ValueError:
+        return None
+    return candidate
+
+
+def download_cloud_backup(
+    rel_path: str,
+    *,
+    backup_dir: Path | str | None = None,
+) -> tuple[Path | None, str | None]:
+    """Buluttaki yedeği (ve varsa .sha256 dosyasını) yerel backups/ altına indirir."""
+    clean = _validate_rel_path(rel_path)
+    if not clean:
+        return None, "Geçersiz yedek dosya yolu."
+
+    status = get_cloud_status(backup_dir)
+    if not status["rclone_available"]:
+        return None, status["warning"] or "rclone sistemde kurulu değil."
+    if not status["rclone_remote"]:
+        return None, "rclone uzak adresi tanımlı değil."
+
+    local_target = resolve_safe_local_backup(clean, backup_dir=backup_dir)
+    if local_target is None:
+        return None, "Hedef dosya yolu güvenli değil."
+    local_target.parent.mkdir(parents=True, exist_ok=True)
+
+    rclone_bin = str(status["rclone_path"])
+    remote_base = status["rclone_remote"].rstrip("/")
+    remote_src = f"{remote_base}/{clean}"
+
+    try:
+        res = subprocess.run(
+            [rclone_bin, "copyto", remote_src, str(local_target)],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return None, "Buluttan indirme zaman aşımına uğradı (600 sn)."
+    except OSError as exc:
+        return None, f"rclone çalıştırılamadı: {exc}"
+
+    if res.returncode != 0 or not local_target.is_file():
+        err = (res.stderr or res.stdout or "").strip()
+        return None, f"Buluttan yedek indirilemedi: {err or f'çıkış kodu {res.returncode}'}"
+
+    # Eşlik eden .sha256 varsa onu da indir (yoksa sessizce geç)
+    local_sha = sha256_sidecar_path(local_target)
+    try:
+        subprocess.run(
+            [rclone_bin, "copyto", f"{remote_src}.sha256", str(local_sha)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+
+    return local_target, None
+
+
+# ============================================================================
+# 4. FELAKET KURTARMA / GERİ YÜKLEME (RESTORE)
+# ============================================================================
+
+
+def restore_database_file(
+    backup_path: Path,
+    *,
+    database_url: str | None = None,
+) -> tuple[bool, str | None]:
+    """PostgreSQL yedeğini (.sql.gz, .sql, .dump/.backup) veritabanına geri yükler."""
+    raw_url = database_url or Config.DATABASE_URL
+    try:
+        url = make_url(raw_url)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"Veritabanı bağlantı adresi çözümlenemedi: {exc}"
+
+    if not url.drivername.startswith("postgresql"):
+        return False, f"Geri yükleme yalnızca PostgreSQL veritabanları için desteklenir ({url.drivername})."
+
+    db_name = (url.database or "mermer_erp").strip()
+    env = os.environ.copy()
+    if url.password:
+        env["PGPASSWORD"] = str(url.password)
+
+    # Mevcut PostgreSQL bağlantı havuzunu serbest bırak (kilit çakışmalarını önler)
+    try:
+        from core import database as core_db
+
+        if getattr(core_db.engine.dialect, "name", "") == "postgresql":
+            core_db.engine.dispose()
+    except Exception:  # noqa: BLE001
+        pass
+
+    name_low = backup_path.name.lower()
+    tmp_sql_path: Path | None = None
+    try:
+        if name_low.endswith(".dump") or name_low.endswith(".backup"):
+            pg_restore_bin = find_pg_restore_binary()
+            if not pg_restore_bin:
+                return False, "pg_restore aracı sistemde bulunamadı."
+            cmd = [
+                pg_restore_bin,
+                "--clean",
+                "--if-exists",
+                "--no-owner",
+                "--no-privileges",
+                "--dbname",
+                db_name,
+            ]
+            if url.host:
+                cmd.extend(["--host", str(url.host)])
+            if url.port:
+                cmd.extend(["--port", str(url.port)])
+            if url.username:
+                cmd.extend(["--username", str(url.username)])
+            cmd.append(str(backup_path))
+        else:
+            psql_bin = find_psql_binary()
+            if not psql_bin:
+                return False, "psql aracı sistemde bulunamadı. PostgreSQL istemci araçlarının kurulu olduğundan emin olun."
+
+            sql_to_run = backup_path
+            if name_low.endswith(".gz"):
+                with tempfile.NamedTemporaryFile(
+                    mode="wb",
+                    suffix=".sql",
+                    prefix="mermer_restore_",
+                    delete=False,
+                ) as tmp_fh:
+                    tmp_sql_path = Path(tmp_fh.name)
+                    with gzip.open(backup_path, "rb") as gz_in:
+                        shutil.copyfileobj(gz_in, tmp_fh)
+                sql_to_run = tmp_sql_path
+
+            cmd = [
+                psql_bin,
+                "--set",
+                "ON_ERROR_STOP=1",
+                "--file",
+                str(sql_to_run),
+            ]
+            if url.host:
+                cmd.extend(["--host", str(url.host)])
+            if url.port:
+                cmd.extend(["--port", str(url.port)])
+            if url.username:
+                cmd.extend(["--username", str(url.username)])
+            cmd.append(db_name)
+
+        result = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "Veritabanı geri yükleme işlemi zaman aşımına uğradı (300 sn)."
+    except (OSError, gzip.BadGzipFile) as exc:
+        return False, f"Veritabanı yedeği işlenemedi: {exc}"
+    finally:
+        if tmp_sql_path is not None:
+            tmp_sql_path.unlink(missing_ok=True)
+
+    if result.returncode != 0:
+        err_detail = (result.stderr or result.stdout or "").strip()
+        return False, f"Veritabanı geri yükleme başarısız: {err_detail or f'çıkış kodu {result.returncode}'}"
+
+    return True, None
+
+
+def restore_uploads_archive(
+    zip_path: Path,
+    *,
+    uploads_dir: Path | str | None = None,
+) -> tuple[int, str | None]:
+    """veri_uploads_*.zip arşivini path traversal korumasıyla uploads/ klasörüne geri yükler."""
+    dest_dir = get_uploads_dir(uploads_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    restored_count = 0
+    try:
+        with zipfile.ZipFile(zip_path, mode="r") as zf:
+            members = zf.infolist()
+            # Önce tüm yolları doğrula (Zip-Slip koruması)
+            for member in members:
+                if member.is_dir():
+                    continue
+                target = (dest_dir / member.filename).resolve()
+                try:
+                    target.relative_to(dest_dir)
+                except ValueError:
+                    return 0, f"Güvenlik ihlali: arşiv içinde geçersiz yol tespit edildi ({member.filename})."
+
+            for member in members:
+                if member.is_dir():
+                    continue
+                target = (dest_dir / member.filename).resolve()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                restored_count += 1
+    except (zipfile.BadZipFile, OSError) as exc:
+        return 0, f"Uploads arşivi geri yüklenemedi: {exc}"
+
+    return restored_count, None
+
+
+def _find_matching_uploads_backup(db_filename: str, *, backup_dir: Path | str | None = None) -> Path | None:
+    """veri_db_YYYYMMDD_HHMMSS.sql.gz ile aynı zaman damgalı veri_uploads_*.zip dosyasını arar."""
+    low = db_filename.lower()
+    if not low.startswith("veri_db_") or not low.endswith(".sql.gz"):
+        return None
+    stamp = db_filename[len("veri_db_") : -len(".sql.gz")]
+    candidate = get_data_backup_dir(backup_dir) / f"veri_uploads_{stamp}.zip"
+    return candidate if candidate.is_file() else None
+
+
+def restore_backup(
+    *,
+    source: str,
+    rel_path: str,
+    backup_dir: Path | str | None = None,
+    database_url: str | None = None,
+    uploads_dir: Path | str | None = None,
+    restore_matching_uploads: bool = True,
+    require_sha256: bool = True,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Seçilen yerel veya bulut yedeğini SHA-256 doğrulama + pre_restore güvenlik yedeği ile geri yükler."""
+    src_norm = (source or "local").strip().lower()
+    if src_norm not in {"local", "cloud"}:
+        return None, "Geçersiz yedek kaynağı."
+
+    if src_norm == "cloud":
+        local_path, dl_err = download_cloud_backup(rel_path, backup_dir=backup_dir)
+        if dl_err or local_path is None:
+            return None, dl_err or "Bulut yedeği indirilemedi."
+    else:
+        local_path = resolve_safe_local_backup(rel_path, backup_dir=backup_dir)
+        if local_path is None or not local_path.is_file():
+            return None, "Seçilen yerel yedek dosyası bulunamadı."
+
+    btype, type_label, restorable = classify_backup_filename(local_path.name, local_path.parent.name)
+    if not restorable:
+        return None, (
+            f"'{local_path.name}' bir {type_label} yedeğidir. Sistem (kaynak kod) yedekleri "
+            "sunucu üzerinde bare-metal kurulum (kur.ps1 / kur.sh) ile geri yüklenir."
+        )
+
+    # 1. SHA-256 bütünlük doğrulaması
+    sha_status, sha_detail = verify_sha256(local_path)
+    if sha_status == "invalid":
+        return None, f"SHA-256 doğrulaması başarısız! Dosya bozulmuş olabilir ({sha_detail})."
+    if require_sha256 and sha_status == "missing":
+        return None, "Bu yedek için .sha256 doğrulama dosyası bulunamadı; güvenlik gereği geri yükleme iptal edildi."
+
+    # 2. Geri yükleme öncesi zorunlu pre_restore_*.sql.gz güvenlik yedeği al
+    safety_info, safety_err = create_db_gz_backup(
+        backup_dir=backup_dir,
+        database_url=database_url,
+        prefix="pre_restore",
+        upload_cloud=False,
+    )
+    if safety_err or safety_info is None:
+        return None, (
+            "Geri yükleme öncesi güvenlik yedeği (pre_restore) alınamadı; "
+            f"veri kaybını önlemek için işlem iptal edildi. Detay: {safety_err}"
+        )
+
+    # 3. DB veya Uploads geri yükleme
+    db_restored = False
+    uploads_restored_count = 0
+    paired_uploads_name: str | None = None
+
+    if btype in {"DB", "PRE_RESTORE"}:
+        ok_db, db_err = restore_database_file(local_path, database_url=database_url)
+        if not ok_db:
+            return None, db_err or "Veritabanı geri yüklenemedi."
+        db_restored = True
+
+        if restore_matching_uploads:
+            paired = _find_matching_uploads_backup(local_path.name, backup_dir=backup_dir)
+            if paired is not None:
+                p_sha_status, p_sha_detail = verify_sha256(paired)
+                if p_sha_status == "invalid":
+                    return None, f"Eşleşen uploads yedeğinin SHA-256 doğrulaması başarısız ({p_sha_detail})."
+                cnt, up_err = restore_uploads_archive(paired, uploads_dir=uploads_dir)
+                if up_err:
+                    return None, up_err
+                uploads_restored_count = cnt
+                paired_uploads_name = paired.name
+    elif btype == "UPLOADS":
+        cnt, up_err = restore_uploads_archive(local_path, uploads_dir=uploads_dir)
+        if up_err:
+            return None, up_err
+        uploads_restored_count = cnt
+
+    return {
+        "restored_file": local_path.name,
+        "rel_path": rel_path,
+        "source": src_norm,
+        "backup_type": btype,
+        "type_label": type_label,
+        "sha256_status": sha_status,
+        "safety_backup": safety_info["filename"],
+        "safety_backup_path": safety_info["path"],
+        "db_restored": db_restored,
+        "uploads_restored_count": uploads_restored_count,
+        "paired_uploads_file": paired_uploads_name,
+    }, None
+
+
+# ============================================================================
+# 5. SAKLAMA SÜRESİ (RETENTION) TEMİZLİĞİ
+# ============================================================================
+
+
+def apply_retention_policy(
+    *,
+    retention_days: int | None = None,
+    backup_dir: Path | str | None = None,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Belirtilen günden (varsayılan BACKUP_RETENTION_DAYS) eski yerel yedekleri ve .sha256 dosyalarını temizler."""
+    settings = load_backup_settings(backup_dir)
+    days = _parse_retention_days(retention_days, default=settings["retention_days"]) if retention_days is not None else settings["retention_days"]
+    ref_now = now or datetime.now()
+    cutoff = ref_now - timedelta(days=days)
+
+    backups = list_backups(backup_dir, include_subdirs=True, verify_checksums=False)
+    deleted: list[str] = []
+    freed_bytes = 0
+
+    for item in backups:
+        if item["created_at"] >= cutoff:
+            continue
+        fpath = Path(item["path"])
+        sidecar = sha256_sidecar_path(fpath)
+        deleted.append(item["rel_path"])
+        freed_bytes += int(item["size_bytes"])
+        if not dry_run:
+            fpath.unlink(missing_ok=True)
+            sidecar.unlink(missing_ok=True)
+
+    return {
+        "retention_days": days,
+        "cutoff": cutoff.isoformat(timespec="seconds"),
+        "dry_run": dry_run,
+        "deleted_count": len(deleted),
+        "deleted_files": deleted,
+        "freed_bytes": freed_bytes,
+        "freed_label": format_file_size(freed_bytes),
+    }

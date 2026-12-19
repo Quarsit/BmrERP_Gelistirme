@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}{{ cek.portfoy_no }} — Çek &amp; Senet Detayı{% endblock %}
+
+{% block content %}
+{% set is_open = cek.durum in ('PORTFOYDE', 'TAHSILDE_BANKADA') %}
+{% set summary_txt = cek.portfoy_no ~ ' • ' ~ cek.belge_no ~ ' • ' ~ (cek.tutar|tr_money(cek.para_birimi)) %}
+
+<div class="fiori-page-header">
+  <div>
+    <div class="fiori-breadcrumb">
+      <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+      <span class="sep">/</span>
+      <a href="{{ url_for('ceksenet.ceksenet_list') }}">Çek &amp; Senetler</a>
+      <span class="sep">/</span>
+      <span>{{ cek.portfoy_no }}</span>
+    </div>
+    <h1 class="fiori-page-title">
+      {{ cek.portfoy_no }}
+      <span class="fiori-status {% if cek.durum in ('TAHSIL_EDILDI', 'ODENDI') %}fiori-status--positive{% elif cek.durum == 'KARSILIKSIZ' %}fiori-status--negative{% elif cek.durum in ('TAHSILDE_BANKADA', 'CIRO_EDILDI') %}fiori-status--info{% elif cek.durum in ('IADE_EDILDI', 'IPTAL') %}fiori-status--neutral{% else %}fiori-status--critical{% endif %}" style="margin-left:0.5rem;vertical-align:middle;">
+        {{ cek.durum_etiketi }}
+      </span>
+    </h1>
+    <p class="fiori-page-subtitle">
+      {{ cek.yon_etiketi }} {{ cek.tur_etiketi }} &bull; Evrak No: <strong>{{ cek.belge_no }}</strong> &bull; Vade: <strong>{{ cek.vade_tarihi|tr_date }}</strong>
+    </p>
+  </div>
+
+  <div class="fiori-actions">
+    {% if can_write('finans') %}
+      {% if cek.yon == 'ALINAN' and cek.durum == 'PORTFOYDE' %}
+        <button
+          type="button"
+          class="fiori-btn js-cs-bank"
+          data-url="{{ url_for('ceksenet.ceksenet_bankaya_ver', cek_id=cek.id) }}"
+          data-kb-id="{{ cek.kasa_banka_hesap_id or '' }}"
+          data-summary="{{ summary_txt }}"
+        >Bankaya Tahsile Ver</button>
+      {% endif %}
+      {% if is_open %}
+        <button
+          type="button"
+          class="fiori-btn fiori-btn--emphasized js-cs-settle"
+          data-url="{{ url_for('ceksenet.ceksenet_tahsil_ode', cek_id=cek.id) }}"
+          data-yon="{{ cek.yon }}"
+          data-kb-id="{{ cek.kasa_banka_hesap_id or '' }}"
+          data-summary="{{ summary_txt }}"
+        >{{ 'Tahsil Et' if cek.yon == 'ALINAN' else 'Öde' }}</button>
+      {% endif %}
+      {% if cek.yon == 'ALINAN' and cek.durum == 'PORTFOYDE' %}
+        <button
+          type="button"
+          class="fiori-btn js-cs-endorse"
+          data-url="{{ url_for('ceksenet.ceksenet_ciro', cek_id=cek.id) }}"
+          data-cari-id="{{ cek.kesideci_cari_id }}"
+          data-summary="{{ summary_txt }}"
+        >Ciro Et</button>
+      {% endif %}
+      {% if cek.yon == 'ALINAN' and cek.durum in ('PORTFOYDE', 'TAHSILDE_BANKADA', 'CIRO_EDILDI') %}
+        <button
+          type="button"
+          class="fiori-btn fiori-btn--negative js-cs-bounce"
+          data-url="{{ url_for('ceksenet.ceksenet_karsiliksiz', cek_id=cek.id) }}"
+          data-durum="{{ cek.durum }}"
+          data-summary="{{ summary_txt }}"
+        >Karşılıksız İşaretle</button>
+      {% endif %}
+      {% if is_open %}
+        <button
+          type="button"
+          class="fiori-btn js-cs-cancel"
+          data-url="{{ url_for('ceksenet.ceksenet_iptal_iade', cek_id=cek.id) }}"
+          data-summary="{{ summary_txt }}"
+        >İade / İptal</button>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<!-- Evrak Özeti -->
+<div class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">Evrak Bilgileri</h2>
+  <div class="fiori-form-grid fiori-form-grid--4">
+    <div class="fiori-field">
+      <span class="fiori-label">Tutar &amp; Döviz</span>
+      <div style="font-size:1.15rem;font-weight:700;font-variant-numeric:tabular-nums;">{{ cek.tutar|tr_money(cek.para_birimi) }}</div>
+      <span style="font-size:0.75rem;color:var(--sap-text-muted);">Kur: {{ cek.uygulanan_kur|tr_rate }}</span>
+    </div>
+    <div class="fiori-field">
+      <span class="fiori-label">{{ 'Keşideci / Veren Müşteri' if cek.yon == 'ALINAN' else 'Verilen Tedarikçi' }}</span>
+      <div>
+        {% if cek.kesideci_cari %}
+          <a href="{{ url_for('cari.cari_detail', cari_id=cek.kesideci_cari_id) }}" class="fiori-link" style="font-weight:600;">
+            {{ cek.kesideci_cari.cari_kodu }} — {{ cek.kesideci_cari.unvan }}
+          </a>
+        {% else %}—{% endif %}
+      </div>
+    </div>
+    <div class="fiori-field">
+      <span class="fiori-label">Düzenleme / Vade Tarihi</span>
+      <div>{{ cek.duzenleme_tarihi|tr_date }} &rarr; <strong>{{ cek.vade_tarihi|tr_date }}</strong></div>
+    </div>
+    <div class="fiori-field">
+      <span class="fiori-label">Banka / Şube / Hesap No</span>
+      <div>{{ [cek.banka_adi, cek.sube_adi, cek.hesap_no]|select|join(' • ') or '—' }}</div>
+    </div>
+    {% if ciro_cari %}
+      <div class="fiori-field">
+        <span class="fiori-label">Ciro Edilen Cari</span>
+        <div>
+          <a href="{{ url_for('cari.cari_detail', cari_id=ciro_cari.id) }}" class="fiori-link" style="font-weight:600;">
+            {{ ciro_cari.cari_kodu }} — {{ ciro_cari.unvan }}
+          </a>
+        </div>
+      </div>
+    {% endif %}
+    {% if kasa_banka %}
+      <div class="fiori-field">
+        <span class="fiori-label">Bağlı Kasa / Banka Hesabı</span>
+        <div>{{ kasa_banka.hesap_adi }} ({{ kasa_banka.para_birimi }})</div>
+      </div>
+    {% endif %}
+    {% if cek.aciklama %}
+      <div class="fiori-field fiori-field--full">
+        <span class="fiori-label">Açıklama</span>
+        <div>{{ cek.aciklama }}</div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Durum Tarihçesi -->
+<div class="fiori-card">
+  <div class="fiori-toolbar">
+    <div class="fiori-toolbar__title">
+      Evrak Durum Tarihçesi <span class="fiori-count-badge">{{ cek.hareketler|length }}</span>
+    </div>
+  </div>
+  {% if cek.hareketler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table">
+        <thead>
+          <tr>
+            <th>Tarih</th>
+            <th>Durum Geçişi</th>
+            <th>İlgili Cari / Banka</th>
+            <th>Açıklama</th>
+            <th>Kullanıcı</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for h in cek.hareketler %}
+            <tr>
+              <td>{{ h.tarih|tr_date }}</td>
+              <td>
+                {% if h.onceki_durum %}
+                  <span class="fiori-status fiori-status--neutral">{{ durum_etiketleri.get(h.onceki_durum, h.onceki_durum) }}</span>
+                  &rarr;
+                {% endif %}
+                <span class="fiori-status {% if h.yeni_durum in ('TAHSIL_EDILDI', 'ODENDI') %}fiori-status--positive{% elif h.yeni_durum == 'KARSILIKSIZ' %}fiori-status--negative{% else %}fiori-status--info{% endif %}">
+                  {{ durum_etiketleri.get(h.yeni_durum, h.yeni_durum) }}
+                </span>
+              </td>
+              <td>
+                {% if h.ilgili_cari_id and h.ilgili_cari_id in ilgili_cari_map %}
+                  <a href="{{ url_for('cari.cari_detail', cari_id=h.ilgili_cari_id) }}" class="fiori-link">{{ ilgili_cari_map[h.ilgili_cari_id].unvan }}</a>
+                {% endif %}
+                {% if h.ilgili_kasa_banka_id and h.ilgili_kasa_banka_id in ilgili_kb_map %}
+                  <div>{{ ilgili_kb_map[h.ilgili_kasa_banka_id].hesap_adi }}</div>
+                {% endif %}
+                {% if not h.ilgili_cari_id and not h.ilgili_kasa_banka_id %}—{% endif %}
+              </td>
+              <td>{{ h.aciklama or '—' }}</td>
+              <td>{{ h.olusturan.ad_soyad if h.olusturan else 'Sistem' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty"><p>Tarihçe kaydı bulunamadı.</p></div>
+  {% endif %}
+</div>
+
+{% include "ceksenet/_action_modals.html" %}
+{% endblock %}
+
+{% block extra_js %}
+  <script src="{{ url_for('ceksenet.static', filename='ceksenet/ceksenet.js') }}"></script>
+{% endblock %}

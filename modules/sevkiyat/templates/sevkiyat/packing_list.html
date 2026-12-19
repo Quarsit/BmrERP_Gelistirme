@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ 'PACKING LIST' if lang == 'en' else 'ÇEKİ LİSTESİ (PACKING LIST)' }} — {{ sevkiyat.sevkiyat_no }}</title>
+  <style>
+    body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2d3e; margin: 16px 22px; font-size: 11.5px; }
+    .no-print { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px dashed #cbd5e1; }
+    .btn { display: inline-block; padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; color: #1d2d3e; text-decoration: none; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn--primary { background: #0057d2; border-color: #0057d2; color: #fff; }
+    .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1d2d3e; padding-bottom: 10px; margin-bottom: 12px; }
+    .head h1 { margin: 0; font-size: 19px; color: #0057d2; letter-spacing: 0.4px; }
+    .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 12px; margin-bottom: 12px; background: #f8fafc; border: 1px solid #dce3ea; padding: 10px 12px; border-radius: 6px; }
+    .meta-grid div strong { display: block; font-size: 9.5px; text-transform: uppercase; color: #556b82; margin-bottom: 2px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
+    th { background: #1d2d3e; color: #fff; font-size: 10.5px; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .center { text-align: center; }
+    tbody tr:nth-child(even) { background: #f8fafc; }
+    tfoot td { background: #ebf5ff; font-weight: 700; border-top: 2px solid #0057d2; }
+    .summary-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+    .summary-box { border: 1px solid #dce3ea; border-radius: 6px; padding: 8px 10px; background: #fff; }
+    .summary-box span { display: block; font-size: 10px; color: #556b82; text-transform: uppercase; }
+    .summary-box strong { font-size: 13.5px; color: #1d2d3e; font-variant-numeric: tabular-nums; }
+    .btn--active { background: #ebf5ff; border-color: #0057d2; color: #0057d2; }
+    .doc-lang-control { display: inline-flex; align-items: center; gap: 6px; }
+    .doc-lang-label { font-size: 12px; font-weight: 600; color: #475569; white-space: nowrap; }
+    .doc-lang-toggle { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #f1f5f9; }
+    .doc-lang-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 11px; font-size: 12px; line-height: 1.2; text-decoration: none; transition: background-color 0.15s, color 0.15s; }
+    .doc-lang-btn--active { background: #0a6ed1; color: #ffffff; font-weight: 600; }
+    .doc-lang-btn--inactive { background: #f1f5f9; color: #94a3b8; font-weight: 500; }
+    .doc-lang-btn--inactive:hover { background: #e2e8f0; color: #475569; }
+    @page { size: A4 landscape; margin: 12mm; }
+    @media print {
+      .no-print { display: none !important; }
+      body { margin: 0; }
+      tr, .meta-grid, .summary-bar { break-inside: avoid; page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <a class="btn" href="{{ url_for('sevkiyat.sevkiyat_detail', sevkiyat_id=sevkiyat.id) }}">&larr; Sevkiyat Detayı</a>
+    <div class="doc-lang-control" role="group" aria-label="Belge Dili">
+      <span class="doc-lang-label">Belge Dili:</span>
+      <div class="doc-lang-toggle">
+        <a class="doc-lang-btn {{ 'doc-lang-btn--active' if lang == 'tr' else 'doc-lang-btn--inactive' }}" href="{{ url_for('sevkiyat.sevkiyat_packing_list', sevkiyat_id=sevkiyat.id, lang='tr') }}" aria-current="{{ 'true' if lang == 'tr' else 'false' }}">TR</a>
+        <a class="doc-lang-btn {{ 'doc-lang-btn--active' if lang == 'en' else 'doc-lang-btn--inactive' }}" href="{{ url_for('sevkiyat.sevkiyat_packing_list', sevkiyat_id=sevkiyat.id, lang='en') }}" aria-current="{{ 'true' if lang == 'en' else 'false' }}">EN</a>
+      </div>
+    </div>
+    <button type="button" class="btn btn--primary" onclick="window.print()">Yazdır / PDF</button>
+    <a class="btn" href="{{ url_for('sevkiyat.sevkiyat_packing_list', sevkiyat_id=sevkiyat.id, lang=lang, format='pdf', download='1') }}">PDF İndir</a>
+  </div>
+
+  <div class="head">
+    <div>
+      <div style="font-weight:700; font-size:15px;">{{ sevkiyat.firma.unvan if sevkiyat.firma else 'MERMER ERP A.Ş.' }}</div>
+      {% if sevkiyat.firma and sevkiyat.firma.adres %}<div style="color:#556b82; max-width:360px;">{{ sevkiyat.firma.adres }}</div>{% endif %}
+      {% if sevkiyat.firma and (sevkiyat.firma.vergi_dairesi or sevkiyat.firma.vergi_no) %}<div style="color:#556b82;">{{ 'Tax Office / Tax ID' if lang == 'en' else 'Vergi Dairesi / No' }}: {{ sevkiyat.firma.vergi_dairesi or '-' }} / {{ sevkiyat.firma.vergi_no or '-' }}</div>{% endif %}
+    </div>
+    <div style="text-align:right;">
+      <h1>{{ 'PACKING LIST' if lang == 'en' else 'ÇEKİ LİSTESİ (PACKING LIST)' }}</h1>
+      <div><strong>{{ sevkiyat.sevkiyat_no }}</strong> &bull; {{ sevkiyat.sevkiyat_tarihi|tr_date }}</div>
+      {% if siparis %}<div style="color:#556b82;">{{ 'Order No' if lang == 'en' else 'Sipariş No' }}: {{ siparis.siparis_no }}</div>{% endif %}
+    </div>
+  </div>
+
+  <div class="meta-grid">
+    <div>
+      <strong>{{ 'Consignee / Buyer' if lang == 'en' else 'Alıcı / Müşteri' }}</strong>
+      {{ sevkiyat.cari.unvan if sevkiyat.cari else '-' }}
+      {% if sevkiyat.cari and sevkiyat.cari.ulke %}<br><span style="color:#556b82;">{{ sevkiyat.cari.ulke }}</span>{% endif %}
+    </div>
+    <div>
+      <strong>{{ 'Container / Seal No' if lang == 'en' else 'Konteyner / Mühür No' }}</strong>
+      {{ sevkiyat.konteyner_no or sevkiyat.arac_plaka or '-' }}<br>
+      <span style="color:#556b82;">Seal: {{ sevkiyat.muhur_no or '-' }}</span>
+    </div>
+    <div>
+      <strong>{{ 'B/L No &amp; Customs Decl.' if lang == 'en' else 'Konşimento (BL) &amp; GÇB' }}</strong>
+      B/L: {{ sevkiyat.bl_no or '-' }}<br>
+      <span style="color:#556b82;">GÇB: {{ sevkiyat.gcb_no or '-' }}</span>
+    </div>
+    <div>
+      <strong>{{ 'Vessel / Voyage / Carrier' if lang == 'en' else 'Gemi / Sefer / Hat' }}</strong>
+      {{ sevkiyat.gemi_adi or sevkiyat.gemi_acente or '-' }}{% if sevkiyat.sefer_no %} / {{ sevkiyat.sefer_no }}{% endif %}<br>
+      <span style="color:#556b82;">{{ sevkiyat.hat_acente or '-' }}</span>
+    </div>
+    <div>
+      <strong>{{ 'Port of Loading (POL)' if lang == 'en' else 'Yükleme Limanı' }}</strong>
+      {{ sevkiyat.yukleme_limani or '-' }}
+    </div>
+    <div>
+      <strong>{{ 'Port of Discharge (POD)' if lang == 'en' else 'Varış Limanı' }}</strong>
+      {{ sevkiyat.varis_limani or '-' }}
+    </div>
+    <div>
+      <strong>{{ 'ETD / ETA' if lang == 'en' else 'ETD / ETA' }}</strong>
+      ETD: {{ sevkiyat.etd_tarihi|tr_date if sevkiyat.etd_tarihi else '-' }} &bull; ETA: {{ sevkiyat.eta_tarihi|tr_date if sevkiyat.eta_tarihi else '-' }}
+    </div>
+    <div>
+      <strong>{{ 'Delivery Note / Free Time' if lang == 'en' else 'İrsaliye / Free Time' }}</strong>
+      {{ sevkiyat.irsaliye_no or '-' }}
+      {% if sevkiyat.free_time_bitis %}<br><span style="color:#556b82;">Free Time: {{ sevkiyat.free_time_bitis|tr_date }}</span>{% endif %}
+      {% if sevkiyat.gtip_kodu %}<br><span><strong>{{ 'HS Code:' if lang == 'en' else 'GTİP:' }}</strong> {{ sevkiyat.gtip_kodu }}</span>{% endif %}
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="center">#</th>
+        <th>{{ 'Bundle / Crate No' if lang == 'en' else 'Kasa / Bundle No' }}</th>
+        <th>{{ 'Product / Stone' if lang == 'en' else 'Ürün / Taş Cinsi' }}</th>
+        <th>{{ 'Surface Finish' if lang == 'en' else 'Yüzey İşlemi' }}</th>
+        <th class="center">{{ 'Dimensions (cm)' if lang == 'en' else 'Ölçüler (cm)' }}</th>
+        <th class="num">{{ 'Pcs' if lang == 'en' else 'Adet' }}</th>
+        <th class="num">{{ 'Area (m²)' if lang == 'en' else 'Alan (m²)' }}</th>
+        <th class="num">{{ 'Area (sq.ft)' if lang == 'en' else 'Alan (sq.ft)' }}</th>
+        <th class="num">{{ 'Net (kg)' if lang == 'en' else 'Net (kg)' }}</th>
+        <th class="num">{{ 'Net (lbs)' if lang == 'en' else 'Net (lbs)' }}</th>
+        <th class="num">{{ 'Gross (kg)' if lang == 'en' else 'Brüt (kg)' }}</th>
+        <th class="num">{{ 'Gross (lbs)' if lang == 'en' else 'Brüt (lbs)' }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+        <tr>
+          <td class="center">{{ r.sira }}</td>
+          <td><strong>{{ r.kasa_bundle_no }}</strong><br><span style="color:#556b82; font-size:10px;">{{ r.display_code }}</span></td>
+          <td>{{ r.cinsi }}<br><span style="color:#556b82; font-size:10px;">{{ r.kategori }}</span></td>
+          <td>{{ r.yuzey_islemi }}</td>
+          <td class="center">{{ r.olculer }}</td>
+          <td class="num">{{ r.adet }}</td>
+          <td class="num">{{ r.miktar_m2|tr_num(3) }}</td>
+          <td class="num">{{ r.miktar_sqft|tr_num(2) }}</td>
+          <td class="num">{{ r.net_kg|tr_num(2) }}</td>
+          <td class="num">{{ r.net_lbs|tr_num(2) }}</td>
+          <td class="num">{{ r.brut_kg|tr_num(2) }}</td>
+          <td class="num">{{ r.brut_lbs|tr_num(2) }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="5" class="num">{{ 'GRAND TOTAL' if lang == 'en' else 'GENEL TOPLAM' }} ({{ totals.kasa_bundle_sayisi }} {{ 'Bundles/Crates' if lang == 'en' else 'Kasa/Bundle' }})</td>
+        <td class="num">{{ totals.adet }}</td>
+        <td class="num">{{ totals.m2|tr_num(3) }}</td>
+        <td class="num">{{ totals.sqft|tr_num(2) }}</td>
+        <td class="num">{{ totals.net_kg|tr_num(2) }}</td>
+        <td class="num">{{ totals.net_lbs|tr_num(2) }}</td>
+        <td class="num">{{ totals.brut_kg|tr_num(2) }}</td>
+        <td class="num">{{ totals.brut_lbs|tr_num(2) }}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="summary-bar">
+    <div class="summary-box">
+      <span>{{ 'Total Packages / Pieces' if lang == 'en' else 'Toplam Kasa / Parça' }}</span>
+      <strong>{{ totals.kasa_bundle_sayisi }} {{ 'Bundles' if lang == 'en' else 'Kasa' }} / {{ totals.adet }} {{ 'Pcs' if lang == 'en' else 'Adet' }}</strong>
+    </div>
+    <div class="summary-box">
+      <span>{{ 'Total Area (m² / sq.ft)' if lang == 'en' else 'Toplam Alan (m² / sq.ft)' }}</span>
+      <strong>{{ totals.m2|tr_num(3) }} m² &bull; {{ totals.sqft|tr_num(2) }} sq.ft</strong>
+    </div>
+    <div class="summary-box">
+      <span>{{ 'Total Net Weight' if lang == 'en' else 'Toplam Net Ağırlık' }}</span>
+      <strong>{{ totals.net_kg|tr_num(2) }} kg &bull; {{ totals.net_lbs|tr_num(2) }} lbs</strong>
+    </div>
+    <div class="summary-box">
+      <span>{{ 'Total Gross Weight' if lang == 'en' else 'Toplam Brüt Ağırlık' }}</span>
+      <strong>{{ totals.brut_kg|tr_num(2) }} kg ({{ totals.ton|tr_num(3) }} t) &bull; {{ totals.brut_lbs|tr_num(2) }} lbs</strong>
+    </div>
+  </div>
+</body>
+</html>

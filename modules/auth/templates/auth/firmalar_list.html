@@ -1,0 +1,96 @@
+{% extends 'base.html' %}
+
+{% block title %}Firma Tanımları{% endblock %}
+{% block current_app_label %}Firma Tanımları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('auth.firmalar_list') }}">Sistem Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Firma Tanımları</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Firma Tanımları</h1>
+    <p class="fiori-page-subtitle">Çok firmalı (Multi-Company) ERP şirket kartlarını yönetin.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('auth.firma_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Firma Ekle</a>
+  </div>
+</div>
+
+{% set has_active_filters = filters.q or filters.durum %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('auth.firmalar_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Firma kodu, ünvan, vergi no...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        <option value="aktif" {% if filters.durum == 'aktif' %}selected{% endif %}>Aktif</option>
+        <option value="pasif" {% if filters.durum == 'pasif' %}selected{% endif %}>Pasif</option>
+      </select>
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('auth.firmalar_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Firmalar <span class="fiori-count-badge">{{ firmalar|length }}</span></h2>
+  </div>
+  {% if firmalar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table">
+        <thead>
+          <tr>
+            <th>Firma Kodu</th>
+            <th>Kısaltma</th>
+            <th>Ünvan</th>
+            <th>Vergi Dairesi / No</th>
+            <th>Varsayılan Para Birimi</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in firmalar %}
+            <tr>
+              <td class="code-cell">{{ f.kod }}</td>
+              <td class="code-cell"><span class="fiori-status fiori-status--info">{{ f.resolved_kisa_kod }}</span></td>
+              <td class="primary-cell">{{ f.unvan }}</td>
+              <td class="muted-cell">{{ f.vergi_dairesi or '-' }} / {{ f.vergi_no or '-' }}</td>
+              <td><span class="currency-badge">{{ f.varsayilan_para_birimi }}</span></td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if f.aktif else 'fiori-status--negative' }}">
+                  {{ 'Aktif' if f.aktif else 'Pasif' }}
+                </span>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('auth.firma_edit', firma_id=f.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Firma kaydı bulunamadı</p>
+      <a href="{{ url_for('auth.firma_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Firma Ekle</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

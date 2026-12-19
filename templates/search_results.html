@@ -1,0 +1,210 @@
+{% extends 'base.html' %}
+
+{% block title %}Arama Sonuçları{% endblock %}
+{% block current_app_label %}Global Arama{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Global Arama</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Global Arama Sonuçları</h1>
+    <p class="fiori-page-subtitle">
+      {% if query %}
+        <strong>"{{ query }}"</strong> için toplam <strong>{{ total_count }}</strong> kayıt bulundu.
+      {% else %}
+        Cari, sipariş/proforma veya kasa/banka kartlarında arama yapmak için üstteki arama çubuğunu kullanın.
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('launchpad.index') }}" class="fiori-btn">&larr; Ana Sayfa</a>
+  </div>
+</div>
+
+{% if not query %}
+  <div class="fiori-card">
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Arama terimi girilmedi</p>
+      <p class="fiori-empty-desc">Cari kodu, ünvan, ürün kodu, ürün adı veya hesap adı yazarak tüm ana verilerde arama yapabilirsiniz.</p>
+    </div>
+  </div>
+{% elif total_count == 0 %}
+  <div class="fiori-card">
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Eşleşen kayıt bulunamadı</p>
+      <p class="fiori-empty-desc">"{{ query }}" ifadesiyle eşleşen cari, sipariş/proforma veya kasa/banka kaydı yok.</p>
+    </div>
+  </div>
+{% else %}
+  {% if cariler %}
+    <div class="fiori-card">
+      <div class="fiori-toolbar">
+        <h2 class="fiori-toolbar-title">Cari Kartları <span class="fiori-count-badge">{{ cariler|length }}</span></h2>
+        <a href="{{ url_for('master_data.cariler_list', q=query) }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Listede Aç</a>
+      </div>
+      <div class="fiori-table-wrap">
+        <table class="fiori-table">
+          <thead>
+            <tr>
+              <th>Cari Kodu</th>
+              <th>Ünvan</th>
+              <th>Tip</th>
+              <th>Şehir</th>
+              <th>Para Birimi</th>
+              <th>Durum</th>
+              <th class="actions-col">İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in cariler %}
+              <tr>
+                <td class="code-cell">{{ item.cari_kodu }}</td>
+                <td class="primary-cell">{{ item.unvan }}</td>
+                <td>{{ item.cari_tipi }}</td>
+                <td class="muted-cell">{{ item.sehir or '-' }}</td>
+                <td><span class="currency-badge">{{ item.para_birimi }}</span></td>
+                <td>
+                  <span class="fiori-status {{ 'fiori-status--positive' if item.aktif else 'fiori-status--negative' }}">
+                    {{ 'Aktif' if item.aktif else 'Pasif' }}
+                  </span>
+                </td>
+                <td class="actions-col">
+                  <a href="{{ url_for('master_data.cari_edit', cari_id=item.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if urunler %}
+    <div class="fiori-card">
+      <div class="fiori-toolbar">
+        <h2 class="fiori-toolbar-title">Ürün Kartları <span class="fiori-count-badge">{{ urunler|length }}</span></h2>
+        <a href="{{ url_for('master_data.urunler_list', q=query) }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Listede Aç</a>
+      </div>
+      <div class="fiori-table-wrap">
+        <table class="fiori-table">
+          <thead>
+            <tr>
+              <th>Ürün Kodu</th>
+              <th>Ürün Adı</th>
+              <th>Kategori</th>
+              <th>Birim</th>
+              <th>Yüzey İşlemi</th>
+              <th>Kalınlık / Ebat</th>
+              <th class="actions-col">İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in urunler %}
+              <tr>
+                <td class="code-cell">{{ item.urun_kodu }}</td>
+                <td class="primary-cell">{{ item.urun_adi }}</td>
+                <td>{{ item.kategori }}</td>
+                <td>{{ item.birim }}</td>
+                <td class="muted-cell">{{ item.yuzey_islemi or '-' }}</td>
+                <td class="muted-cell">{{ item.kalinlik_ebat or '-' }}</td>
+                <td class="actions-col">
+                  <a href="{{ url_for('master_data.urun_edit', urun_id=item.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if module_sections %}
+    {% for sec in module_sections %}
+      <div class="fiori-card">
+        <div class="fiori-toolbar">
+          <h2 class="fiori-toolbar-title">{{ sec.title }} <span class="fiori-count-badge">{{ sec.rows|length }}</span></h2>
+          {% if sec.list_url %}
+            <a href="{{ sec.list_url }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Listede Aç</a>
+          {% endif %}
+        </div>
+        <div class="fiori-table-wrap">
+          <table class="fiori-table">
+            <thead>
+              <tr>
+                {% for col in sec.columns %}
+                  <th class="{{ 'num' if col.numeric else '' }}">{{ col.label }}</th>
+                {% endfor %}
+                <th class="actions-col">İşlem</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in sec.rows %}
+                <tr>
+                  {% for cell in row.cells %}
+                    <td class="{{ cell.css_class or '' }}">
+                      {% if cell.badge %}
+                        <span class="{{ cell.badge }}">{{ cell.text }}</span>
+                      {% else %}
+                        {{ cell.text }}
+                      {% endif %}
+                    </td>
+                  {% endfor %}
+                  <td class="actions-col">
+                    <a href="{{ row.action_url }}" class="fiori-btn fiori-btn--sm">{{ row.action_label or 'Aç' }}</a>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endfor %}
+  {% endif %}
+
+  {% if hesaplar %}
+    <div class="fiori-card">
+      <div class="fiori-toolbar">
+        <h2 class="fiori-toolbar-title">Kasa / Banka Hesapları <span class="fiori-count-badge">{{ hesaplar|length }}</span></h2>
+        <a href="{{ url_for('master_data.kasabanka_list', q=query) }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Listede Aç</a>
+      </div>
+      <div class="fiori-table-wrap">
+        <table class="fiori-table">
+          <thead>
+            <tr>
+              <th>Hesap Kodu</th>
+              <th>Hesap Adı</th>
+              <th>Hesap Tipi</th>
+              <th>Para Birimi</th>
+              <th class="num">Güncel Bakiye</th>
+              <th class="num">KMH Limiti</th>
+              <th class="actions-col">İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in hesaplar %}
+              <tr>
+                <td class="code-cell">{{ item.hesap_kodu }}</td>
+                <td class="primary-cell">{{ item.hesap_adi }}</td>
+                <td>{{ item.hesap_tipi }}</td>
+                <td><span class="currency-badge">{{ item.para_birimi }}</span></td>
+                <td class="num">{{ item.guncel_bakiye|tr_money(item.para_birimi) }}</td>
+                <td class="num">{{ item.kmh_limiti|tr_money(item.para_birimi) if item.hesap_tipi == 'Banka' else '-' }}</td>
+                <td class="actions-col">
+                  <a href="{{ url_for('master_data.kasabanka_edit', hesap_id=item.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% endif %}
+{% endif %}
+{% endblock %}

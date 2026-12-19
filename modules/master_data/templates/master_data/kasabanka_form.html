@@ -1,0 +1,265 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Hesap Düzenle' if is_edit else 'Yeni Kasa / Banka Hesabı' }}{% endblock %}
+{% block current_app_label %}Kasa / Banka Tanımları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('master_data.kasabanka_list') }}">Kasa / Banka Tanımları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ hesap.hesap_kodu if is_edit else 'Yeni Hesap' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ hesap.hesap_adi if is_edit else 'Yeni Kasa / Banka Hesabı' }}</h1>
+    <p class="fiori-page-subtitle">
+      {% if is_edit %}
+        Hesap Kodu: <strong>{{ hesap.hesap_kodu }}</strong> &mdash; Hesap tanımını ve KMH limitini güncelleyebilirsiniz.
+      {% else %}
+        Nakit kasa veya banka hesabı oluşturun; banka hesaplarında KMH limiti tanımlandığında ödeme anında otomatik tamamlama yapılır.
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('master_data.kasabanka_list') }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+<form method="post" novalidate>
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Hesap Kimlik Bilgileri</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="hesap_tipi">Hesap Tipi <span class="req">*</span></label>
+        <select id="hesap_tipi" name="hesap_tipi" class="fiori-select" required>
+          {% for tip in hesap_tipleri %}
+            <option value="{{ tip }}" {% if form_data.get('hesap_tipi') == tip %}selected{% endif %}>{{ tip }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="hesap_kodu">Hesap Kodu <span class="req">*</span></label>
+        <input
+          id="hesap_kodu"
+          name="hesap_kodu"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('hesap_kodu', '') }}"
+          data-is-new="{{ 'false' if is_edit else 'true' }}"
+          data-kasa-code="{{ suggested_kasa }}"
+          data-banka-code="{{ suggested_banka }}"
+          required
+          maxlength="32"
+        >
+        <span class="fiori-help">Kasa için KSA-XXXX, Banka için BNK-XXXX formatı önerilir.</span>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="hesap_adi">Hesap Adı <span class="req">*</span></label>
+        <input
+          id="hesap_adi"
+          name="hesap_adi"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('hesap_adi', '') }}"
+          required
+          maxlength="160"
+          placeholder="ÖRN: MERKEZ TRY KASASI VEYA GARANTİ BBVA DENİZLİ TİCARİ TRY"
+        >
+      </div>
+    </div>
+  </section>
+
+  <section
+    id="bankaDetailsSection"
+    class="fiori-card fiori-object-section"
+    style="{% if form_data.get('hesap_tipi', 'Kasa') != 'Banka' %}display:none;{% endif %}"
+  >
+    <h2 class="fiori-section-heading">Banka, Şube, IBAN &amp; SWIFT Bilgileri</h2>
+    <p class="fiori-help" style="margin:-0.35rem 0 0.75rem;">
+      Bu bilgiler Proforma ve Commercial Invoice / Satış Faturası çıktılarında seçilen bankaya göre otomatik basılır.
+    </p>
+    <div class="fiori-form-grid fiori-form-grid--3">
+      <div class="fiori-field">
+        <label class="fiori-label" for="banka_adi">Banka Adı</label>
+        <input
+          id="banka_adi"
+          name="banka_adi"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('banka_adi', '') }}"
+          maxlength="120"
+          placeholder="ÖRN: GARANTİ BBVA / TÜRKİYE İŞ BANKASI"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="sube_adi">Şube Adı</label>
+        <input
+          id="sube_adi"
+          name="sube_adi"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('sube_adi', '') }}"
+          maxlength="120"
+          placeholder="ÖRN: DENİZLİ TİCARİ ŞUBESİ"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="sube_kodu">Şube Kodu</label>
+        <input
+          id="sube_kodu"
+          name="sube_kodu"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('sube_kodu', '') }}"
+          maxlength="32"
+          placeholder="ÖRN: 0458"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="hesap_no">Hesap Numarası</label>
+        <input
+          id="hesap_no"
+          name="hesap_no"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('hesap_no', '') }}"
+          maxlength="64"
+          placeholder="ÖRN: 6298741"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="iban">IBAN Numarası</label>
+        <input
+          id="iban"
+          name="iban"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('iban', '') }}"
+          maxlength="40"
+          placeholder="ÖRN: TR330006200045800006298741"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="swift_kodu">SWIFT / BIC Kodu</label>
+        <input
+          id="swift_kodu"
+          name="swift_kodu"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('swift_kodu', '') }}"
+          maxlength="20"
+          placeholder="ÖRN: TGBATRISXXX"
+        >
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="hesap_sahibi">Lehtar / Hesap Sahibi Ünvanı</label>
+        <input
+          id="hesap_sahibi"
+          name="hesap_sahibi"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('hesap_sahibi', '') }}"
+          maxlength="160"
+          placeholder="Boş bırakılırsa aktif şirket ünvanı kullanılır"
+        >
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-switch-wrap">
+          <input
+            id="cek_kullanimi_var"
+            type="checkbox"
+            name="cek_kullanimi_var"
+            value="1"
+            {% if form_data.get('cek_kullanimi_var') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}
+          >
+          <span><strong>Bu banka hesabında çek karnesi / çek kullanımı var</strong></span>
+        </label>
+        <span class="fiori-help">İşaretlenirse bu banka hesabı <strong>Çek Koçanları</strong> tanımlamasında ve <strong>Verilen Çek</strong> kesiminde seçilebilir.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Para Birimi, Bakiye ve KMH Limiti</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="para_birimi">Para Birimi <span class="req">*</span></label>
+        <select id="para_birimi" name="para_birimi" class="fiori-select" required>
+          {% for pb in para_birimleri %}
+            <option value="{{ pb }}" {% if form_data.get('para_birimi', 'TRY') == pb %}selected{% endif %}>{{ pb }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="guncel_bakiye">Güncel Bakiye</label>
+        <input
+          id="guncel_bakiye"
+          name="guncel_bakiye"
+          type="text"
+          inputmode="decimal"
+          class="fiori-input fiori-input--num"
+          value="{{ form_data.get('guncel_bakiye', '') if form_data.get('guncel_bakiye', '') is string else form_data.get('guncel_bakiye')|tr_input(2) }}"
+          placeholder="0,00"
+        >
+        <span class="fiori-help">Kasa hesapları 0'ın altına düşemez; Banka hesapları KMH limitine kadar eksiye inebilir.</span>
+      </div>
+
+      <div class="fiori-field" id="kmhFieldWrapper">
+        <label class="fiori-label" for="kmh_limiti">KMH Limiti (Banka Kredili Mevduat)</label>
+        <input
+          id="kmh_limiti"
+          name="kmh_limiti"
+          type="text"
+          inputmode="decimal"
+          class="fiori-input fiori-input--num"
+          value="{{ form_data.get('kmh_limiti', '') if form_data.get('kmh_limiti', '') is string else form_data.get('kmh_limiti')|tr_input(2) }}"
+          placeholder="0,00"
+        >
+        <span class="fiori-help">Ödeme/tediye sırasında nakit bakiye yetersizse bu limite kadar otomatik tamamlanır.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label">Hesap Durumu</label>
+        <label class="fiori-switch-wrap">
+          <input
+            type="checkbox"
+            name="aktif"
+            {% if form_data.get('aktif') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}
+          >
+          <span>Aktif hesap</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="fiori-callout">
+      <span>
+        <strong>Toplam Kullanılabilir Ödeme Limiti</strong> (Güncel Bakiye + KMH Limiti):
+        <strong id="usableLimitPreview" style="font-size: 1.05rem;">0,00 TRY</strong>
+      </span>
+      <span class="muted-cell">Banka hesaplarında KMH otomatik tamamlama aktiftir</span>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('master_data.kasabanka_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Değişiklikleri Kaydet' if is_edit else 'Hesabı Kaydet' }}
+    </button>
+  </div>
+</form>
+{% endblock %}

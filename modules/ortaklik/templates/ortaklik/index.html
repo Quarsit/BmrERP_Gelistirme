@@ -1,0 +1,366 @@
+{% extends 'base.html' %}
+
+{% block title %}İş Ortaklıkları{% endblock %}
+{% block current_app_label %}İş Ortaklıkları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  {% if parent_hub %}
+    <a href="{{ parent_hub.url }}">{{ parent_hub.title }}</a>
+    <span class="fiori-breadcrumb-sep">/</span>
+  {% endif %}
+  <span>İş Ortaklıkları</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">İş Ortaklıkları</h1>
+    <p class="fiori-page-subtitle">Proje ortaklıkları, dinamik ciro/maliyet/vergi hesaplaşması, sermaye katkısı ve ortaklık ekstresi.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a
+      href="{{ url_for('ortaklik.export_excel', format='excel', q=filters.q or None, durum=filters.durum or None, doviz=filters.doviz or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+    >Excel İndir</a>
+    {% if can_write_ortaklik %}
+      <button type="button" id="openNewOrtaklikBtn" class="fiori-btn fiori-btn--emphasized">+ Yeni Ortaklık</button>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Filtre Çubuğu -->
+{% set has_active_filters = filters.q or filters.durum or filters.doviz %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('ortaklik.index') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_ort_q">Arama</label>
+      <input id="f_ort_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Ortaklık adı, ortak, açıklama...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_ort_durum">Durum</label>
+      <select id="f_ort_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for d in durumlar %}
+          <option value="{{ d }}" {% if filters.durum == d %}selected{% endif %}>{{ 'Açık' if d == 'Acik' else 'Kapandı' }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_ort_doviz">Döviz</label>
+      <select id="f_ort_doviz" name="doviz" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for pb in dovizler %}
+          <option value="{{ pb }}" {% if filters.doviz == pb %}selected{% endif %}>{{ pb }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('ortaklik.index') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Ortaklıklar Listesi -->
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Ortaklıklar <span class="fiori-count-badge">{{ items|length }}</span>
+    </h2>
+  </div>
+
+  {% if items %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Ortaklık Adı</th>
+            <th>Ortak</th>
+            <th>Durum</th>
+            <th>Döviz</th>
+            <th class="num">Pay (%)</th>
+            <th class="num">Bağlı İş</th>
+            <th class="num">Net Kâr</th>
+            <th class="num">Ortak Bakiyesi</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in items %}
+            {% set o = entry.ortaklik %}
+            {% set h = entry.hesap %}
+            <tr>
+              <td>
+                <button
+                  type="button"
+                  class="fiori-link-btn js-open-ortaklik-drawer"
+                  data-ortaklik-id="{{ o.id }}"
+                >{{ o.ad }}</button>
+                <div class="cell-sub">{{ o.baslangic|tr_date }}{% if o.bitis %} &ndash; {{ o.bitis|tr_date }}{% endif %}</div>
+              </td>
+              <td>{{ o.ortak_gorunen_ad }}</td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if o.durum == 'Acik' else 'fiori-status--neutral' }}">
+                  {{ 'Açık' if o.durum == 'Acik' else 'Kapandı' }}
+                </span>
+              </td>
+              <td><span class="currency-badge">{{ o.doviz }}</span></td>
+              <td class="num">{{ o.bizim_pay|tr_num(0) }} / {{ o.ortak_pay|tr_num(0) }}</td>
+              <td class="num">{{ h.is_sayisi }}</td>
+              <td class="num" style="font-weight:600; color:{{ 'var(--fiori-pos-text)' if h.net_kar >= 0 else 'var(--fiori-neg-text)' }};">
+                {{ h.net_kar|tr_money(o.doviz) }}
+              </td>
+              <td class="num" style="font-weight:700;">{{ h.ortak_bakiye|tr_money(o.doviz) }}</td>
+              <td class="actions-col" style="white-space:nowrap;">
+                <button
+                  type="button"
+                  class="fiori-btn fiori-btn--sm js-open-ortaklik-drawer"
+                  data-ortaklik-id="{{ o.id }}"
+                >Ayrıntı</button>
+                <a
+                  href="{{ url_for('ortaklik.ekstre', ortaklik_id=o.id) }}"
+                  class="fiori-btn fiori-btn--transparent fiori-btn--sm"
+                >Ekstre</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Henüz iş ortaklığı kaydı yok</p>
+      <p class="fiori-empty-desc">"+ Yeni Ortaklık" butonuna tıklayarak ilk ortaklık kaydınızı oluşturabilirsiniz.</p>
+    </div>
+  {% endif %}
+</section>
+
+<!-- Yeni Ortaklık Modalı -->
+{% if can_write_ortaklik %}
+<div id="newOrtaklikModal" class="ortaklik-modal" hidden>
+  <div class="ortaklik-modal-backdrop js-close-new-modal"></div>
+  <div class="ortaklik-modal-dialog fiori-card">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">Yeni İş Ortaklığı</h2>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-new-modal">Kapat</button>
+    </div>
+    <form id="newOrtaklikForm" class="fiori-compact" style="padding:1rem;">
+      <div id="newOrtaklikError" class="fiori-messagestrip fiori-messagestrip--negative" hidden style="margin-bottom:0.75rem;"></div>
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="no_ad">Ortaklık Adı <span class="req">*</span></label>
+          <input id="no_ad" name="ad" type="text" class="fiori-input" required maxlength="150" placeholder="Örn: 2026 Traverten İhracat Ortaklığı">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="no_cari">Ortak Cari Kartı</label>
+          <select id="no_cari" name="ortak_cari_id" class="fiori-select">
+            <option value="">— Serbest Ortak Adı Kullan —</option>
+            {% for c in cariler %}
+              <option value="{{ c.id }}">{{ c.unvan }} ({{ c.cari_kodu }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field" id="no_serbest_wrap">
+          <label class="fiori-label" for="no_ortak_ad">Serbest Ortak Adı</label>
+          <input id="no_ortak_ad" name="ortak_ad" type="text" class="fiori-input" maxlength="150" placeholder="Cari kartı yoksa ortak adı">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="no_doviz">Döviz <span class="req">*</span></label>
+          <select id="no_doviz" name="doviz" class="fiori-select">
+            {% for pb in dovizler %}
+              <option value="{{ pb }}">{{ pb }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="no_bizim_pay">Bizim Pay (%) <span class="req">*</span></label>
+          <input id="no_bizim_pay" name="bizim_pay" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="50,00" required>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="no_ortak_pay">Ortak Pay (%) <span class="req">*</span></label>
+          <input id="no_ortak_pay" name="ortak_pay" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="50,00" required>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="no_yontem">Anapara Yöntemi</label>
+          <select id="no_yontem" name="anapara_yontemi" class="fiori-select">
+            {% for kod, lbl in anapara_yontemleri %}
+              <option value="{{ kod }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="no_baslangic">Başlangıç Tarihi</label>
+          <input id="no_baslangic" name="baslangic" type="date" class="fiori-input" value="{{ today_iso }}">
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="no_aciklama">Açıklama</label>
+          <textarea id="no_aciklama" name="aciklama" rows="2" class="fiori-input"></textarea>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.85rem;">
+        <button type="button" class="fiori-btn js-close-new-modal">İptal</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Ortaklığı Oluştur</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<!-- Sağ Çekmece (Ayrıntı Paneli) -->
+<aside
+  id="ortaklikDrawer"
+  class="ortaklik-drawer"
+  hidden
+  data-can-write="{{ '1' if can_write_ortaklik else '0' }}"
+  data-can-cari="{{ '1' if can_post_cari else '0' }}"
+  data-today="{{ today_iso }}"
+>
+  <div class="ortaklik-drawer-backdrop js-close-drawer"></div>
+  <div class="ortaklik-drawer-panel">
+    <div class="ortaklik-drawer-head">
+      <div>
+        <h2 id="drawerTitle" class="fiori-page-title" style="font-size:1.15rem; margin:0;">Ortaklık Detayı</h2>
+        <p id="drawerSub" class="fiori-page-subtitle" style="margin:0.15rem 0 0;"></p>
+      </div>
+      <div style="display:flex; gap:0.4rem; align-items:center;">
+        <a id="drawerEkstreLink" href="#" class="fiori-btn fiori-btn--sm">Ekstre Yazdır</a>
+        {% if can_write_ortaklik %}
+          <button type="button" id="drawerDeleteBtn" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm">Sil</button>
+        {% endif %}
+        <button type="button" class="fiori-btn fiori-btn--sm js-close-drawer">Kapat</button>
+      </div>
+    </div>
+    <div id="drawerBody" class="ortaklik-drawer-body"></div>
+  </div>
+</aside>
+
+<!-- İş Bağla Modalı -->
+{% if can_write_ortaklik %}
+<div id="linkJobsModal" class="ortaklik-modal" hidden>
+  <div class="ortaklik-modal-backdrop js-close-link-modal"></div>
+  <div class="ortaklik-modal-dialog ortaklik-modal-dialog--lg fiori-card">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">Ortaklığa İş / Lot Bağla <span id="linkSelectedBadge" class="fiori-count-badge">0 seçili</span></h2>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-link-modal">Kapat</button>
+    </div>
+    <div style="padding:0.85rem 1rem;">
+      <div class="fiori-tabs" style="margin-bottom:0.65rem;">
+        <button type="button" class="fiori-tab is-active js-link-tab" data-tab="SIPARIS">Sipariş / Proforma</button>
+        <button type="button" class="fiori-tab js-link-tab" data-tab="SEVKIYAT">Sevkiyat</button>
+        <button type="button" class="fiori-tab js-link-tab" data-tab="BLOK">Blok</button>
+        <button type="button" class="fiori-tab js-link-tab" data-tab="PLAKA">Plaka</button>
+        <button type="button" class="fiori-tab js-link-tab" data-tab="EBATLI">Ebatlı</button>
+      </div>
+
+      <div style="display:flex; gap:0.5rem; margin-bottom:0.65rem;">
+        <input id="linkSearchInput" type="search" class="fiori-input" placeholder="Kod, ünvan veya taş cinsi ara...">
+      </div>
+
+      <div id="linkErrorBox" class="fiori-messagestrip fiori-messagestrip--negative" hidden style="margin-bottom:0.65rem;"></div>
+
+      <div id="linkCandidatesWrap" style="max-height:300px; overflow-y:auto; border:1px solid var(--fiori-border); border-radius:var(--radius-md);"></div>
+
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.75rem;">
+        <button type="button" class="fiori-btn js-close-link-modal">İptal</button>
+        <button type="button" id="confirmLinkJobsBtn" class="fiori-btn fiori-btn--emphasized">Seçilenleri Bağla</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Sermaye Hareketi Modalı -->
+<div id="sermayeModal" class="ortaklik-modal" hidden>
+  <div class="ortaklik-modal-backdrop js-close-sermaye-modal"></div>
+  <div class="ortaklik-modal-dialog fiori-card">
+    <div class="fiori-toolbar">
+      <div>
+        <h2 class="fiori-toolbar-title">Sermaye hareketi</h2>
+        <p class="fiori-page-subtitle" style="margin:0.15rem 0 0; font-size:0.8rem;">Kim koydu, kim geri aldı.</p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-sermaye-modal">Kapat</button>
+    </div>
+    <form id="sermayeModalForm" class="fiori-compact" style="padding:1rem;">
+      <input type="hidden" name="kaynak_tip" id="sm_kaynak_tip" value="ELLE">
+      <div id="sermayeModalError" class="fiori-messagestrip fiori-messagestrip--negative" hidden style="margin-bottom:0.75rem;"></div>
+
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field fiori-field--full" id="sm_maliyet_wrap" hidden>
+          <label class="fiori-label" for="sm_maliyet_sel">ERP Maliyet Kaydı</label>
+          <select name="maliyet_kalem_id" id="sm_maliyet_sel" class="fiori-select">
+            <option value="">— Maliyet kalemi seçiniz —</option>
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="sm_taraf">Taraf <span class="req">*</span></label>
+          <select id="sm_taraf" name="taraf" class="fiori-select" required>
+            <option value="ortak">Ortak</option>
+            <option value="biz">Biz (Milestone)</option>
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="sm_yon">Yön <span class="req">*</span></label>
+          <select id="sm_yon" name="yon" class="fiori-select" required>
+            <option value="koydu">Koydu</option>
+            <option value="iade">Geri aldı</option>
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="sm_tarih">Tarih <span class="req">*</span></label>
+          <input id="sm_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}" required>
+        </div>
+
+        <div class="fiori-field fiori-field--span2">
+          <label class="fiori-label" for="sm_tutar">Tutar <span class="req">*</span></label>
+          <input id="sm_tutar" name="tutar" type="text" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="0,00" required>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="sm_doviz">Döviz <span class="req">*</span></label>
+          <select id="sm_doviz" name="doviz" class="fiori-select" required>
+            {% for pb in dovizler %}
+              <option value="{{ pb }}">{{ pb }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <div class="fiori-messagestrip fiori-messagestrip--information" style="margin:0; font-size:0.8rem;">
+            USD dışında girersen <strong>o günün TCMB kuruyla</strong> USD'ye çevrilir; girdiğin tutar listede yanında durur.
+          </div>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="sm_aciklama">Açıklama</label>
+          <input id="sm_aciklama" name="aciklama" type="text" class="fiori-input" placeholder="Örn: Blok alım sermayesi veya fason ödemesi">
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.85rem;">
+        <button type="button" class="fiori-btn js-close-sermaye-modal">İptal</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Kaydet</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('ortaklik.static', filename='ortaklik/ortaklik.js') }}"></script>
+{% endblock %}

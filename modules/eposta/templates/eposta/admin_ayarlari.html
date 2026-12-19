@@ -1,0 +1,131 @@
+{% extends 'base.html' %}
+
+{% block title %}Kurumsal E-Posta Ayarları (Ortak Hesap){% endblock %}
+{% block current_app_label %}E-Posta Ayarları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='admin-panosu') }}">Admin Panosu</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>E-Posta Ayarları</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Kurumsal E-Posta Ayarları — {{ firma.unvan }}</h1>
+    <p class="fiori-page-subtitle">Kişisel e-posta hesabı tanımlı olmayan kullanıcılar için firma ortak SMTP ve IMAP Gönderilmiş klasörü ayarlarını yönetin.</p>
+  </div>
+</div>
+
+{% if smtp.guvenlik_uyarisi %}
+  <div class="fiori-messagestrip fiori-messagestrip--negative" style="margin-bottom:0.85rem;">
+    {{ smtp.guvenlik_uyarisi }}
+  </div>
+{% endif %}
+
+{% if smtp.spf_uyarisi %}
+  <div class="fiori-messagestrip fiori-messagestrip--critical" style="margin-bottom:0.85rem;">
+    <strong>SPF / DMARC Uyarısı:</strong> Gönderen adresi ({{ smtp.gonderen_adres }}) ile SMTP kullanıcı adı ({{ smtp.smtp_kullanici }}) farklı. E-postaların spam'a düşmemesi için alan adınızın SPF/DMARC kayıtlarını kontrol ediniz.
+  </div>
+{% endif %}
+
+<div id="smtpAlertBox" class="fiori-messagestrip" hidden style="margin-bottom:0.85rem;"></div>
+
+<div class="fiori-form-grid" style="align-items:start;">
+  <!-- Sol Kart: Ortak SMTP & IMAP Ayarları -->
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Ortak SMTP &amp; IMAP Sunucu Ayarları</h2>
+    <form id="firmaSmtpForm" class="fiori-compact">
+      <div class="fiori-form-grid">
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="smtp_sunucu">SMTP Sunucusu <span class="req">*</span></label>
+          <input id="smtp_sunucu" name="smtp_sunucu" type="text" data-no-uppercase="true" class="fiori-input" value="{{ smtp.smtp_sunucu }}" placeholder="mail.firmaniz.com">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="smtp_port">SMTP Portu</label>
+          <input id="smtp_port" name="smtp_port" type="number" class="fiori-input fiori-input--num" value="{{ smtp.smtp_port }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="smtp_guvenlik">Güvenlik Protokolü</label>
+          <select id="smtp_guvenlik" name="smtp_guvenlik" class="fiori-select">
+            <option value="tls" {% if smtp.smtp_guvenlik != 'ssl' %}selected{% endif %}>TLS / STARTTLS (587)</option>
+            <option value="ssl" {% if smtp.smtp_guvenlik == 'ssl' %}selected{% endif %}>SSL / SMTPS (465)</option>
+          </select>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="smtp_kullanici">SMTP Kullanıcı Adı (E-Posta) <span class="req">*</span></label>
+          <input id="smtp_kullanici" name="smtp_kullanici" type="email" data-no-uppercase="true" class="fiori-input" value="{{ smtp.smtp_kullanici }}" placeholder="info@firmaniz.com">
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="smtp_parola">SMTP Parolası</label>
+          <input
+            id="smtp_parola"
+            name="smtp_parola"
+            type="password"
+            data-no-uppercase="true"
+            class="fiori-input"
+            value=""
+            autocomplete="new-password"
+            placeholder="{{ 'kayıtlı — değiştirmek için yeni şifre girin' if smtp.parola_kayitli else 'SMTP parolasını giriniz' }}"
+          >
+          <span class="fiori-help">Parolalar sunucuda Fernet (<code>enc:v1:</code>) ile şifreli saklanır; boş bırakılırsa mevcut parola korunur.</span>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="imap_sunucu">IMAP Sunucusu (Gönderilmiş Kopyası)</label>
+          <input id="imap_sunucu" name="imap_sunucu" type="text" data-no-uppercase="true" class="fiori-input" value="{{ smtp.imap_sunucu }}" placeholder="mail.firmaniz.com">
+          {% if not smtp.imap_sunucu %}
+            <span class="fiori-help">IMAP girilmedi, Gönderilmiş kopyası tutulmaz.</span>
+          {% endif %}
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="imap_port">IMAP Portu (SSL)</label>
+          <input id="imap_port" name="imap_port" type="number" class="fiori-input fiori-input--num" value="{{ smtp.imap_port }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="gonderen_ad">Gönderen Adı</label>
+          <input id="gonderen_ad" name="gonderen_ad" type="text" data-no-uppercase="true" class="fiori-input" value="{{ smtp.gonderen_ad }}" placeholder="{{ firma.unvan }}">
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="gonderen_adres">Gönderen Adresi</label>
+          <input id="gonderen_adres" name="gonderen_adres" type="email" data-no-uppercase="true" class="fiori-input" value="{{ smtp.gonderen_adres }}" placeholder="Boşsa SMTP kullanıcı adı kullanılır">
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; margin-top:0.9rem;">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Ayarları Kaydet</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Sağ Kart: Gönderen Özeti & Test E-Postası -->
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">2. Bağlantı &amp; Test E-Postası</h2>
+    <p class="fiori-help" style="margin-top:0;">
+      Test e-postası boş bırakıldığında hesabın kendi adresine gider. Güvenlik gereği yalnızca hesabın kendi adresine veya oturum açmış kullanıcının e-posta adresine test gönderilebilir.
+    </p>
+    <form id="firmaSmtpTestForm" class="fiori-compact">
+      <div class="fiori-field" style="margin-bottom:0.75rem;">
+        <label class="fiori-label" for="test_alici">Test Alıcı Adresi (Opsiyonel)</label>
+        <input id="test_alici" name="alici" type="email" data-no-uppercase="true" class="fiori-input" placeholder="{{ smtp.gonderen_adres or smtp.smtp_kullanici or 'hesap@firmaniz.com' }}">
+      </div>
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Test E-Postası Gönder</button>
+    </form>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('eposta.static', filename='eposta/eposta.js') }}"></script>
+{% endblock %}

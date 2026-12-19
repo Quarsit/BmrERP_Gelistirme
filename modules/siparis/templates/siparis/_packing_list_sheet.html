@@ -1,0 +1,189 @@
+<article class="sheet packing-sheet">
+  <header class="doc-header">
+    <div>
+      <h1 class="seller-title">{{ siparis.firma.unvan if siparis.firma else 'MERMER ERP A.Ş.' }}</h1>
+      {% if siparis.firma and siparis.firma.adres %}
+        <p class="seller-meta">{{ siparis.firma.adres }}</p>
+      {% endif %}
+      {% if siparis.firma and (siparis.firma.vergi_dairesi or siparis.firma.vergi_no) %}
+        <p class="seller-meta">
+          {{ 'Tax Office / ID:' if lang == 'en' else 'Vergi Dairesi / No:' }}
+          {{ siparis.firma.vergi_dairesi or '-' }} / {{ siparis.firma.vergi_no or '-' }}
+        </p>
+      {% endif %}
+    </div>
+
+    <div class="doc-badge">
+      <div class="doc-type">
+        {{ 'PACKING LIST' if lang == 'en' else 'ÇEKİ LİSTESİ (PACKING LIST)' }}
+      </div>
+      <table class="meta-table">
+        <tr>
+          <td>{{ 'Ref. Document No:' if lang == 'en' else 'Ref. Belge No:' }}</td>
+          <td>{{ siparis.siparis_no }}</td>
+        </tr>
+        <tr>
+          <td>{{ 'Date:' if lang == 'en' else 'Tarih:' }}</td>
+          <td>{{ siparis.siparis_tarihi|tr_date }}</td>
+        </tr>
+        {% if siparis.tahmini_sevk_tarihi %}
+          <tr>
+            <td>{{ 'Est. Shipment:' if lang == 'en' else 'Tahmini Sevk:' }}</td>
+            <td>{{ siparis.tahmini_sevk_tarihi|tr_date }}</td>
+          </tr>
+        {% endif %}
+        <tr>
+          <td>{{ 'Total Bundles:' if lang == 'en' else 'Toplam Bundle:' }}</td>
+          <td>{{ packing.totally.toplam_bundle }}</td>
+        </tr>
+      </table>
+    </div>
+  </header>
+
+  <section class="info-grid">
+    <div class="info-box">
+      <h3>{{ 'Buyer / Consignee' if lang == 'en' else 'Müşteri / Alıcı Bilgileri' }}</h3>
+      <div class="info-line"><strong>{{ siparis.cari.unvan }}</strong></div>
+      <div class="info-line">{{ 'Code:' if lang == 'en' else 'Cari Kodu:' }} {{ siparis.cari.cari_kodu }}</div>
+      {% if siparis.cari.ulke or siparis.cari.sehir %}
+        <div class="info-line">{{ siparis.cari.sehir or '' }}{% if siparis.cari.sehir and siparis.cari.ulke %}, {% endif %}{{ siparis.cari.ulke or '' }}</div>
+      {% endif %}
+      {% if siparis.cari.vergi_no %}
+        <div class="info-line">{{ 'Tax ID:' if lang == 'en' else 'Vergi No:' }} {{ siparis.cari.vergi_dairesi or '' }} {{ siparis.cari.vergi_no }}</div>
+      {% endif %}
+      {% if siparis.cari.telefon or siparis.cari.eposta %}
+        <div class="info-line">{{ siparis.cari.telefon or '' }} {{ siparis.cari.eposta or '' }}</div>
+      {% endif %}
+    </div>
+
+    <div class="info-box">
+      <h3>{{ 'Shipping & Container Details' if lang == 'en' else 'Sevkiyat & Konteyner Bilgileri' }}</h3>
+      <div class="info-line"><strong>{{ 'Delivery Term:' if lang == 'en' else 'Teslim Şekli:' }}</strong> {{ siparis.teslim_sekli or '-' }}</div>
+      <div class="info-line"><strong>{{ 'Port of Loading:' if lang == 'en' else 'Yükleme Limanı:' }}</strong> {{ siparis.yukleme_limani or '-' }}</div>
+      <div class="info-line"><strong>{{ 'Port of Destination:' if lang == 'en' else 'Varış Limanı:' }}</strong> {{ siparis.varis_limani or '-' }}</div>
+      {% if siparis.gtip_kodu %}
+        <div class="info-line"><strong>{{ 'HS Code:' if lang == 'en' else 'GTİP:' }}</strong> {{ siparis.gtip_kodu }}</div>
+      {% endif %}
+      <div class="info-line"><strong>{{ 'Packing / Container:' if lang == 'en' else 'Kasa / Konteyner Notu:' }}</strong> {{ siparis.kasa_konteyner_notu or '-' }}</div>
+    </div>
+  </section>
+
+  <!-- İhracat Standardı Bundle Bazlı Packing List Tablosu (Sıfır Fiyat / Tutar) -->
+  <table class="items-table" style="border: 1px solid #1d2d3e; font-size: 11.5px;">
+    <thead>
+      <tr>
+        <th rowspan="2" style="border: 1px solid #bcc8d6; text-align:center; vertical-align:middle;">BUNDLE NO</th>
+        <th rowspan="2" style="border: 1px solid #bcc8d6; vertical-align:middle;">BLOCK NO</th>
+        <th rowspan="2" style="border: 1px solid #bcc8d6; vertical-align:middle;">DESCRIPTION OF GOODS</th>
+        <th rowspan="2" style="border: 1px solid #bcc8d6; vertical-align:middle;">SURFACE SPEC.</th>
+        <th colspan="3" style="border: 1px solid #bcc8d6; text-align:center;">DIMENSIONS (CM)</th>
+        <th rowspan="2" class="num" style="border: 1px solid #bcc8d6; vertical-align:middle;">PCS</th>
+        <th rowspan="2" class="num" style="border: 1px solid #bcc8d6; vertical-align:middle;">SQM (M²)</th>
+        <th rowspan="2" class="num" style="border: 1px solid #bcc8d6; vertical-align:middle;">WEIGHT (KG)</th>
+        <th rowspan="2" class="num" style="border: 1px solid #bcc8d6; vertical-align:middle;">BUNDLE WEIGHT (KG)</th>
+      </tr>
+      <tr>
+        <th class="num" style="border: 1px solid #bcc8d6;">{{ 'L' if lang == 'en' else 'Boy' }}</th>
+        <th class="num" style="border: 1px solid #bcc8d6;">{{ 'H' if lang == 'en' else 'Yük.' }}</th>
+        <th class="num" style="border: 1px solid #bcc8d6;">{{ 'T' if lang == 'en' else 'Kal.' }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in packing.bundle_rows %}
+        <tr>
+          {% if row.is_first_in_bundle %}
+            <td
+              rowspan="{{ row.bundle_rowspan }}"
+              style="border: 1px solid #dce3ea; text-align:center; vertical-align:middle; font-weight:800; background:#f8fafc;"
+            >
+              {{ row.bundle_no }}
+            </td>
+          {% endif %}
+          <td style="border: 1px solid #dce3ea;"><strong>{{ row.block_no }}</strong></td>
+          <td style="border: 1px solid #dce3ea;">{{ row.description }}</td>
+          <td style="border: 1px solid #dce3ea;">{{ row.surface_spec }}</td>
+          <td class="num" style="border: 1px solid #dce3ea;">{{ row.boy_cm|tr_num(0) if row.boy_cm else '-' }}</td>
+          <td class="num" style="border: 1px solid #dce3ea;">{{ row.yukseklik_cm|tr_num(0) if row.yukseklik_cm else '-' }}</td>
+          <td class="num" style="border: 1px solid #dce3ea;">{{ row.kalinlik_cm|tr_num(1) if row.kalinlik_cm else '-' }}</td>
+          <td class="num" style="border: 1px solid #dce3ea;"><strong>{{ row.pcs }}</strong></td>
+          <td class="num" style="border: 1px solid #dce3ea;">
+            {{ row.sqm|tr_num(3) }}{% if row.birim != 'm²' %} {{ row.birim }}{% endif %}
+          </td>
+          <td class="num" style="border: 1px solid #dce3ea;">{{ row.weight_kg|tr_num(2) }}</td>
+          {% if row.is_first_in_bundle %}
+            <td
+              rowspan="{{ row.bundle_rowspan }}"
+              class="num"
+              style="border: 1px solid #dce3ea; vertical-align:middle; font-weight:800; background:#f5f9ff; color:#0057d2;"
+            >
+              {{ row.bundle_weight_kg|tr_num(2) }}
+            </td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr style="background:#eef4fb; font-weight:800; border-top: 2px solid #1d2d3e;">
+        <td colspan="7" style="border: 1px solid #bcc8d6; text-align:right; letter-spacing:0.04em;">
+          TOTALLY ({{ packing.totally.toplam_bundle }} {{ 'BUNDLES' if lang == 'en' else 'BUNDLE' }})
+        </td>
+        <td class="num" style="border: 1px solid #bcc8d6;">{{ packing.totally.pcs }}</td>
+        <td class="num" style="border: 1px solid #bcc8d6;">
+          {% if packing.totally.sqm > 0 %}
+            {{ packing.totally.sqm|tr_num(3) }} m²
+          {% endif %}
+          {% if packing.totally.m3 > 0 %}
+            {% if packing.totally.sqm > 0 %}<br>{% endif %}
+            {{ packing.totally.m3|tr_num(3) }} m³
+          {% endif %}
+        </td>
+        <td class="num" style="border: 1px solid #bcc8d6;">{{ packing.totally.weight_kg|tr_num(2) }} kg</td>
+        <td class="num" style="border: 1px solid #bcc8d6; color:#0057d2;">
+          {{ packing.totally.weight_kg|tr_num(2) }} kg
+          <div style="font-size:10px; font-weight:600; color:#1d2d3e;">({{ packing.totally.weight_ton|tr_num(3) }} ton)</div>
+        </td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="totals-wrap">
+    <div class="notes-box">
+      {% if siparis.kasa_konteyner_notu %}
+        <strong>{{ 'Packing / Container Remarks:' if lang == 'en' else 'Paketleme / Konteyner Notu:' }}</strong>
+        <p style="margin:4px 0 8px 0;">{{ siparis.kasa_konteyner_notu }}</p>
+      {% endif %}
+      {% if siparis.genel_notlar %}
+        <strong>{{ 'General Notes:' if lang == 'en' else 'Genel Notlar:' }}</strong>
+        <p style="margin:4px 0 0 0;">{{ siparis.genel_notlar }}</p>
+      {% endif %}
+    </div>
+
+    <table class="totals-table">
+      <tr>
+        <td>{{ 'Total Net Weight' if lang == 'en' else 'Toplam Net Ağırlık' }}</td>
+        <td class="num">
+          <strong>{{ packing.totals.toplam_net_ton|tr_num(3) }} ton</strong>
+          <span style="font-size:11px; color:#556b82;">({{ packing.totals.toplam_net_kg|tr_num(0) }} kg)</span>
+        </td>
+      </tr>
+      <tr class="grand">
+        <td>{{ 'TOTAL GROSS WEIGHT' if lang == 'en' else 'TOPLAM BRÜT AĞIRLIK' }}</td>
+        <td class="num">
+          {{ packing.totals.toplam_brut_ton|tr_num(3) }} ton
+          <div style="font-size:11px; font-weight:600; color:#1d2d3e;">({{ packing.totals.toplam_brut_kg|tr_num(0) }} kg)</div>
+        </td>
+      </tr>
+    </table>
+  </div>
+
+  <div class="signatures">
+    <div class="sig-box">
+      <strong>{{ 'Exporter / Shipper Signature & Stamp' if lang == 'en' else 'İhracatçı / Gönderici İmza & Kaşe' }}</strong><br>
+      {{ siparis.firma.unvan if siparis.firma else '' }}
+    </div>
+    <div class="sig-box">
+      <strong>{{ 'Carrier / Consignee Receipt' if lang == 'en' else 'Taşıyıcı / Alıcı Teslim Onayı' }}</strong><br>
+      {{ siparis.cari.unvan if siparis.cari else '' }}
+    </div>
+  </div>
+</article>

@@ -1,0 +1,471 @@
+{% extends "base.html" %}
+{% block title %}İade, Reklamasyon &amp; Konsinye{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div class="fiori-breadcrumb">
+      <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+      <span>/</span>
+      <span>İade, Reklamasyon &amp; Konsinye</span>
+    </div>
+    <h1 class="fiori-page-title">İade, Reklamasyon &amp; Konsinye Takibi</h1>
+  </div>
+  {% if can_write('finans') or can_write('siparis') or can_approve_reklamasyon_discount() %}
+    <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+      <a href="{{ url_for('reklamasyon.reklamasyon_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Reklamasyon (CN)</a>
+      {% if can_write('finans') %}
+        <a href="{{ url_for('reklamasyon.iade_create') }}" class="fiori-btn">+ Satıştan İade</a>
+        <a href="{{ url_for('reklamasyon.konsinye_create') }}" class="fiori-btn">+ Konsinyeye Al</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+
+{# Kompakt KPI Özeti #}
+<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:0.65rem; margin-bottom:0.85rem;">
+  <div class="fiori-card" style="padding:0.7rem 0.9rem;">
+    <div style="font-size:0.75rem; color:var(--fiori-text-muted); font-weight:600; text-transform:uppercase;">Açık Reklamasyon Kredisi</div>
+    <div style="font-size:1.08rem; font-weight:700; color:#b45309; margin-top:0.2rem;">
+      {% if acik_kredi_by_pb %}
+        {% for pb, val in acik_kredi_by_pb.items() %}
+          <span style="margin-right:0.6rem;">{{ val|tr_money(pb) }}</span>
+        {% endfor %}
+      {% else %}
+        0,00 USD
+      {% endif %}
+    </div>
+  </div>
+  <div class="fiori-card" style="padding:0.7rem 0.9rem;">
+    <div style="font-size:0.75rem; color:var(--fiori-text-muted); font-weight:600; text-transform:uppercase;">Satıştan İade Kaydı</div>
+    <div style="font-size:1.08rem; font-weight:700; color:var(--fiori-text); margin-top:0.2rem;">{{ iadeler|length }} Kayıt</div>
+  </div>
+  <div class="fiori-card" style="padding:0.7rem 0.9rem;">
+    <div style="font-size:0.75rem; color:var(--fiori-text-muted); font-weight:600; text-transform:uppercase;">Açık Konsinye Bakiyesi</div>
+    <div style="font-size:1.08rem; font-weight:700; color:var(--fiori-brand); margin-top:0.2rem;">
+      {% if acik_konsinye_by_pb %}
+        {% for pb, val in acik_konsinye_by_pb.items() %}
+          <span style="margin-right:0.6rem;">{{ val|tr_money(pb) }}</span>
+        {% endfor %}
+      {% else %}
+        0,00 USD
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{# 3 Sekmeli Sade Navigasyon #}
+<div class="fiori-card" style="padding:0.45rem 0.7rem; margin-bottom:0.75rem; display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap;">
+  <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+    <a href="{{ url_for('reklamasyon.index', tab='reklamasyon', q=q) }}" class="fiori-btn fiori-btn--sm {% if active_tab == 'reklamasyon' %}fiori-btn--emphasized{% endif %}">
+      Reklamasyon / Credit Note ({{ reklamasyonlar|length }})
+    </a>
+    <a href="{{ url_for('reklamasyon.index', tab='iade', q=q) }}" class="fiori-btn fiori-btn--sm {% if active_tab == 'iade' %}fiori-btn--emphasized{% endif %}">
+      Satıştan İadeler ({{ iadeler|length }})
+    </a>
+    <a href="{{ url_for('reklamasyon.index', tab='konsinye', q=q) }}" class="fiori-btn fiori-btn--sm {% if active_tab == 'konsinye' %}fiori-btn--emphasized{% endif %}">
+      Konsinye Takibi ({{ konsinyeler|length }})
+    </a>
+  </div>
+  <form method="get" action="{{ url_for('reklamasyon.index') }}" style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+    <input type="hidden" name="tab" value="{{ active_tab }}">
+    <input type="text" name="q" value="{{ q }}" class="fiori-input" style="width:220px; height:30px;" placeholder="Belge no, cari, PI/CI, lot ara...">
+    {% if active_tab == 'reklamasyon' %}
+      <select name="durum" class="fiori-select" style="width:150px; height:30px;">
+        <option value="">Tüm Durumlar</option>
+        {% for k, lbl in reklamasyon_durumlari %}
+          <option value="{{ k }}" {% if durum == k %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    {% endif %}
+    <button type="submit" class="fiori-btn fiori-btn--sm fiori-btn--emphasized">Filtrele</button>
+    {% if q or durum or uygulama_tipi %}
+      <a href="{{ url_for('reklamasyon.index', tab=active_tab) }}" class="fiori-btn fiori-btn--sm">Temizle</a>
+    {% endif %}
+  </form>
+</div>
+
+{# SEKME 1: REKLAMASYON (CREDIT NOTE) #}
+{% if active_tab == 'reklamasyon' %}
+  <div class="fiori-card">
+    <div class="fiori-toolbar">
+      <div style="font-weight:600;">Reklamasyon / Alacak Dekontları (Credit Note)</div>
+      <span class="fiori-count-badge">{{ reklamasyonlar|length }} kayıt</span>
+    </div>
+    {% if reklamasyonlar %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Belge No / Tarih</th>
+              <th>Cari / Müşteri</th>
+              <th>Kaynak PI / Fatura</th>
+              <th>Gerekçe &amp; Tip</th>
+              <th class="num">Toplam Tutar</th>
+              <th class="num">Kullanılan</th>
+              <th class="num">Kalan Kredi</th>
+              <th>Durum</th>
+              <th class="num">İşlemler</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for cn in reklamasyonlar %}
+              <tr>
+                <td>
+                  <a href="{{ url_for('reklamasyon.reklamasyon_detail', reklamasyon_id=cn.id) }}" class="primary-cell" style="color:var(--fiori-brand);">{{ cn.reklamasyon_no }}</a>
+                  <div class="cell-sub">{{ cn.tarih|tr_date }}</div>
+                </td>
+                <td>
+                  <div class="primary-cell">{{ cn.cari.unvan if cn.cari else '-' }}</div>
+                  <div class="cell-sub">{{ cn.cari.cari_kodu if cn.cari else '' }}</div>
+                </td>
+                <td>
+                  <div class="primary-cell">
+                    {% if cn.kaynak_proforma_no %}PI: {{ cn.kaynak_proforma_no }}{% endif %}
+                    {% if cn.kaynak_proforma_no and cn.kaynak_fatura_no %} / {% endif %}
+                    {% if cn.kaynak_fatura_no %}CI: {{ cn.kaynak_fatura_no }}{% endif %}
+                    {% if not cn.kaynak_proforma_no and not cn.kaynak_fatura_no %}-{% endif %}
+                  </div>
+                </td>
+                <td>
+                  <div class="primary-cell">{{ cn.gerekce_etiketi }}</div>
+                  <div class="cell-sub">{{ cn.uygulama_tipi_etiketi }}</div>
+                </td>
+                <td class="num primary-cell">{{ cn.tutar|tr_money(cn.para_birimi) }}</td>
+                <td class="num">{{ cn.kullanilan_tutar|tr_money(cn.para_birimi) }}</td>
+                <td class="num primary-cell" style="color:{% if cn.kalan_tutar > 0 %}#b45309{% else %}var(--fiori-text-muted){% endif %};">
+                  {{ cn.kalan_tutar|tr_money(cn.para_birimi) }}
+                </td>
+                <td>
+                  {% if cn.durum == 'ONAY_BEKLIYOR' %}
+                    <span class="fiori-status fiori-status--critical">{{ cn.durum_etiketi }}</span>
+                  {% elif cn.durum in ('ONAYLANDI', 'ACIK') %}
+                    <span class="fiori-status fiori-status--info">{{ cn.durum_etiketi }}</span>
+                  {% elif cn.durum == 'KISMI_KULLANILDI' %}
+                    <span class="fiori-status fiori-status--critical">{{ cn.durum_etiketi }}</span>
+                  {% elif cn.durum == 'KAPALI' %}
+                    <span class="fiori-status fiori-status--positive">{{ cn.durum_etiketi }}</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--negative">{{ cn.durum_etiketi }}</span>
+                  {% endif %}
+                </td>
+                <td class="num" style="white-space:nowrap;">
+                  {% if cn.durum == 'ONAY_BEKLIYOR' and can_approve_reklamasyon_discount() %}
+                    <form method="post" action="{{ url_for('reklamasyon.reklamasyon_approve', reklamasyon_id=cn.id) }}" style="display:inline;">
+                      <button type="submit" class="fiori-btn fiori-btn--sm fiori-btn--emphasized">Onayla</button>
+                    </form>
+                  {% endif %}
+                  <a href="{{ url_for('reklamasyon.reklamasyon_detail', reklamasyon_id=cn.id) }}" class="fiori-btn fiori-btn--sm">Detay</a>
+                  <a href="{{ url_for('reklamasyon.reklamasyon_print', reklamasyon_id=cn.id) }}" target="_blank" class="fiori-btn fiori-btn--sm">Yazdır</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">Henüz reklamasyon / Credit Note kaydı bulunmuyor.</div>
+    {% endif %}
+  </div>
+{% endif %}
+
+{# SEKME 2: SATIŞTAN İADE #}
+{% if active_tab == 'iade' %}
+  <div class="fiori-card">
+    <div class="fiori-toolbar">
+      <div style="font-weight:600;">Satıştan İadeler (Otomatik Cari ALACAK + Depo IADE_GIRIS)</div>
+      <span class="fiori-count-badge">{{ iadeler|length }} kayıt</span>
+    </div>
+    {% if iadeler %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>İade No / Tarih</th>
+              <th>Cari / Müşteri</th>
+              <th>Kaynak Fatura / Sevkiyat</th>
+              <th>Depo &amp; Lot</th>
+              <th class="num">Miktar</th>
+              <th class="num">İade Tutarı</th>
+              <th>Durum</th>
+              <th class="num">İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for iade in iadeler %}
+              <tr>
+                <td>
+                  <div class="primary-cell">{{ iade.iade_no }}</div>
+                  <div class="cell-sub">{{ iade.iade_tarihi|tr_date }}</div>
+                </td>
+                <td>
+                  <div class="primary-cell">{{ iade.cari.unvan if iade.cari else '-' }}</div>
+                  <div class="cell-sub">{{ iade.cari.cari_kodu if iade.cari else '' }}</div>
+                </td>
+                <td>
+                  <div class="primary-cell">{{ iade.kaynak_fatura_no or '-' }}</div>
+                  <div class="cell-sub">{{ iade.kaynak_sevkiyat_no or '' }}</div>
+                </td>
+                <td>
+                  <div class="primary-cell">{{ iade.lot_no or '-' }}</div>
+                  <div class="cell-sub">{{ iade.depo.depo_adi if iade.depo else '-' }}</div>
+                </td>
+                <td class="num">{{ iade.miktar|tr_num(3) }} {{ iade.birim }}</td>
+                <td class="num primary-cell">{{ iade.tutar|tr_money(iade.para_birimi) }}</td>
+                <td>
+                  {% if iade.durum == 'ONAYLANDI' %}
+                    <span class="fiori-status fiori-status--positive">{{ iade.durum_etiketi }}</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--negative">{{ iade.durum_etiketi }}</span>
+                  {% endif %}
+                </td>
+                <td class="num">
+                  {% if iade.durum == 'ONAYLANDI' and can_write('finans') %}
+                    <form method="post" action="{{ url_for('reklamasyon.iade_cancel', iade_id=iade.id) }}" style="display:inline-flex; gap:0.3rem; align-items:center;" onsubmit="return confirm('Bu satıştan iadeyi iptal edip cari ve stok girişini geri almak istiyor musunuz?');">
+                      <input type="text" name="gerekce" class="fiori-input" style="width:140px; height:26px; font-size:0.75rem;" minlength="5" required placeholder="İptal gerekçesi...">
+                      <button type="submit" class="fiori-btn fiori-btn--sm fiori-btn--danger">İptal</button>
+                    </form>
+                  {% else %}
+                    <span class="cell-sub">-</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">Henüz satıştan iade kaydı bulunmuyor.</div>
+    {% endif %}
+  </div>
+{% endif %}
+
+{# SEKME 3: KONSİNYE TAKİBİ #}
+{% if active_tab == 'konsinye' %}
+  <div class="fiori-card">
+    <div class="fiori-toolbar">
+      <div style="font-weight:600;">Konsinye Takibi &amp; Satış Mutabakatı</div>
+      <span class="fiori-count-badge">{{ konsinyeler|length }} kayıt</span>
+    </div>
+    {% if konsinyeler %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Konsinye No / Tarih</th>
+              <th>Cari / Müşteri</th>
+              <th>Lot / Kaynak Fatura</th>
+              <th class="num">Kalan / Toplam Miktar</th>
+              <th class="num">Birim Fiyat</th>
+              <th class="num">Kalan Tutar</th>
+              <th class="num">Satılan Tutar</th>
+              <th>Durum</th>
+              <th class="num">Mutabakat</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for k in konsinyeler %}
+              <tr>
+                <td>
+                  <div class="primary-cell">
+                    {{ k.konsinye_no }}
+                    {% if k.satislar %}
+                      <span class="fiori-count-badge" style="margin-left:0.3rem;">{{ k.satislar|length }} satış</span>
+                    {% endif %}
+                  </div>
+                  <div class="cell-sub">{{ k.tarih|tr_date }}</div>
+                </td>
+                <td>
+                  <div class="primary-cell">{{ k.cari.unvan if k.cari else '-' }}</div>
+                  <div class="cell-sub">{{ k.cari.cari_kodu if k.cari else '' }}</div>
+                </td>
+                <td>
+                  <div class="primary-cell">{{ k.lot_no or '-' }}</div>
+                  <div class="cell-sub">
+                    {{ k.kaynak_fatura_no or k.kaynak_sevkiyat_no or '' }}
+                    <span class="fiori-status {% if k.kaynak_odeme_durumu == 'ODENDI' %}fiori-status--positive{% else %}fiori-status--neutral{% endif %}" style="margin-left:0.25rem; font-size:0.7rem; padding:1px 6px;">
+                      {{ 'Fatura Ödendi' if k.kaynak_odeme_durumu == 'ODENDI' else 'Fatura Ödenmedi' }}
+                    </span>
+                  </div>
+                </td>
+                <td class="num">{{ k.kalan_miktar|tr_num(3) }} / {{ k.miktar|tr_num(3) }} {{ k.birim }}</td>
+                <td class="num">{{ k.birim_fiyat|tr_num(2) }} {{ k.para_birimi }}</td>
+                <td class="num primary-cell">{{ k.kalan_tutar|tr_money(k.para_birimi) }}</td>
+                <td class="num">{{ k.satilan_tutar|tr_money(k.para_birimi) }}</td>
+                <td>
+                  {% if k.durum == 'ACIK' %}
+                    <span class="fiori-status fiori-status--info">{{ k.durum_etiketi }}</span>
+                  {% elif k.durum == 'KISMI_SATILDI' %}
+                    <span class="fiori-status fiori-status--critical">{{ k.durum_etiketi }}</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--positive">{{ k.durum_etiketi }}</span>
+                  {% endif %}
+                </td>
+                <td class="num">
+                  {% if k.durum != 'KAPALI' and can_write('finans') %}
+                    <button
+                      type="button"
+                      class="fiori-btn fiori-btn--sm fiori-btn--emphasized js-open-konsinye-modal"
+                      data-action="{{ url_for('reklamasyon.konsinye_mutabakat', konsinye_id=k.id) }}"
+                      data-konsinye-no="{{ k.konsinye_no }}"
+                      data-cari="{{ k.cari.unvan if k.cari else '-' }}"
+                      data-fatura="{{ k.kaynak_fatura_no or k.kaynak_sevkiyat_no or '-' }}"
+                      data-tarih="{{ k.tarih.isoformat() if k.tarih else '' }}"
+                      data-kalan-miktar="{{ k.kalan_miktar|tr_num(3) }}"
+                      data-birim="{{ k.birim }}"
+                      data-birim-fiyat="{{ k.birim_fiyat|tr_num(2) }}"
+                      data-para-birimi="{{ k.para_birimi }}"
+                      data-odeme-durumu="{{ k.kaynak_odeme_durumu or 'ODENMEDI' }}"
+                    >
+                      Satış / Mutabakat Gir
+                    </button>
+                  {% else %}
+                    <span class="cell-sub">Kapalı</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% if k.satislar %}
+                <tr>
+                  <td colspan="9" style="padding:0.35rem 0.75rem 0.65rem 1.4rem; background:#f8fafc;">
+                    <details open>
+                      <summary style="cursor:pointer; font-size:0.8rem; font-weight:700; color:var(--fiori-brand); margin-bottom:0.4rem;">
+                        Satış Geçmişi ({{ k.satislar|length }} satış)
+                      </summary>
+                      <table class="fiori-table fiori-table--compact" style="margin:0; font-size:0.82rem;">
+                        <thead>
+                          <tr>
+                            <th>Tarih</th>
+                            <th class="num">Satılan Miktar</th>
+                            <th class="num">Birim Fiyat</th>
+                            <th class="num">Satış Tutarı</th>
+                            <th class="num">Hedefe Göre Fark</th>
+                            <th>Bağlı Reklamasyon / Not</th>
+                            <th class="num">Sil</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {% for st in k.satislar %}
+                            <tr>
+                              <td>{{ st.tarih|tr_date }}</td>
+                              <td class="num">{{ st.satilan_miktar|tr_num(3) }} {{ k.birim }}</td>
+                              <td class="num">{{ st.birim_fiyat|tr_money(k.para_birimi) }}</td>
+                              <td class="num primary-cell">{{ st.satis_tutari|tr_money(k.para_birimi) }}</td>
+                              <td class="num" style="color:{% if st.hedefe_gore_fark < 0 %}#b42318{% elif st.hedefe_gore_fark > 0 %}#15803d{% else %}var(--fiori-text-muted){% endif %}; font-weight:600;">
+                                {{ st.hedefe_gore_fark|tr_money(k.para_birimi) }}
+                              </td>
+                              <td>
+                                {% if st.reklamasyon %}
+                                  <a href="{{ url_for('reklamasyon.reklamasyon_detail', reklamasyon_id=st.reklamasyon.id) }}" style="color:var(--fiori-brand); font-weight:600;">{{ st.reklamasyon.reklamasyon_no }}</a>
+                                {% endif %}
+                                {% if st.reklamasyon and st.aciklama %} &bull; {% endif %}
+                                {% if st.aciklama %}<span>{{ st.aciklama }}</span>{% endif %}
+                                {% if not st.reklamasyon and not st.aciklama %}-{% endif %}
+                              </td>
+                              <td class="num">
+                                {% if can_write('finans') %}
+                                  <form method="post" action="{{ url_for('reklamasyon.konsinye_satis_delete', konsinye_id=k.id, satis_id=st.id) }}" style="display:inline;" onsubmit="return confirm('Bu konsinye satış kaydını silip miktarı konsinyeye geri eklemek istiyor musunuz?');">
+                                    <button type="submit" class="fiori-btn fiori-btn--sm fiori-btn--danger">Sil</button>
+                                  </form>
+                                {% else %}
+                                  <span class="cell-sub">-</span>
+                                {% endif %}
+                              </td>
+                            </tr>
+                          {% endfor %}
+                        </tbody>
+                        <tfoot>
+                          <tr style="background:#eef2f7; font-weight:700;">
+                            <td>Özet</td>
+                            <td class="num">Toplam Satılan: {{ k.toplam_satilan_miktar|tr_num(3) }} {{ k.birim }}</td>
+                            <td class="num">Ort. Fiyat: {{ k.ortalama_birim_fiyat|tr_money(k.para_birimi) }}</td>
+                            <td class="num">{{ k.satilan_tutar|tr_money(k.para_birimi) }}</td>
+                            <td colspan="3" class="num">Kalan Miktar: {{ k.kalan_miktar|tr_num(3) }} {{ k.birim }}</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </details>
+                  </td>
+                </tr>
+              {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">Henüz konsinye kaydı bulunmuyor.</div>
+    {% endif %}
+  </div>
+
+  {# Ortak Konsinye Satış / Mutabakat Modalı #}
+  <div
+    id="konsinyeSatisModal"
+    role="dialog"
+    aria-modal="true"
+    aria-hidden="true"
+    aria-labelledby="knsModalTitle"
+    style="display:none; position:fixed; inset:0; z-index:1200; background:rgba(15, 23, 42, 0.55); align-items:center; justify-content:center; padding:16px;"
+  >
+    <div
+      style="max-width:560px; width:92vw; padding:24px; border-radius:12px; background:#ffffff; box-shadow:0 20px 50px rgba(15, 23, 42, 0.28); white-space:normal; line-height:1.45; max-height:92vh; overflow-y:auto;"
+    >
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--fiori-border); margin-bottom:16px;">
+        <div style="min-width:0;">
+          <h2 id="knsModalTitle" style="margin:0; font-size:1.05rem; font-weight:700; color:var(--fiori-text);">
+            Satış / Mutabakat Gir
+          </h2>
+          <div id="knsModalSummary" style="margin-top:4px; font-size:0.82rem; color:var(--fiori-text-muted); white-space:normal; word-wrap:break-word;"></div>
+        </div>
+        <button
+          type="button"
+          class="fiori-btn fiori-btn--sm js-close-konsinye-modal"
+          aria-label="Kapat"
+          style="flex-shrink:0;"
+        >&times;</button>
+      </div>
+
+      <form id="konsinyeSatisForm" method="post" action="">
+        <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px;">
+          <div class="fiori-field">
+            <label class="fiori-label" for="knsModalTarih">Satış Tarihi</label>
+            <input id="knsModalTarih" type="date" name="tarih" class="fiori-input">
+          </div>
+          <div class="fiori-field">
+            <label id="knsModalMiktarLabel" class="fiori-label" for="knsModalMiktar">Satılan Miktar (M2) <span class="req">*</span></label>
+            <input id="knsModalMiktar" type="text" name="satilan_miktar" class="fiori-input fiori-input--num" inputmode="decimal" required placeholder="0,000">
+          </div>
+          <div class="fiori-field">
+            <label id="knsModalFiyatLabel" class="fiori-label" for="knsModalFiyat">Gerçekleşen Birim Fiyat <span class="req">*</span></label>
+            <input id="knsModalFiyat" type="text" name="gerceklesen_birim_fiyat" class="fiori-input fiori-input--num" inputmode="decimal" required placeholder="0,00">
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="knsModalLiveTotal">Toplam Tutar (Canlı Hesap)</label>
+            <input id="knsModalLiveTotal" type="text" class="fiori-input fiori-input--num" readonly tabindex="-1" style="background:#f8fafc; font-weight:700; color:var(--fiori-brand);" value="0,00 USD">
+          </div>
+          <div class="fiori-field" style="grid-column:1 / -1;">
+            <label class="fiori-label" for="knsModalAciklama">Not / Açıklama</label>
+            <input id="knsModalAciklama" type="text" name="aciklama" class="fiori-input" placeholder="Opsiyonel mutabakat / müşteri satış notu...">
+          </div>
+        </div>
+
+        <label style="display:flex; align-items:flex-start; gap:0.5rem; font-size:0.84rem; margin-top:14px; cursor:pointer; white-space:normal;">
+          <input type="checkbox" name="fark_reklamasyon_olustur" value="1" checked style="margin-top:3px;">
+          <span>Fiyat farkı varsa otomatik Reklamasyon / Credit Note aç</span>
+        </label>
+
+        <div
+          id="knsModalInfoNote"
+          style="margin-top:12px; padding:10px 12px; border-radius:8px; border:1px solid #fde68a; background:#fffbeb; color:#92400e; font-size:0.82rem; line-height:1.45; white-space:normal; word-wrap:break-word;"
+        >
+          Kaynak fatura ödenmediği için fiyat farkı doğrudan bu faturanın borcundan düşülecektir (yeni proformada indirim olarak görünmez; orijinal fatura tutarı değişmez).
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:0.55rem; margin-top:20px; padding-top:14px; border-top:1px solid var(--fiori-border);">
+          <button type="button" class="fiori-btn js-close-konsinye-modal">Vazgeç</button>
+          <button type="submit" class="fiori-btn fiori-btn--emphasized">Kaydet</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <script src="{{ url_for('static', filename='js/konsinye_satis_modal.js') }}"></script>
+{% endif %}
+{% endblock %}

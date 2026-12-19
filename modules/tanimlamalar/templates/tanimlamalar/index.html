@@ -1,0 +1,558 @@
+{% extends 'base.html' %}
+
+{% block title %}Parametre & Tanım Yönetimi{% endblock %}
+{% block current_app_label %}Tanımlamalar{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  {% if parent_hub %}
+    <a href="{{ parent_hub.url }}">{{ parent_hub.title }}</a>
+    <span class="fiori-breadcrumb-sep">/</span>
+  {% endif %}
+  <span>{% for k, lbl in tabs %}{% if k == active_tab %}{{ lbl }}{% endif %}{% endfor %}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Merkezi Parametre &amp; Tanım Yönetimi</h1>
+    <p class="fiori-page-subtitle">
+      KDV oranları, tevkifat kesirleri, taş cinsleri, yüzey işlemleri, Incoterms teslim, ödeme şekilleri ve depo lokasyonlarını tek merkezden yönetin.
+    </p>
+  </div>
+</div>
+
+<!-- 6 Sekmeli Fiori Navigasyon Çubuğu -->
+<nav class="fiori-tabs" aria-label="Tanım Grupları">
+  {% for tab_key, tab_label in tabs %}
+    <a
+      href="{{ url_for('tanimlamalar.index', tab=tab_key) }}"
+      class="fiori-tab {{ 'is-active' if active_tab == tab_key else '' }}"
+    >
+      <span>{{ tab_label }}</span>
+      <span class="fiori-count-badge">{{ counts[tab_key] }}</span>
+    </a>
+  {% endfor %}
+</nav>
+
+<div class="fiori-compact">
+  <!-- Yeni Kayıt / Düzenleme Kompakt Form Kartı -->
+  {% if can_edit %}
+    <section class="fiori-card fiori-object-section">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+        <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">
+          {% if edit_record %}
+            Kayıt Düzenle
+          {% else %}
+            Yeni Kayıt Ekle
+          {% endif %}
+        </h2>
+        {% if edit_record %}
+          <a href="{{ url_for('tanimlamalar.index', tab=active_tab) }}" class="fiori-btn fiori-btn--sm">Düzenlemeyi İptal Et</a>
+        {% endif %}
+      </div>
+
+      <form method="post" action="{{ url_for('tanimlamalar.save_item', tab=active_tab) }}" novalidate>
+        {% if edit_record %}
+          <input type="hidden" name="record_id" value="{{ edit_record.id }}">
+        {% endif %}
+
+        {% if active_tab == 'kdv' %}
+          <div class="fiori-form-grid--4">
+            <div class="fiori-field">
+              <label class="fiori-label" for="kdv_oran">KDV Oranı (%) <span class="req">*</span></label>
+              <input id="kdv_oran" name="oran" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ edit_record.oran|tr_num(2) if edit_record else '' }}" placeholder="0,00" required>
+            </div>
+            <div class="fiori-field fiori-field--span2">
+              <label class="fiori-label" for="kdv_aciklama">Açıklama <span class="req">*</span></label>
+              <input id="kdv_aciklama" name="aciklama" type="text" class="fiori-input" value="{{ edit_record.aciklama if edit_record else '' }}" placeholder="ÖRN: %20 GENEL KDV" required maxlength="120">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="kdv_sira">Sıra No</label>
+              <input id="kdv_sira" name="sira_no" type="number" class="fiori-input fiori-input--num" value="{{ edit_record.sira_no if edit_record else 10 }}" min="0">
+            </div>
+          </div>
+          <div style="display:flex; gap:1.25rem; align-items:center; margin-top:0.65rem; flex-wrap:wrap;">
+            <label class="fiori-switch-wrap">
+              <input type="checkbox" name="varsayilan" {% if edit_record and edit_record.varsayilan %}checked{% endif %}>
+              <span>Varsayılan KDV Oranı</span>
+            </label>
+            {% if edit_record %}
+              <label class="fiori-switch-wrap">
+                <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                <span>Aktif</span>
+              </label>
+            {% endif %}
+            <button type="submit" class="fiori-btn fiori-btn--emphasized" style="margin-left:auto;">
+              {{ 'Değişiklikleri Kaydet' if edit_record else '+ KDV Oranı Ekle' }}
+            </button>
+          </div>
+
+        {% elif active_tab == 'tevkifat' %}
+          <div class="fiori-form-grid--4">
+            <div class="fiori-field">
+              <label class="fiori-label" for="tev_kod">Kesir Kodu <span class="req">*</span></label>
+              <input id="tev_kod" name="kesir_kodu" type="text" class="fiori-input fiori-input--code" value="{{ edit_record.kesir_kodu if edit_record else '' }}" placeholder="ÖRN: 7/10" required maxlength="10">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="tev_pay">Pay <span class="req">*</span></label>
+              <input id="tev_pay" name="pay" type="number" class="fiori-input fiori-input--num" value="{{ edit_record.pay if edit_record else '' }}" placeholder="7" min="1" required>
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="tev_payda">Payda <span class="req">*</span></label>
+              <input id="tev_payda" name="payda" type="number" class="fiori-input fiori-input--num" value="{{ edit_record.payda if edit_record else 10 }}" placeholder="10" min="2" required>
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="tev_sira">Sıra No</label>
+              <input id="tev_sira" name="sira_no" type="number" class="fiori-input fiori-input--num" value="{{ edit_record.sira_no if edit_record else 10 }}" min="0">
+            </div>
+            <div class="fiori-field fiori-field--span3">
+              <label class="fiori-label" for="tev_aciklama">Açıklama</label>
+              <input id="tev_aciklama" name="aciklama" type="text" class="fiori-input" value="{{ edit_record.aciklama or '' if edit_record else '' }}" placeholder="ÖRN: 7/10 KDV TEVKİFATI" maxlength="160">
+            </div>
+            <div class="fiori-field" style="justify-content:flex-end; align-items:flex-end;">
+              <div style="display:flex; gap:0.75rem; align-items:center;">
+                {% if edit_record %}
+                  <label class="fiori-switch-wrap">
+                    <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                    <span>Aktif</span>
+                  </label>
+                {% endif %}
+                <button type="submit" class="fiori-btn fiori-btn--emphasized">
+                  {{ 'Kaydet' if edit_record else '+ Ekle' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+        {% elif active_tab == 'tas-cinsleri' %}
+          <div class="fiori-form-grid--4">
+            <div class="fiori-field fiori-field--span2">
+              <label class="fiori-label" for="tas_ad">Taş Cinsi / Ürün Adı <span class="req">*</span></label>
+              <input id="tas_ad" name="ad" type="text" class="fiori-input" value="{{ edit_record.ad if edit_record else '' }}" placeholder="ÖRN: TRAVERTEN, BEJ MERMER" required maxlength="120">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="tas_ozgul">Özgül Ağırlık (ton/m³)</label>
+              <input id="tas_ozgul" name="ozgul_agirlik" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ edit_record.ozgul_agirlik|tr_num(2) if (edit_record and edit_record.ozgul_agirlik) else '2,70' }}" placeholder="2,70">
+            </div>
+            <div class="fiori-field" style="justify-content:flex-end; align-items:flex-end;">
+              <div style="display:flex; gap:0.75rem; align-items:center;">
+                {% if edit_record %}
+                  <label class="fiori-switch-wrap">
+                    <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                    <span>Aktif</span>
+                  </label>
+                {% endif %}
+                <button type="submit" class="fiori-btn fiori-btn--emphasized">
+                  {{ 'Kaydet' if edit_record else '+ Taş Cinsi Ekle' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+        {% elif active_tab == 'yuzey-islemleri' %}
+          <div class="fiori-form-grid--3">
+            <div class="fiori-field fiori-field--span2">
+              <label class="fiori-label" for="yuzey_ad">Yüzey İşlemi Adı <span class="req">*</span></label>
+              <input id="yuzey_ad" name="ad" type="text" class="fiori-input" value="{{ edit_record.ad if edit_record else '' }}" placeholder="ÖRN: HONLU, CİLALI, PATLATMA" required maxlength="120">
+            </div>
+            <div class="fiori-field" style="justify-content:flex-end; align-items:flex-end;">
+              <div style="display:flex; gap:0.75rem; align-items:center;">
+                {% if edit_record %}
+                  <label class="fiori-switch-wrap">
+                    <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                    <span>Aktif</span>
+                  </label>
+                {% endif %}
+                <button type="submit" class="fiori-btn fiori-btn--emphasized">
+                  {{ 'Kaydet' if edit_record else '+ Yüzey İşlemi Ekle' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+        {% elif active_tab == 'teslim-sekilleri' %}
+          <div class="fiori-form-grid--4">
+            <div class="fiori-field">
+              <label class="fiori-label" for="ts_kod">Incoterms Kodu <span class="req">*</span></label>
+              <input id="ts_kod" name="kod" type="text" class="fiori-input fiori-input--code" value="{{ edit_record.kod if edit_record else '' }}" placeholder="ÖRN: FOB, CIF" required maxlength="24">
+            </div>
+            <div class="fiori-field fiori-field--span2">
+              <label class="fiori-label" for="ts_aciklama">Açıklama</label>
+              <input id="ts_aciklama" name="aciklama" type="text" class="fiori-input" value="{{ edit_record.aciklama or '' if edit_record else '' }}" placeholder="ÖRN: FREE ON BOARD" maxlength="160">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="ts_sira">Sıra No</label>
+              <input id="ts_sira" name="sira_no" type="number" class="fiori-input fiori-input--num" value="{{ edit_record.sira_no if edit_record else 10 }}" min="0">
+            </div>
+          </div>
+          <div style="display:flex; gap:1rem; align-items:center; margin-top:0.65rem; justify-content:flex-end;">
+            {% if edit_record %}
+              <label class="fiori-switch-wrap">
+                <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                <span>Aktif</span>
+              </label>
+            {% endif %}
+            <button type="submit" class="fiori-btn fiori-btn--emphasized">
+              {{ 'Değişiklikleri Kaydet' if edit_record else '+ Teslim Şekli Ekle' }}
+            </button>
+          </div>
+
+        {% elif active_tab == 'odeme-sekilleri' %}
+          <div class="fiori-form-grid--4">
+            <div class="fiori-field">
+              <label class="fiori-label" for="os_ad">Ödeme Şekli <span class="req">*</span></label>
+              <input id="os_ad" name="ad" type="text" class="fiori-input" value="{{ edit_record.ad if edit_record else '' }}" placeholder="ÖRN: CAD - VESAİK MUKABİLİ" required maxlength="64">
+            </div>
+            <div class="fiori-field fiori-field--span2">
+              <label class="fiori-label" for="os_aciklama">Açıklama</label>
+              <input id="os_aciklama" name="aciklama" type="text" class="fiori-input" value="{{ edit_record.aciklama or '' if edit_record else '' }}" placeholder="ÖRN: CASH AGAINST DOCUMENTS" maxlength="160">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="os_sira">Sıra No</label>
+              <input id="os_sira" name="sira_no" type="number" class="fiori-input fiori-input--num" value="{{ edit_record.sira_no if edit_record else 10 }}" min="0">
+            </div>
+          </div>
+          <div style="display:flex; gap:1rem; align-items:center; margin-top:0.65rem; justify-content:flex-end;">
+            {% if edit_record %}
+              <label class="fiori-switch-wrap">
+                <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                <span>Aktif</span>
+              </label>
+            {% endif %}
+            <button type="submit" class="fiori-btn fiori-btn--emphasized">
+              {{ 'Değişiklikleri Kaydet' if edit_record else '+ Ödeme Şekli Ekle' }}
+            </button>
+          </div>
+
+        {% elif active_tab == 'limanlar' %}
+          <div class="fiori-form-grid--4">
+            <div class="fiori-field fiori-field--span2">
+              <label class="fiori-label" for="liman_ad">Liman Adı <span class="req">*</span></label>
+              <input id="liman_ad" name="ad" type="text" class="fiori-input" data-no-uppercase="true" value="{{ edit_record.ad if edit_record else '' }}" placeholder="Örn: İzmir Alsancak Port, Houston Port, Ambarlı Port" required maxlength="120">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="liman_ulke">Ülke <span class="req">*</span></label>
+              <select id="liman_ulke" name="ulke" class="fiori-select" required>
+                {% set sel_ulke = edit_record.ulke if edit_record else 'Türkiye' %}
+                {% for u in ulkeler %}
+                  <option value="{{ u.ad_tr }}" {% if sel_ulke == u.ad_tr %}selected{% endif %}>{{ u.ad_tr }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="liman_notlar">Notlar</label>
+              <input id="liman_notlar" name="notlar" type="text" class="fiori-input" data-no-uppercase="true" value="{{ edit_record.notlar or '' if edit_record else '' }}" placeholder="Opsiyonel açıklama..." maxlength="300">
+            </div>
+          </div>
+          <div style="display:flex; gap:1.25rem; align-items:center; margin-top:0.7rem; flex-wrap:wrap;">
+            <label class="fiori-switch-wrap">
+              <input type="checkbox" name="yukleme_limani" {% if edit_record and edit_record.yukleme_limani %}checked{% endif %}>
+              <span>Yükleme Limanı (POL)</span>
+            </label>
+            <label class="fiori-switch-wrap">
+              <input type="checkbox" name="bosaltma_limani" {% if edit_record and edit_record.bosaltma_limani %}checked{% endif %}>
+              <span>Boşaltma Limanı (POD)</span>
+            </label>
+            {% if edit_record %}
+              <label class="fiori-switch-wrap">
+                <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                <span>Aktif</span>
+              </label>
+            {% endif %}
+            <button type="submit" class="fiori-btn fiori-btn--emphasized" style="margin-left:auto;">
+              {{ 'Değişiklikleri Kaydet' if edit_record else '+ Liman Ekle' }}
+            </button>
+          </div>
+
+        {% elif active_tab == 'gtip-kodlari' %}
+          <div class="fiori-form-grid--4">
+            <div class="fiori-field">
+              <label class="fiori-label" for="gtip_kod">GTİP / HS Kodu <span class="req">*</span></label>
+              <input id="gtip_kod" name="kod" type="text" class="fiori-input fiori-input--code" value="{{ edit_record.kod if edit_record else '' }}" placeholder="Örn: 6802.21" required maxlength="32">
+            </div>
+            <div class="fiori-field fiori-field--span2">
+              <label class="fiori-label" for="gtip_aciklama">Açıklama <span class="req">*</span></label>
+              <input id="gtip_aciklama" name="aciklama" type="text" class="fiori-input" data-no-uppercase="true" value="{{ edit_record.aciklama if edit_record else '' }}" placeholder="Yeni gtip / hs kodları..." required maxlength="240">
+            </div>
+            <div class="fiori-field" style="justify-content:flex-end; align-items:flex-end;">
+              <div style="display:flex; gap:0.55rem; align-items:center; flex-wrap:wrap;">
+                {% if edit_record %}
+                  <label class="fiori-switch-wrap">
+                    <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                    <span>Aktif</span>
+                  </label>
+                {% endif %}
+                <button type="submit" class="fiori-btn fiori-btn--emphasized">
+                  {{ 'Kaydet' if edit_record else 'Ekle' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+        {% elif active_tab == 'depolar' %}
+          <div class="fiori-form-grid--4">
+            <div class="fiori-field">
+              <label class="fiori-label" for="depo_kod">Depo Kodu <span class="req">*</span></label>
+              <input id="depo_kod" name="depo_kodu" type="text" class="fiori-input fiori-input--code" value="{{ edit_record.depo_kodu if edit_record else suggested_depo_code }}" placeholder="ÖRN: DEP-01" required maxlength="32">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="depo_ad">Depo / Lokasyon Adı <span class="req">*</span></label>
+              <input id="depo_ad" name="depo_adi" type="text" class="fiori-input" value="{{ edit_record.depo_adi if edit_record else '' }}" placeholder="ÖRN: MERKEZ FABRİKA DEPOSU" required maxlength="160">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="depo_tip">Depo Tipi <span class="req">*</span></label>
+              <select id="depo_tip" name="depo_tipi" class="fiori-select" required>
+                {% for tip in depo_tipleri %}
+                  <option value="{{ tip }}" {% if (edit_record and edit_record.depo_tipi == tip) or (not edit_record and tip == 'Merkez Depo') %}selected{% endif %}>{{ tip }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="depo_cari">İlişkili Cari (Fason / Tedarikçi)</label>
+              <select id="depo_cari" name="cari_id" class="fiori-select">
+                <option value="">-- Bağlı Cari Yok --</option>
+                {% for c in cariler %}
+                  <option value="{{ c.id }}" {% if edit_record and edit_record.cari_id == c.id %}selected{% endif %}>
+                    {{ c.cari_kodu }} - {{ c.unvan }}
+                  </option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div style="display:flex; gap:1rem; align-items:center; margin-top:0.65rem; justify-content:flex-end;">
+            {% if edit_record %}
+              <label class="fiori-switch-wrap">
+                <input type="checkbox" name="aktif" {% if edit_record.aktif %}checked{% endif %}>
+                <span>Aktif</span>
+              </label>
+            {% endif %}
+            <button type="submit" class="fiori-btn fiori-btn--emphasized">
+              {{ 'Değişiklikleri Kaydet' if edit_record else '+ Depo Ekle' }}
+            </button>
+          </div>
+
+        {% elif active_tab == 'firma-kisaltmalari' %}
+          {% if edit_record %}
+            <div class="fiori-form-grid--4">
+              <div class="fiori-field fiori-field--span2">
+                <label class="fiori-label">Firma Ünvanı</label>
+                <input type="text" class="fiori-input" value="{{ edit_record.kod }} — {{ edit_record.unvan }}" readonly>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="fk_kisa">Şirket Kısaltması (Önek) <span class="req">*</span></label>
+                <input id="fk_kisa" name="kisa_kod" type="text" class="fiori-input fiori-input--code" value="{{ edit_record.resolved_kisa_kod }}" required maxlength="10" placeholder="ÖRN: MLS">
+              </div>
+              <div class="fiori-field" style="justify-content:flex-end; align-items:flex-end;">
+                <button type="submit" class="fiori-btn fiori-btn--emphasized">Kısaltmayı Kaydet</button>
+              </div>
+            </div>
+          {% else %}
+            <p class="fiori-help" style="margin:0;">
+              Aşağıdaki firmalardan birinin yanındaki <strong>Düzenle</strong> butonuna tıklayarak Proforma / Sipariş belge numarası önekini (örn. <strong>MLS</strong> &rarr; <code>MLS26121301</code>) değiştirebilirsiniz.
+            </p>
+          {% endif %}
+        {% endif %}
+      </form>
+    </section>
+  {% endif %}
+
+  <!-- Kayıt Listesi Tablosu -->
+  <section class="fiori-card">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">
+        {% for k, lbl in tabs %}{% if k == active_tab %}{{ lbl }}{% endif %}{% endfor %}
+        <span class="fiori-count-badge">{{ records|length }}</span>
+      </h2>
+      {% if active_tab == 'gtip-kodlari' and can_edit %}
+        <form method="post" action="{{ url_for('tanimlamalar.seed_recommended_gtip') }}" style="margin-left:auto;">
+          <button type="submit" class="fiori-btn fiori-btn--sm">Önerilen 5 değeri ekle</button>
+        </form>
+      {% endif %}
+    </div>
+
+    {% if records %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table">
+          <thead>
+            <tr>
+              {% if active_tab == 'kdv' %}
+                <th class="num">Oran (%)</th>
+                <th>Açıklama</th>
+                <th>Varsayılan</th>
+                <th class="num">Sıra</th>
+              {% elif active_tab == 'tevkifat' %}
+                <th>Kesir Kodu</th>
+                <th class="num">Pay / Payda</th>
+                <th>Açıklama</th>
+                <th class="num">Sıra</th>
+              {% elif active_tab == 'tas-cinsleri' %}
+                <th>Taş Cinsi / Ürün Adı</th>
+                <th class="num">Özgül Ağırlık (ton/m³)</th>
+              {% elif active_tab == 'yuzey-islemleri' %}
+                <th>Yüzey İşlemi</th>
+              {% elif active_tab == 'teslim-sekilleri' %}
+                <th>Incoterms Kodu</th>
+                <th>Açıklama</th>
+                <th class="num">Sıra</th>
+              {% elif active_tab == 'odeme-sekilleri' %}
+                <th>Ödeme Şekli</th>
+                <th>Açıklama</th>
+                <th class="num">Sıra</th>
+              {% elif active_tab == 'limanlar' %}
+                <th>Liman Adı</th>
+                <th>Ülke</th>
+                <th>Tür</th>
+              {% elif active_tab == 'gtip-kodlari' %}
+                <th>GTİP / HS Kodu</th>
+                <th>Açıklama</th>
+              {% elif active_tab == 'depolar' %}
+                <th>Depo Kodu</th>
+                <th>Depo Adı</th>
+                <th>Depo Tipi</th>
+                <th>İlişkili Cari</th>
+              {% elif active_tab == 'firma-kisaltmalari' %}
+                <th>Firma Kodu</th>
+                <th>Firma Ünvanı</th>
+                <th>Şirket Kısaltması (Önek)</th>
+                <th>Örnek Belge No</th>
+              {% endif %}
+              <th>Durum</th>
+              {% if can_edit %}
+                <th class="actions-col">İşlemler</th>
+              {% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for rec in records %}
+              <tr>
+                {% if active_tab == 'kdv' %}
+                  <td class="num"><strong>%{{ rec.oran|tr_num(2) }}</strong></td>
+                  <td class="primary-cell">{{ rec.aciklama }}</td>
+                  <td>
+                    {% if rec.varsayilan %}
+                      <span class="fiori-status fiori-status--info">Varsayılan</span>
+                    {% else %}
+                      <span class="muted-cell">-</span>
+                    {% endif %}
+                  </td>
+                  <td class="num">{{ rec.sira_no }}</td>
+                {% elif active_tab == 'tevkifat' %}
+                  <td class="code-cell">{{ rec.kesir_kodu }}</td>
+                  <td class="num">{{ rec.pay }} / {{ rec.payda }}</td>
+                  <td class="primary-cell">{{ rec.aciklama or '-' }}</td>
+                  <td class="num">{{ rec.sira_no }}</td>
+                {% elif active_tab == 'tas-cinsleri' %}
+                  <td class="primary-cell">{{ rec.ad }}</td>
+                  <td class="num">{{ rec.ozgul_agirlik|tr_num(2) if rec.ozgul_agirlik else '2,70' }}</td>
+                {% elif active_tab == 'yuzey-islemleri' %}
+                  <td class="primary-cell">{{ rec.ad }}</td>
+                {% elif active_tab == 'teslim-sekilleri' %}
+                  <td class="code-cell">{{ rec.kod }}</td>
+                  <td class="primary-cell">{{ rec.aciklama or '-' }}</td>
+                  <td class="num">{{ rec.sira_no }}</td>
+                {% elif active_tab == 'odeme-sekilleri' %}
+                  <td class="primary-cell">{{ rec.ad }}</td>
+                  <td class="muted-cell">{{ rec.aciklama or '-' }}</td>
+                  <td class="num">{{ rec.sira_no }}</td>
+                {% elif active_tab == 'limanlar' %}
+                  <td class="primary-cell">
+                    {{ rec.ad }}
+                    {% if rec.notlar %}<div class="cell-sub">{{ rec.notlar }}</div>{% endif %}
+                  </td>
+                  <td>{{ rec.ulke }}</td>
+                  <td>
+                    <div style="display:flex; gap:0.3rem; flex-wrap:wrap;">
+                      {% if rec.yukleme_limani %}
+                        <span class="fiori-status fiori-status--info">Yükleme</span>
+                      {% endif %}
+                      {% if rec.bosaltma_limani %}
+                        <span class="fiori-status fiori-status--positive">Boşaltma</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                {% elif active_tab == 'gtip-kodlari' %}
+                  <td class="code-cell"><strong>{{ rec.kod }}</strong></td>
+                  <td class="primary-cell">{{ rec.aciklama }}</td>
+                {% elif active_tab == 'depolar' %}
+                  <td class="code-cell">{{ rec.depo_kodu }}</td>
+                  <td class="primary-cell">{{ rec.depo_adi }}</td>
+                  <td>
+                    {% if rec.depo_tipi == 'Fason Atölye' %}
+                      <span class="fiori-status fiori-status--critical">{{ rec.depo_tipi }}</span>
+                    {% else %}
+                      <span class="fiori-status fiori-status--info">{{ rec.depo_tipi }}</span>
+                    {% endif %}
+                  </td>
+                  <td class="muted-cell">
+                    {% if rec.cari %}
+                      {{ rec.cari.cari_kodu }} — {{ rec.cari.unvan }}
+                    {% else %}
+                      -
+                    {% endif %}
+                  </td>
+                {% elif active_tab == 'firma-kisaltmalari' %}
+                  <td class="code-cell">{{ rec.kod }}</td>
+                  <td class="primary-cell">{{ rec.unvan }}</td>
+                  <td class="code-cell"><span class="fiori-status fiori-status--info">{{ rec.resolved_kisa_kod }}</span></td>
+                  <td class="code-cell muted-cell">{{ rec.resolved_kisa_kod }}26121301</td>
+                {% endif %}
+                <td>
+                  <span class="fiori-status {{ 'fiori-status--positive' if rec.aktif else 'fiori-status--negative' }}">
+                    {{ 'Aktif' if rec.aktif else 'Pasif' }}
+                  </span>
+                </td>
+                {% if can_edit %}
+                  <td class="actions-col" style="white-space:nowrap;">
+                    {% if active_tab == 'gtip-kodlari' %}
+                      <a href="{{ url_for('tanimlamalar.index', tab=active_tab, edit_id=rec.id) }}" class="fiori-btn fiori-btn--sm" title="Düzenle" aria-label="Düzenle">&#9998;</a>
+                      <form method="post" action="{{ url_for('tanimlamalar.toggle_item', tab=active_tab, record_id=rec.id) }}" style="display:inline;">
+                        <button type="submit" class="fiori-btn fiori-btn--sm" title="{{ 'Pasife Al' if rec.aktif else 'Aktifleştir' }}">
+                          {{ 'Pasife Al' if rec.aktif else 'Aktifleştir' }}
+                        </button>
+                      </form>
+                      <form
+                        method="post"
+                        action="{{ url_for('tanimlamalar.delete_item', tab=active_tab, record_id=rec.id) }}"
+                        style="display:inline;"
+                        onsubmit="return confirm('Bu GTİP / HS kodu kalıcı olarak silinecek, onaylıyor musunuz?');"
+                      >
+                        <button type="submit" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm" title="Sil" aria-label="Sil">&times;</button>
+                      </form>
+                    {% else %}
+                      <a href="{{ url_for('tanimlamalar.index', tab=active_tab, edit_id=rec.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+                      {% if active_tab != 'firma-kisaltmalari' %}
+                        <form method="post" action="{{ url_for('tanimlamalar.toggle_item', tab=active_tab, record_id=rec.id) }}" style="display:inline;">
+                          <button type="submit" class="fiori-btn fiori-btn--sm">
+                            {{ 'Pasife Al' if rec.aktif else 'Aktifleştir' }}
+                          </button>
+                        </form>
+                      {% endif %}
+                      <form
+                        method="post"
+                        action="{{ url_for('tanimlamalar.delete_item', tab=active_tab, record_id=rec.id) }}"
+                        style="display:inline;"
+                        onsubmit="return confirm('Bu tanım kalıcı olarak silinecek, onaylıyor musunuz?');"
+                      >
+                        <button type="submit" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm">Sil</button>
+                      </form>
+                    {% endif %}
+                  </td>
+                {% endif %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">
+        <p class="fiori-empty-title">Henüz tanım kaydı yok</p>
+        <p class="fiori-empty-desc">Yukarıdaki formdan yeni parametre ekleyebilirsiniz.</p>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

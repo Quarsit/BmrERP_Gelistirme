@@ -1,0 +1,33 @@
+# Ortam ve gizli yapılandırma dosyaları
+.env
+.env.*
+!.env.example
+
+# Yedekleme, yüklenen belgeler ve veritabanı dökümleri
+backups/
+uploads/
+*.sql
+*.sql.gz
+*.dump
+*.sha256
+
+# Python sanal ortamları ve derleme çıktıları
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+dist/
+build/
+*.egg-info/
+
+# Test, linter ve log dosyaları
+.pytest_cache/
+.ruff_cache/
+*.log
+
+# IDE ve işletim sistemi dosyaları
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

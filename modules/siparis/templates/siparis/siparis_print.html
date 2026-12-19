@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="{{ 'en' if lang == 'en' else 'tr' }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>
+    {{ siparis.siparis_no }} —
+    {% if include_packing %}
+      {{ 'PROFORMA INVOICE & PACKING LIST' if lang == 'en' else 'PROFORMA & ÇEKİ LİSTESİ' }}
+    {% else %}
+      {{ 'PROFORMA INVOICE' if (lang == 'en' and siparis.belge_tipi == 'PROFORMA') else ('SALES ORDER' if lang == 'en' else siparis.belge_tipi) }}
+    {% endif %}
+  </title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #f0f2f5;
+      color: #1d2d3e;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .print-toolbar {
+      max-width: 920px;
+      margin: 0 auto 16px auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: #ffffff;
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid #dce3ea;
+    }
+    .toolbar-btn {
+      display: inline-block;
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px solid #bcc8d6;
+      background: #ffffff;
+      color: #1d2d3e;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .toolbar-btn--primary {
+      background: #0070f2;
+      border-color: #0070f2;
+      color: #ffffff;
+    }
+    .toolbar-btn.is-active {
+      background: #ebf5ff;
+      border-color: #0070f2;
+      color: #0057d2;
+    }
+    .doc-lang-control { display: inline-flex; align-items: center; gap: 6px; }
+    .doc-lang-label { font-size: 12px; font-weight: 600; color: #475569; white-space: nowrap; }
+    .doc-lang-toggle { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #f1f5f9; }
+    .doc-lang-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 11px; font-size: 12px; line-height: 1.2; text-decoration: none; transition: background-color 0.15s, color 0.15s; }
+    .doc-lang-btn--active { background: #0a6ed1; color: #ffffff; font-weight: 600; }
+    .doc-lang-btn--inactive { background: #f1f5f9; color: #94a3b8; font-weight: 500; }
+    .doc-lang-btn--inactive:hover { background: #e2e8f0; color: #475569; }
+    .sheet {
+      max-width: 920px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #dce3ea;
+      border-radius: 8px;
+      padding: 36px 40px;
+      box-shadow: 0 4px 18px rgba(29, 45, 62, 0.08);
+    }
+    .doc-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+      padding-bottom: 18px;
+      border-bottom: 2px solid #1d2d3e;
+      margin-bottom: 20px;
+    }
+    .seller-title {
+      font-size: 20px;
+      font-weight: 800;
+      margin: 0 0 6px 0;
+      letter-spacing: 0.02em;
+    }
+    .seller-meta {
+      color: #556b82;
+      font-size: 12px;
+      margin: 2px 0;
+    }
+    .doc-badge {
+      text-align: right;
+    }
+    .doc-type {
+      font-size: 22px;
+      font-weight: 800;
+      color: #0070f2;
+      margin: 0 0 6px 0;
+      letter-spacing: 0.04em;
+    }
+    .meta-table {
+      border-collapse: collapse;
+      margin-left: auto;
+      font-size: 12px;
+    }
+    .meta-table td {
+      padding: 2px 6px;
+    }
+    .meta-table td:first-child {
+      color: #556b82;
+      text-align: right;
+    }
+    .meta-table td:last-child {
+      font-weight: 700;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin-bottom: 22px;
+    }
+    .info-box {
+      border: 1px solid #dce3ea;
+      border-radius: 6px;
+      padding: 12px 14px;
+    }
+    .info-box h3 {
+      margin: 0 0 8px 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #556b82;
+      border-bottom: 1px solid #edf1f5;
+      padding-bottom: 4px;
+    }
+    .info-line {
+      margin: 3px 0;
+      font-size: 12.5px;
+    }
+    .items-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 18px;
+    }
+    .items-table th {
+      background: #f5f7fa;
+      border-top: 1.5px solid #1d2d3e;
+      border-bottom: 1.5px solid #1d2d3e;
+      padding: 8px 8px;
+      text-align: left;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .items-table td {
+      border-bottom: 1px solid #e5ebf1;
+      padding: 8px 8px;
+      vertical-align: top;
+    }
+    .num {
+      text-align: right !important;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .totals-wrap {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+      margin-top: 10px;
+    }
+    .notes-box {
+      flex: 1;
+      font-size: 12px;
+      color: #3a4f66;
+    }
+    .totals-table {
+      width: 310px;
+      border-collapse: collapse;
+    }
+    .totals-table td {
+      padding: 6px 8px;
+      border-bottom: 1px solid #e5ebf1;
+    }
+    .totals-table tr.grand td {
+      border-top: 2px solid #1d2d3e;
+      border-bottom: 2px solid #1d2d3e;
+      font-size: 15px;
+      font-weight: 800;
+      color: #0070f2;
+      background: #f5f9ff;
+    }
+    .signatures {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 48px;
+      margin-top: 44px;
+      padding-top: 16px;
+    }
+    .sig-box {
+      border-top: 1px solid #9aa9ba;
+      padding-top: 8px;
+      text-align: center;
+      font-size: 12px;
+      color: #556b82;
+    }
+    .page-break {
+      height: 20px;
+      page-break-after: always;
+      break-after: page;
+    }
+    @page { size: A4 portrait; margin: 12mm; }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .print-toolbar, .no-print { display: none !important; }
+      .page-break { height: 0; margin: 0; padding: 0; page-break-after: always; break-after: page; }
+      .sheet {
+        max-width: none;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+        padding: 0;
+      }
+      .info-box, .totals-wrap, .signatures, tr { break-inside: avoid; page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="print-toolbar no-print">
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <a href="{{ url_for('siparis.siparis_detail', siparis_id=siparis.id) }}" class="toolbar-btn">&larr; Detaya Dön</a>
+      <div class="doc-lang-control" role="group" aria-label="Belge Dili">
+        <span class="doc-lang-label">Belge Dili:</span>
+        <div class="doc-lang-toggle">
+          <a href="{{ url_for('siparis.siparis_print', siparis_id=siparis.id, lang='tr', paket=(1 if include_packing else None)) }}" class="doc-lang-btn {{ 'doc-lang-btn--active' if lang == 'tr' else 'doc-lang-btn--inactive' }}" aria-current="{{ 'true' if lang == 'tr' else 'false' }}">TR</a>
+          <a href="{{ url_for('siparis.siparis_print', siparis_id=siparis.id, lang='en', paket=(1 if include_packing else None)) }}" class="doc-lang-btn {{ 'doc-lang-btn--active' if lang == 'en' else 'doc-lang-btn--inactive' }}" aria-current="{{ 'true' if lang == 'en' else 'false' }}">EN</a>
+        </div>
+      </div>
+      <a href="{{ url_for('siparis.siparis_print', siparis_id=siparis.id, lang=lang) }}" class="toolbar-btn {{ 'is-active' if not include_packing else '' }}">Sadece Proforma</a>
+      <a href="{{ url_for('siparis.siparis_print', siparis_id=siparis.id, lang=lang, paket=1) }}" class="toolbar-btn {{ 'is-active' if include_packing else '' }}">Proforma + Çeki Listesi</a>
+      <a href="{{ url_for('siparis.siparis_packing_list', siparis_id=siparis.id, lang=lang) }}" class="toolbar-btn">Sadece Çeki Listesi</a>
+    </div>
+    <button type="button" onclick="window.print()" class="toolbar-btn toolbar-btn--primary">Yazdır / PDF Kaydet</button>
+  </div>
+
+  <article class="sheet">
+    <header class="doc-header">
+      <div>
+        <h1 class="seller-title">{{ siparis.firma.unvan if siparis.firma else 'MERMER ERP A.Ş.' }}</h1>
+        {% if siparis.firma and siparis.firma.adres %}
+          <p class="seller-meta">{{ siparis.firma.adres }}</p>
+        {% endif %}
+        {% if siparis.firma and (siparis.firma.vergi_dairesi or siparis.firma.vergi_no) %}
+          <p class="seller-meta">
+            {{ 'Tax Office / Tax ID:' if lang == 'en' else 'Vergi Dairesi / No:' }}
+            {{ siparis.firma.vergi_dairesi or '-' }} / {{ siparis.firma.vergi_no or '-' }}
+          </p>
+        {% endif %}
+      </div>
+
+      <div class="doc-badge">
+        <div class="doc-type">
+          {% if lang == 'en' %}
+            {{ 'PROFORMA INVOICE' if siparis.belge_tipi == 'PROFORMA' else 'SALES ORDER' }}
+          {% else %}
+            {{ 'PROFORMA FATURA' if siparis.belge_tipi == 'PROFORMA' else 'KESİN SİPARİŞ FORMU' }}
+          {% endif %}
+        </div>
+        <table class="meta-table">
+          <tr>
+            <td>{{ 'Document No:' if lang == 'en' else 'Belge No:' }}</td>
+            <td>{{ siparis.siparis_no }}</td>
+          </tr>
+          <tr>
+            <td>{{ 'Date:' if lang == 'en' else 'Tarih:' }}</td>
+            <td>{{ siparis.siparis_tarihi|doc_date(lang) }}</td>
+          </tr>
+          {% if siparis.gecerlilik_tarihi %}
+            <tr>
+              <td>{{ 'Valid Until:' if lang == 'en' else 'Geçerlilik:' }}</td>
+              <td>{{ siparis.gecerlilik_tarihi|doc_date(lang) }}</td>
+            </tr>
+          {% endif %}
+          {% if siparis.tahmini_sevk_tarihi %}
+            <tr>
+              <td>{{ 'Est. Shipment:' if lang == 'en' else 'Tahmini Sevk:' }}</td>
+              <td>{{ siparis.tahmini_sevk_tarihi|doc_date(lang) }}</td>
+            </tr>
+          {% endif %}
+          <tr>
+            <td>{{ 'Currency:' if lang == 'en' else 'Para Birimi:' }}</td>
+            <td>{{ siparis.para_birimi }}</td>
+          </tr>
+        </table>
+      </div>
+    </header>
+
+    <section class="info-grid">
+      <div class="info-box">
+        <h3>{{ 'Buyer / Consignee' if lang == 'en' else 'Müşteri / Alıcı Bilgileri' }}</h3>
+        <div class="info-line"><strong>{{ siparis.cari.unvan }}</strong></div>
+        <div class="info-line">{{ 'Code:' if lang == 'en' else 'Cari Kodu:' }} {{ siparis.cari.cari_kodu }}</div>
+        {% if siparis.cari.ulke or siparis.cari.sehir %}
+          <div class="info-line">{{ siparis.cari.sehir or '' }}{% if siparis.cari.sehir and siparis.cari.ulke %}, {% endif %}{{ siparis.cari.ulke or '' }}</div>
+        {% endif %}
+        {% if siparis.cari.vergi_no %}
+          <div class="info-line">{{ 'Tax ID:' if lang == 'en' else 'Vergi No:' }} {{ siparis.cari.vergi_dairesi or '' }} {{ siparis.cari.vergi_no }}</div>
+        {% endif %}
+        {% if siparis.cari.telefon or siparis.cari.eposta %}
+          <div class="info-line">{{ siparis.cari.telefon or '' }} {{ siparis.cari.eposta or '' }}</div>
+        {% endif %}
+      </div>
+
+      <div class="info-box">
+        <h3>{{ 'Commercial & Shipping Terms' if lang == 'en' else 'İhracat & Ticari Şartlar' }}</h3>
+        <div class="info-line"><strong>{{ 'Incoterms:' if lang == 'en' else 'Teslim Şekli:' }}</strong> {{ siparis.teslim_sekli or '-' }}</div>
+        <div class="info-line"><strong>{{ 'Payment Terms:' if lang == 'en' else 'Ödeme Şekli:' }}</strong> {{ siparis.odeme_sekli or '-' }}</div>
+        <div class="info-line"><strong>{{ 'Port of Loading:' if lang == 'en' else 'Yükleme Limanı:' }}</strong> {{ siparis.yukleme_limani or '-' }}</div>
+        <div class="info-line"><strong>{{ 'Port of Destination:' if lang == 'en' else 'Varış Limanı:' }}</strong> {{ siparis.varis_limani or '-' }}</div>
+        {% if siparis.gtip_kodu %}
+          <div class="info-line"><strong>{{ 'HS Code:' if lang == 'en' else 'GTİP:' }}</strong> {{ siparis.gtip_kodu }}</div>
+        {% endif %}
+        {% if siparis.kasa_konteyner_notu %}
+          <div class="info-line"><strong>{{ 'Packing / Container:' if lang == 'en' else 'Kasa / Konteyner:' }}</strong> {{ siparis.kasa_konteyner_notu }}</div>
+        {% endif %}
+      </div>
+    </section>
+
+    <table class="items-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>{{ 'Product / Stone & Finish' if lang == 'en' else 'Ürün / Taş Cinsi & Yüzey' }}</th>
+          <th>{{ 'Dimensions (cm)' if lang == 'en' else 'Ölçüler (cm)' }}</th>
+          <th class="num">{{ 'Pcs / Crates' if lang == 'en' else 'Adet / Kasa' }}</th>
+          <th class="num">{{ 'Quantity' if lang == 'en' else 'Miktar' }}</th>
+          <th>{{ 'Unit' if lang == 'en' else 'Birim' }}</th>
+          <th class="num">{{ 'Unit Price' if lang == 'en' else 'Birim Fiyat' }}</th>
+          <th class="num">{{ 'Amount' if lang == 'en' else 'Tutar' }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for k in siparis.kalemler %}
+          <tr>
+            <td>{{ k.sira_no }}</td>
+            <td>
+              <strong>{{ k.kategori }}</strong> — {{ k.tas_cinsi.ad if k.tas_cinsi else '-' }}
+              {% if k.yuzey_islemi %}
+                / {{ k.yuzey_islemi.ad }}
+              {% endif %}
+            </td>
+            <td>
+              {% if k.boy_cm or k.yukseklik_cm or k.kalinlik_genislik_cm %}
+                {{ k.boy_cm|tr_num(2) if k.boy_cm else '-' }} &times;
+                {{ k.yukseklik_cm|tr_num(2) if k.yukseklik_cm else '-' }} &times;
+                {{ k.kalinlik_genislik_cm|tr_num(2) if k.kalinlik_genislik_cm else '-' }}
+              {% else %}
+                -
+              {% endif %}
+            </td>
+            <td class="num">
+              {% if k.kategori == 'EBATLI' and k.kasa_adedi %}
+                {{ k.kasa_adedi }} &times; {{ k.kasa_ici_adet }}
+              {% elif k.adet %}
+                {{ k.adet }}
+              {% else %}
+                -
+              {% endif %}
+            </td>
+            <td class="num">{{ k.miktar|doc_num(lang, 3) }}</td>
+            <td>{{ k.birim }}</td>
+            <td class="num">{{ k.birim_fiyat|doc_money(siparis.para_birimi, lang) }}</td>
+            <td class="num"><strong>{{ k.satir_toplam|doc_money(siparis.para_birimi, lang) }}</strong></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="totals-wrap">
+      <div class="notes-box">
+        <div style="margin-bottom:6px;">
+          <strong>{{ 'Sales / Tax Regime:' if lang == 'en' else 'Satış / Vergi Rejimi:' }}</strong>
+          {{ siparis.satis_turu_etiketi }}
+        </div>
+        {% if siparis.satis_turu == 'IHRAC_KAYITLI' %}
+          <p style="margin:4px 0 8px 0; padding:6px 8px; border:1px solid #e0a800; background:#fff9e6; color:#7a4b00; font-weight:600;">
+            {% if lang == 'en' %}
+              Export-Registered Sale under Turkish VAT Law No. 3065 Art. 11/1-c — VAT Deferred / Not Collected from Buyer.
+            {% else %}
+              3065 Sayılı KDV Kanunu 11/1-c Maddesi Gereğince İhraç Kayıtlı Satış — KDV Tahsil Edilmemiştir.
+            {% endif %}
+          </p>
+        {% endif %}
+        {% if siparis.genel_notlar %}
+          <strong>{{ 'Remarks / Special Conditions:' if lang == 'en' else 'Genel Notlar / Özel Şartlar:' }}</strong>
+          <p style="margin:4px 0 0 0;">{{ siparis.genel_notlar }}</p>
+        {% endif %}
+      </div>
+
+      <table class="totals-table">
+        <tr>
+          <td>{{ 'Subtotal' if lang == 'en' else 'Ara Toplam' }}</td>
+          <td class="num">{{ siparis.ara_toplam|doc_money(siparis.para_birimi, lang) }}</td>
+        </tr>
+        <tr>
+          <td>{{ 'Freight / Extra Charges' if lang == 'en' else 'Ek Masraf (Navlun / Sigorta)' }}</td>
+          <td class="num">{{ siparis.ek_masraf_tutari|doc_money(siparis.para_birimi, lang) }}</td>
+        </tr>
+        <tr>
+          <td><strong>{{ 'Tax Base' if lang == 'en' else 'KDV Matrahı' }}</strong></td>
+          <td class="num"><strong>{{ siparis.kdv_matrahi|doc_money(siparis.para_birimi, lang) }}</strong></td>
+        </tr>
+        {% if siparis.satis_turu == 'YURT_ICI_KDVLI' %}
+          <tr>
+            <td>{{ 'VAT' if lang == 'en' else 'Hesaplanan KDV' }} (%{{ siparis.kdv_orani|doc_num(lang, 0) }})</td>
+            <td class="num">{{ siparis.hesaplanan_kdv|doc_money(siparis.para_birimi, lang) }}</td>
+          </tr>
+        {% elif siparis.satis_turu == 'IHRAC_KAYITLI' %}
+          <tr>
+            <td>{{ 'Deferred VAT (Not Collected)' if lang == 'en' else 'İhraç Kayıtlı Tecil KDV (Tahsil Edilmez)' }} (%{{ siparis.kdv_orani|doc_num(lang, 0) }})</td>
+            <td class="num">{{ siparis.hesaplanan_kdv|doc_money(siparis.para_birimi, lang) }}</td>
+          </tr>
+          <tr>
+            <td>{{ 'Document Total (incl. VAT)' if lang == 'en' else 'Belge Toplamı (KDV Dahil)' }}</td>
+            <td class="num">{{ siparis.genel_toplam|doc_money(siparis.para_birimi, lang) }}</td>
+          </tr>
+        {% elif siparis.satis_turu == 'TEVKIFATLI' %}
+          <tr>
+            <td>{{ 'Calculated VAT' if lang == 'en' else 'Hesaplanan KDV' }} (%{{ siparis.kdv_orani|doc_num(lang, 0) }})</td>
+            <td class="num">{{ siparis.hesaplanan_kdv|doc_money(siparis.para_birimi, lang) }}</td>
+          </tr>
+          <tr>
+            <td>{{ 'Withheld VAT' if lang == 'en' else 'Tevkif Edilen KDV' }} ({{ siparis.tevkifat_orani }})</td>
+            <td class="num">-{{ siparis.tevkif_edilen_kdv|doc_money(siparis.para_birimi, lang) }}</td>
+          </tr>
+          <tr>
+            <td>{{ 'Net VAT Payable' if lang == 'en' else 'Cariye Yansıyan Net KDV' }}</td>
+            <td class="num">{{ siparis.cariye_yansiyan_kdv|doc_money(siparis.para_birimi, lang) }}</td>
+          </tr>
+        {% else %}
+          <tr>
+            <td>{{ 'VAT (0% Exempt)' if lang == 'en' else 'KDV (%0 İstisna / Muaf)' }}</td>
+            <td class="num">{{ siparis.hesaplanan_kdv|doc_money(siparis.para_birimi, lang) }}</td>
+          </tr>
+        {% endif %}
+        {% if reklamasyon_indirim_satirlari %}
+          {% for dr in reklamasyon_indirim_satirlari %}
+            <tr style="color:#b42318; background:#fff5f5;">
+              <td style="font-size:11.5px; font-weight:600;">{{ dr.label }}</td>
+              <td class="num" style="font-weight:700;">-{{ dr.tutar|doc_money(siparis.para_birimi, lang) }}</td>
+            </tr>
+          {% endfor %}
+        {% endif %}
+        <tr class="grand">
+          <td>
+            {% if siparis.satis_turu == 'IHRAC_KAYITLI' %}
+              {{ 'NET PAYABLE (BUYER)' if lang == 'en' else 'CARİYE YANSIYACAK NET TUTAR' }}
+            {% else %}
+              {{ 'GRAND TOTAL' if lang == 'en' else 'GENEL TOPLAM' }}
+            {% endif %}
+          </td>
+          <td class="num">{{ siparis.cari_borc_tutari|doc_money(siparis.para_birimi, lang) }}</td>
+        </tr>
+      </table>
+    </div>
+
+    {% if siparis.banka_hesabi %}
+      {% set bk = siparis.banka_hesabi %}
+      <div class="info-box" style="margin-top:16px; background:#f8fafc;">
+        <h3>{{ 'BANK DETAILS / WIRE TRANSFER INFORMATION' if lang == 'en' else 'BANKA BİLGİLERİ / HAVALE-EFT HESABI' }}</h3>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px 18px;">
+          <div class="info-line">
+            <strong>{{ 'Beneficiary:' if lang == 'en' else 'Lehtar / Hesap Sahibi:' }}</strong>
+            {{ bk.hesap_sahibi or (siparis.firma.unvan if siparis.firma else '-') }}
+          </div>
+          <div class="info-line">
+            <strong>{{ 'Bank Name:' if lang == 'en' else 'Banka Adı:' }}</strong>
+            {{ bk.banka_adi or bk.hesap_adi }}
+          </div>
+          {% if bk.sube_adi or bk.sube_kodu %}
+            <div class="info-line">
+              <strong>{{ 'Branch / Code:' if lang == 'en' else 'Şube Adı / Kodu:' }}</strong>
+              {{ bk.sube_adi or '-' }}{% if bk.sube_kodu %} ({{ bk.sube_kodu }}){% endif %}
+            </div>
+          {% endif %}
+          {% if bk.hesap_no %}
+            <div class="info-line">
+              <strong>{{ 'Account No:' if lang == 'en' else 'Hesap Numarası:' }}</strong>
+              <span style="font-family:monospace;">{{ bk.hesap_no }}</span>
+            </div>
+          {% endif %}
+          {% if bk.iban %}
+            <div class="info-line">
+              <strong>IBAN:</strong>
+              <span style="font-family:monospace; font-weight:700;">{{ bk.iban }}</span>
+            </div>
+          {% endif %}
+          {% if bk.swift_kodu %}
+            <div class="info-line">
+              <strong>SWIFT / BIC:</strong>
+              <span style="font-family:monospace; font-weight:700;">{{ bk.swift_kodu }}</span>
+            </div>
+          {% endif %}
+          <div class="info-line">
+            <strong>{{ 'Currency:' if lang == 'en' else 'Hesap Dövizi:' }}</strong>
+            {{ bk.para_birimi }}
+          </div>
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="signatures">
+      <div class="sig-box">
+        <strong>{{ 'Seller Authorized Signature' if lang == 'en' else 'Satıcı Yetkili İmza / Kaşe' }}</strong><br>
+        {{ siparis.firma.unvan if siparis.firma else '' }}
+      </div>
+      <div class="sig-box">
+        <strong>{{ 'Buyer Confirmation' if lang == 'en' else 'Alıcı Onay / İmza' }}</strong><br>
+        {{ siparis.cari.unvan if siparis.cari else '' }}
+      </div>
+    </div>
+  </article>
+
+  {% if include_packing and packing %}
+    <div class="page-break"></div>
+    {% include 'siparis/_packing_list_sheet.html' %}
+  {% endif %}
+</body>
+</html>

@@ -1,0 +1,475 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Fatura Düzenle — ' ~ fatura.fatura_no if is_edit and fatura else 'Yeni Satış Faturası' }}{% endblock %}
+{% block current_app_label %}Satış Faturaları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('fatura.faturalar_list') }}">Satış Faturaları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ fatura.fatura_no ~ ' (Düzenle)' if is_edit and fatura else 'Yeni Fatura' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">
+      {{ 'Satış Faturası Düzenle (' ~ fatura.fatura_no ~ ')' if is_edit and fatura else 'Yeni Satış Faturası (Taslak)' }}
+    </h1>
+    <p class="fiori-page-subtitle">Sevkiyat/siparişten doldurabilir veya doğrudan stoktan çoklu plaka/blok seçerek satış faturası oluşturabilirsiniz.</p>
+  </div>
+  <div class="fiori-page-actions">
+    {% if is_edit and fatura %}
+      <a href="{{ url_for('fatura.fatura_detail', fatura_id=fatura.id) }}" class="fiori-btn">&larr; Fatura Detayı</a>
+    {% else %}
+      <a href="{{ url_for('fatura.faturalar_list') }}" class="fiori-btn">&larr; Liste</a>
+    {% endif %}
+  </div>
+</div>
+
+<form
+  id="faturaForm"
+  method="post"
+  action="{{ url_for('fatura.fatura_edit', fatura_id=fatura.id) if is_edit and fatura else url_for('fatura.fatura_create') }}"
+  class="fiori-compact"
+  data-stock-api-url="{{ url_for('fatura.api_stok_lotlari') }}"
+>
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Kaynak Belge &amp; Fatura Kimliği</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="src_sevkiyat">Sevkiyattan Doldur</label>
+        <select id="src_sevkiyat" name="sevkiyat_id" class="fiori-select" {% if not is_edit %}onchange="if(this.value){ window.location.href='{{ url_for('fatura.fatura_create') }}?sevkiyat_id='+this.value; }"{% endif %}>
+          <option value="">— Opsiyonel Sevkiyat Seç —</option>
+          {% for s in shipments %}
+            <option value="{{ s.id }}" {% if form_data.sevkiyat_id == (s.id|string) %}selected{% endif %}>
+              {{ s.sevkiyat_no }} — {{ s.cari_unvan or '-' }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="src_siparis">Siparişten Doldur</label>
+        <select id="src_siparis" name="siparis_id" class="fiori-select" {% if not is_edit %}onchange="if(this.value){ window.location.href='{{ url_for('fatura.fatura_create') }}?siparis_id='+this.value; }"{% endif %}>
+          <option value="">— Opsiyonel Sipariş Seç —</option>
+          {% for o in orders %}
+            <option value="{{ o.id }}" {% if form_data.siparis_id == (o.id|string) %}selected{% endif %}>
+              {{ o.siparis_no }} — {{ o.cari_unvan or '-' }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="fatura_no">Fatura No</label>
+        <input id="fatura_no" name="fatura_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.fatura_no or suggested_no }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="fatura_tipi">Fatura Tipi <span class="req">*</span></label>
+        <select id="fatura_tipi" name="fatura_tipi" class="fiori-select" required>
+          {% for kod, lbl in fatura_tipleri %}
+            <option value="{{ kod }}" {% if form_data.fatura_tipi == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.65rem;">
+      <div class="fiori-field">
+        <label class="fiori-label" for="cari_id">Müşteri (Cari) <span class="req">*</span></label>
+        <select id="cari_id" name="cari_id" class="fiori-select" required>
+          <option value="">— Müşteri Seçiniz —</option>
+          {% for c in cariler %}
+            <option value="{{ c.id }}" {% if form_data.cari_id == (c.id|string) %}selected{% endif %}>{{ c.unvan }} ({{ c.cari_kodu }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="fatura_tarihi">Fatura Tarihi <span class="req">*</span></label>
+        <input id="fatura_tarihi" name="fatura_tarihi" type="date" class="fiori-input" value="{{ form_data.fatura_tarihi }}" required>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="vade_tarihi">Vade Tarihi</label>
+        <input id="vade_tarihi" name="vade_tarihi" type="date" class="fiori-input" value="{{ form_data.vade_tarihi or '' }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="para_birimi">Para Birimi &amp; Kur</label>
+        <div style="display:flex; gap:0.4rem;">
+          <select id="para_birimi" name="para_birimi" class="fiori-select" style="width:92px;">
+            {% for pb in para_birimleri %}
+              <option value="{{ pb }}" {% if form_data.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
+            {% endfor %}
+          </select>
+          <input name="kur" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.kur or '1,0000' }}" placeholder="1,0000">
+        </div>
+      </div>
+    </div>
+
+    <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.65rem;">
+      <div class="fiori-field" id="kdvWrap" style="{% if form_data.fatura_tipi == 'SATIS_IHRACAT' %}display:none;{% endif %}">
+        <label class="fiori-label" for="kdv_orani">KDV Oranı (%)</label>
+        <select id="kdv_orani" name="kdv_orani" class="fiori-select">
+          {% for ko in kdv_oranlari %}
+            <option value="{{ ko.oran_str }}" {% if form_data.kdv_orani == ko.oran_str %}selected{% endif %}>%{{ ko.oran_str }} — {{ ko.aciklama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="aciklama">Fatura Açıklaması / Not</label>
+        <input id="aciklama" name="aciklama" type="text" class="fiori-input" value="{{ form_data.aciklama or '' }}" placeholder="Konteyner no, ihracat beyanname veya ödeme notu...">
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="yukleme_limani">Yükleme Limanı (POL)</label>
+        {% set cur_pol = form_data.get('yukleme_limani', '') %}
+        {% set pol_labels = pol_limanlar | map(attribute='display_label') | list %}
+        <div style="display:flex; gap:0.35rem; align-items:center;">
+          <select id="yukleme_limani" name="yukleme_limani" class="fiori-select" data-liman-select="pol" style="flex:1 1 auto; min-width:0;">
+            <option value="">-- Seçiniz --</option>
+            {% if cur_pol and cur_pol not in pol_labels %}
+              <option value="{{ cur_pol }}" selected>{{ cur_pol }}</option>
+            {% endif %}
+            {% for p in pol_limanlar %}
+              <option value="{{ p.display_label }}" {% if cur_pol == p.display_label %}selected{% endif %}>{{ p.display_label }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="fiori-btn fiori-btn--sm" data-open-quick-liman data-target-select="#yukleme_limani" data-liman-type="pol">+ Yeni Liman Ekle</button>
+        </div>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="varis_limani">Boşaltma Limanı (POD)</label>
+        {% set cur_pod = form_data.get('varis_limani', '') %}
+        {% set pod_labels = pod_limanlar | map(attribute='display_label') | list %}
+        <div style="display:flex; gap:0.35rem; align-items:center;">
+          <select id="varis_limani" name="varis_limani" class="fiori-select" data-liman-select="pod" style="flex:1 1 auto; min-width:0;">
+            <option value="">-- Seçiniz --</option>
+            {% if cur_pod and cur_pod not in pod_labels %}
+              <option value="{{ cur_pod }}" selected>{{ cur_pod }}</option>
+            {% endif %}
+            {% for p in pod_limanlar %}
+              <option value="{{ p.display_label }}" {% if cur_pod == p.display_label %}selected{% endif %}>{{ p.display_label }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="fiori-btn fiori-btn--sm" data-open-quick-liman data-target-select="#varis_limani" data-liman-type="pod">+ Yeni Liman Ekle</button>
+        </div>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="gtip_kodu">GTİP / HS Kodu</label>
+        {% set cur_gtip = form_data.get('gtip_kodu', '') %}
+        {% set gtip_codes = gtip_kodlari | map(attribute='kod') | list %}
+        <select id="gtip_kodu" name="gtip_kodu" class="fiori-select">
+          <option value="">-- Seçilmedi --</option>
+          {% if cur_gtip and cur_gtip not in gtip_codes %}
+            <option value="{{ cur_gtip }}" selected>{{ cur_gtip }}</option>
+          {% endif %}
+          {% for g in gtip_kodlari %}
+            <option value="{{ g.kod }}" {% if cur_gtip == g.kod %}selected{% endif %}>{{ g.kod }} — {{ g.aciklama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <input type="hidden" name="kur_farkina_tabi_present" value="1">
+        <label class="fiori-switch-wrap" for="fatura_kur_farkina_tabi">
+          <input
+            id="fatura_kur_farkina_tabi"
+            type="checkbox"
+            name="kur_farkina_tabi"
+            value="1"
+            {% if form_data.get('kur_farkina_tabi', True) in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}
+          >
+          <span><strong>Kur farkı hesaplamasına dahil et</strong></span>
+        </label>
+        <span class="fiori-help">İşaret kaldırılırsa bu fatura kur farkı hesaplama ve değerleme motorundan muaf tutulur.</span>
+      </div>
+    </div>
+
+    <!-- Banka Hesabı Seçimi & Commercial Invoice / Fatura Banka Önizlemesi -->
+    <div style="margin-top:0.7rem; padding-top:0.65rem; border-top:1px dashed var(--fiori-border);">
+      <div class="fiori-form-grid" style="align-items:start;">
+        <div class="fiori-field">
+          <label class="fiori-label" for="banka_hesap_id">Banka Hesabı Seç (Fatura Ödeme / IBAN Bilgisi)</label>
+          <select id="banka_hesap_id" name="banka_hesap_id" class="fiori-select">
+            <option value="">— Banka Hesabı Seçilmedi —</option>
+            {% for b in banka_hesaplari %}
+              <option value="{{ b.id }}" data-pb="{{ b.para_birimi }}" {% if form_data.get('banka_hesap_id', '') == (b.id|string) %}selected{% endif %}>
+                {{ b.para_birimi }} &bull; {{ b.banka_adi or b.hesap_adi }}{% if b.sube_adi %} ({{ b.sube_adi }}){% endif %}{% if b.iban %} — {{ b.iban }}{% endif %}
+              </option>
+            {% endfor %}
+          </select>
+          <span class="fiori-help">Seçili fatura dövizine uygun banka hesapları üstte listelenir; yazdırma çıktısına otomatik aktarılır.</span>
+        </div>
+        <div id="faturaBankaPreview" class="fiori-callout" style="display:none; flex-direction:column; align-items:flex-start; gap:0.2rem; margin:0; font-size:0.8rem;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Fatura Satırları -->
+  <section class="fiori-card fiori-object-section">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+      <div>
+        <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">2. Fatura Satırları</h2>
+        <span class="fiori-help">Stok kodu kutusuna yazarak hızlı lot seçebilir veya "+ Stoktan Seç (Çoklu)" ile toplu aktarım yapabilirsiniz.</span>
+      </div>
+      <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+        <button type="button" id="btnOpenFaturaStockModal" class="fiori-btn fiori-btn--emphasized fiori-btn--sm">+ Stoktan Seç (Çoklu)</button>
+        <button type="button" id="btnAddFaturaLine" class="fiori-btn fiori-btn--sm">+ Satır Ekle</button>
+      </div>
+    </div>
+
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th style="min-width:155px;">Stok Kodu</th>
+            <th style="min-width:250px;">Açıklama / Mal Cinsi <span class="req">*</span></th>
+            <th class="num" style="width:115px;">Miktar <span class="req">*</span></th>
+            <th style="width:86px;">Birim</th>
+            <th class="num" style="width:125px;">Birim Fiyat <span class="req">*</span></th>
+            <th class="num" style="width:130px;">Satır Tutarı</th>
+            <th class="actions-col" style="width:42px;"></th>
+          </tr>
+        </thead>
+        <tbody id="faturaLinesBody">
+          {% for ln in lines %}
+            <tr class="js-fatura-line-row">
+              <td>
+                <input type="hidden" name="line_stok_lot_id[]" class="js-line-lot-id" value="{{ ln.stok_lot_id or '' }}">
+                <input
+                  name="line_stok_kodu[]"
+                  type="text"
+                  list="faturaStokDatalist"
+                  class="fiori-input fiori-input--code js-line-stok-kodu"
+                  value="{{ ln.stok_kodu or '' }}"
+                  placeholder="K6490-01"
+                  autocomplete="off"
+                >
+                <div class="cell-sub js-line-lot-badge" style="color:var(--fiori-pos-text); {% if not ln.stok_lot_id %}display:none;{% endif %}">
+                  Stok lotu bağlı
+                </div>
+              </td>
+              <td>
+                <input
+                  name="line_aciklama[]"
+                  type="text"
+                  class="fiori-input js-line-aciklama"
+                  value="{{ ln.aciklama or '' }}"
+                  placeholder="PLAKA - TRAVERTEN (CİLALI)"
+                  required
+                >
+              </td>
+              <td>
+                <input
+                  name="line_miktar[]"
+                  type="text"
+                  inputmode="decimal"
+                  class="fiori-input fiori-input--num js-line-miktar"
+                  value="{{ ln.miktar or '' }}"
+                  placeholder="0,000"
+                  required
+                >
+              </td>
+              <td>
+                <input
+                  name="line_birim[]"
+                  type="text"
+                  class="fiori-input fiori-input--code js-line-birim"
+                  value="{{ ln.birim or 'M2' }}"
+                  style="width:74px;"
+                >
+              </td>
+              <td>
+                <input
+                  name="line_birim_fiyat[]"
+                  type="text"
+                  inputmode="decimal"
+                  class="fiori-input fiori-input--num js-line-fiyat"
+                  value="{{ ln.birim_fiyat or '' }}"
+                  placeholder="0,00"
+                  required
+                >
+              </td>
+              <td class="num primary-cell js-line-total" style="white-space:nowrap;">0,00</td>
+              <td class="actions-col">
+                <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm js-remove-fatura-line" title="Satırı Kaldır">&times;</button>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Canlı Ara Toplam / KDV / Genel Toplam Şeridi -->
+    <div class="fatura-live-totals">
+      <div class="fatura-live-total-item">
+        <span class="fatura-live-total-label">Ara Toplam</span>
+        <strong id="faturaLiveAraToplam" class="num">0,00 {{ form_data.para_birimi or 'USD' }}</strong>
+      </div>
+      <div class="fatura-live-total-item">
+        <span id="faturaLiveKdvLabel" class="fatura-live-total-label">KDV (%0)</span>
+        <strong id="faturaLiveKdvTutari" class="num">0,00 {{ form_data.para_birimi or 'USD' }}</strong>
+      </div>
+      <div class="fatura-live-total-item fatura-live-total-item--grand">
+        <span class="fatura-live-total-label">Genel Toplam</span>
+        <strong id="faturaLiveGenelToplam" class="num">0,00 {{ form_data.para_birimi or 'USD' }}</strong>
+      </div>
+    </div>
+  </section>
+
+  {% set reklamasyon_hedef_tip = 'FATURA' %}
+  {% set reklamasyon_hedef_id = fatura.id if (is_edit and fatura) else '' %}
+  {% include 'partials/_reklamasyon_credit_picker.html' %}
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('fatura.fatura_detail', fatura_id=fatura.id) if is_edit and fatura else url_for('fatura.faturalar_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Değişiklikleri Kaydet' if is_edit and fatura else 'Taslak Faturayı Kaydet' }}
+    </button>
+  </div>
+</form>
+
+{% include 'partials/_quick_liman_modal.html' %}
+
+<!-- Satır İçi Hızlı Stok Arama Datalist -->
+<datalist id="faturaStokDatalist">
+  {% for lot in initial_sellable_lots %}
+    <option value="{{ lot.suggestion_label }}"></option>
+  {% endfor %}
+</datalist>
+
+<!-- Başlangıç Satılabilir Lotlar JSON Verisi -->
+<script id="faturaInitialLotsData" type="application/json">
+{{ initial_sellable_lots|tojson }}
+</script>
+
+<!-- Çoklu Stok Seçici Modalı -->
+<div
+  id="faturaStockPickerModal"
+  class="fiori-modal-backdrop"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="faturaStockModalTitle"
+  style="display:none;"
+>
+  <div class="fiori-modal-dialog fiori-modal-dialog--xl">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 id="faturaStockModalTitle" class="fiori-modal-title">Stoktan Çoklu Lot / Plaka Seç</h2>
+        <p class="fiori-modal-subtitle">Yalnızca satılabilir durumdaki (<strong>Stokta</strong> veya seçili cariye/siparişe <strong>Rezerve</strong>) lotlar listelenir.</p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-fsp-modal" aria-label="Kapat">&times;</button>
+    </div>
+
+    <div class="fiori-modal-body" style="display:flex; flex-direction:column; gap:0.65rem;">
+      <!-- Anlık Kaskad (Daralan) Filtre Barı — yalnızca satılabilir stoğu bulunan seçenekler -->
+      <div class="fsp-filter-grid">
+        <div class="fiori-field">
+          <label class="fiori-label" for="fsp_kategori">Kategori / Ürün Tipi</label>
+          <select id="fsp_kategori" class="fiori-select">
+            <option value="">Tümü</option>
+            {% for opt in initial_stock_facets.kategoriler %}
+              <option value="{{ opt.value }}">{{ opt.label }} ({{ opt.count }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fsp_tas_cinsi">Taş Cinsi</label>
+          <select id="fsp_tas_cinsi" class="fiori-select">
+            <option value="">Tümü</option>
+            {% for opt in initial_stock_facets.tas_cinsleri %}
+              <option value="{{ opt.value }}">{{ opt.label }} ({{ opt.count }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fsp_yuzey">Yüzey İşlemi</label>
+          <select id="fsp_yuzey" class="fiori-select">
+            <option value="">Tümü</option>
+            {% for opt in initial_stock_facets.yuzey_islemleri %}
+              <option value="{{ opt.value }}">{{ opt.label }} ({{ opt.count }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fsp_depo">Depo</label>
+          <select id="fsp_depo" class="fiori-select">
+            <option value="">Tümü</option>
+            {% for opt in initial_stock_facets.depolar %}
+              <option value="{{ opt.value }}">{{ opt.label }} ({{ opt.count }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="fsp_q">Blok / Parti / Lot Arama</label>
+          <input
+            id="fsp_q"
+            type="search"
+            class="fiori-input"
+            placeholder="Örn: K6490, MLS..."
+            autocomplete="off"
+          >
+        </div>
+      </div>
+
+      <!-- Lot Listesi Tablosu -->
+      <div class="fsp-table-scroll">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th style="width:36px; text-align:center;">
+                <input type="checkbox" id="fspSelectAll" title="Tümünü Seç">
+              </th>
+              <th>Stok Kodu</th>
+              <th>Kategori / Taş Cinsi &amp; Yüzey</th>
+              <th>Ebat / Depo</th>
+              <th>Durum</th>
+              <th class="num">Miktar</th>
+            </tr>
+          </thead>
+          <tbody id="fspTableBody">
+            <tr>
+              <td colspan="6" class="muted-cell" style="text-align:center; padding:1rem;">Yükleniyor...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Modal Alt Çubuğu: Seçim Özeti + Ortak Birim Fiyat + Aktarım Butonu -->
+    <div class="fiori-modal-footer fsp-modal-footer">
+      <div id="fspSelectionSummary" class="fsp-summary-pill">
+        0 lot seçili &bull; 0,000 m² &bull; 0,000 ton
+      </div>
+
+      <div class="fsp-price-actions">
+        <label class="fsp-common-price-wrap" for="fspCommonPrice">
+          <span>Seçilenlere Ortak Birim Fiyat Uygula:</span>
+          <input
+            id="fspCommonPrice"
+            type="text"
+            inputmode="decimal"
+            class="fiori-input fiori-input--num"
+            style="width:110px;"
+            placeholder="0,00"
+          >
+        </label>
+        <button type="button" class="fiori-btn js-close-fsp-modal">Vazgeç</button>
+        <button type="button" id="fspApplyBtn" class="fiori-btn fiori-btn--emphasized">Seçilenleri Faturaya Ekle</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script id="faturaBankalarJson" type="application/json">{{ banka_hesaplari_json|safe }}</script>
+<script src="{{ url_for('fatura.static', filename='fatura/fatura_stock_picker.js') }}"></script>
+{% endblock %}

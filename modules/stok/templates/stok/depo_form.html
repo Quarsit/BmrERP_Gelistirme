@@ -1,0 +1,108 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Depo Düzenle' if is_edit else 'Yeni Depo Tanımı' }}{% endblock %}
+{% block current_app_label %}Depo Tanımları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('stok.depolar_list') }}">Depo Tanımları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ depo.depo_kodu if is_edit else 'Yeni Depo' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ depo.depo_adi if is_edit else 'Yeni Depo / Lokasyon Tanımı' }}</h1>
+    <p class="fiori-page-subtitle">
+      {% if is_edit %}
+        Depo Kodu: <strong>{{ depo.depo_kodu }}</strong> &mdash; Bilgileri güncelleyebilirsiniz.
+      {% else %}
+        Merkez depo, ocak sahası, fason atölye veya liman sahası tanımlayın.
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('stok.depolar_list') }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+<form method="post" novalidate>
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Depo Kimlik ve Bağlantı Bilgileri</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="depo_kodu">Depo Kodu <span class="req">*</span></label>
+        <input
+          id="depo_kodu"
+          name="depo_kodu"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('depo_kodu', '') }}"
+          required
+          maxlength="32"
+        >
+        <span class="fiori-help">Benzersiz olmalıdır (ör. DEP-01).</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="depo_tipi">Depo Tipi <span class="req">*</span></label>
+        <select id="depo_tipi" name="depo_tipi" class="fiori-select" required>
+          {% for tip in depo_tipleri %}
+            <option value="{{ tip }}" {% if form_data.get('depo_tipi') == tip %}selected{% endif %}>{{ tip }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="depo_adi">Depo / Lokasyon Adı <span class="req">*</span></label>
+        <input
+          id="depo_adi"
+          name="depo_adi"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('depo_adi', '') }}"
+          required
+          maxlength="160"
+          placeholder="Örn: Denizli Merkez Fabrika Deposu veya X Mermer Fason İmalat Atölyesi"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="cari_id">İlişkili Cari (Fason Atölye / Sahip)</label>
+        <select id="cari_id" name="cari_id" class="fiori-select">
+          <option value="">Bağlı cari yok</option>
+          {% for c in cariler %}
+            <option value="{{ c.id }}" {% if form_data.get('cari_id')|string == c.id|string %}selected{% endif %}>
+              {{ c.cari_kodu }} — {{ c.unvan }} ({{ c.cari_tipi }})
+            </option>
+          {% endfor %}
+        </select>
+        <span class="fiori-help">Fason Atölye tipindeki depolar ilgili fason carisine bağlanabilir.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label">Durum</label>
+        <label class="fiori-switch-wrap">
+          <input
+            type="checkbox"
+            name="aktif"
+            {% if form_data.get('aktif') in [True, 'on', '1', 'true'] %}checked{% endif %}
+          >
+          <span>Aktif depo</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('stok.depolar_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Değişiklikleri Kaydet' if is_edit else 'Depoyu Kaydet' }}
+    </button>
+  </div>
+</form>
+{% endblock %}

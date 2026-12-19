@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="{{ 'en' if lang == 'en' else 'tr' }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ siparis.siparis_no }} — {{ 'PACKING LIST' if lang == 'en' else 'ÇEKİ LİSTESİ' }}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #f0f2f5;
+      color: #1d2d3e;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .print-toolbar {
+      max-width: 920px;
+      margin: 0 auto 16px auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: #ffffff;
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid #dce3ea;
+    }
+    .toolbar-btn {
+      display: inline-block;
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px solid #bcc8d6;
+      background: #ffffff;
+      color: #1d2d3e;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .toolbar-btn--primary {
+      background: #0070f2;
+      border-color: #0070f2;
+      color: #ffffff;
+    }
+    .toolbar-btn.is-active {
+      background: #ebf5ff;
+      border-color: #0070f2;
+      color: #0057d2;
+    }
+    .doc-lang-control { display: inline-flex; align-items: center; gap: 6px; }
+    .doc-lang-label { font-size: 12px; font-weight: 600; color: #475569; white-space: nowrap; }
+    .doc-lang-toggle { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #f1f5f9; }
+    .doc-lang-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 11px; font-size: 12px; line-height: 1.2; text-decoration: none; transition: background-color 0.15s, color 0.15s; }
+    .doc-lang-btn--active { background: #0a6ed1; color: #ffffff; font-weight: 600; }
+    .doc-lang-btn--inactive { background: #f1f5f9; color: #94a3b8; font-weight: 500; }
+    .doc-lang-btn--inactive:hover { background: #e2e8f0; color: #475569; }
+    .sheet {
+      max-width: 920px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #dce3ea;
+      border-radius: 8px;
+      padding: 36px 40px;
+      box-shadow: 0 4px 18px rgba(29, 45, 62, 0.08);
+    }
+    .doc-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+      padding-bottom: 18px;
+      border-bottom: 2px solid #1d2d3e;
+      margin-bottom: 20px;
+    }
+    .seller-title {
+      font-size: 20px;
+      font-weight: 800;
+      margin: 0 0 6px 0;
+      letter-spacing: 0.02em;
+    }
+    .seller-meta {
+      color: #556b82;
+      font-size: 12px;
+      margin: 2px 0;
+    }
+    .doc-badge { text-align: right; }
+    .doc-type {
+      font-size: 21px;
+      font-weight: 800;
+      color: #0070f2;
+      margin: 0 0 6px 0;
+      letter-spacing: 0.04em;
+    }
+    .meta-table {
+      border-collapse: collapse;
+      margin-left: auto;
+      font-size: 12px;
+    }
+    .meta-table td { padding: 2px 6px; }
+    .meta-table td:first-child { color: #556b82; text-align: right; }
+    .meta-table td:last-child { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin-bottom: 22px;
+    }
+    .info-box {
+      border: 1px solid #dce3ea;
+      border-radius: 6px;
+      padding: 12px 14px;
+    }
+    .info-box h3 {
+      margin: 0 0 8px 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #556b82;
+      border-bottom: 1px solid #edf1f5;
+      padding-bottom: 4px;
+    }
+    .info-line { margin: 3px 0; font-size: 12.5px; }
+    .items-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 18px;
+    }
+    .items-table th {
+      background: #f5f7fa;
+      border-top: 1.5px solid #1d2d3e;
+      border-bottom: 1.5px solid #1d2d3e;
+      padding: 8px 8px;
+      text-align: left;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .items-table td {
+      border-bottom: 1px solid #e5ebf1;
+      padding: 8px 8px;
+      vertical-align: top;
+    }
+    .num {
+      text-align: right !important;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .totals-wrap {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+      margin-top: 10px;
+    }
+    .notes-box { flex: 1; font-size: 12px; color: #3a4f66; }
+    .totals-table { width: 350px; border-collapse: collapse; }
+    .totals-table td { padding: 6px 8px; border-bottom: 1px solid #e5ebf1; }
+    .totals-table tr.grand td {
+      border-top: 2px solid #1d2d3e;
+      border-bottom: 2px solid #1d2d3e;
+      font-size: 14px;
+      font-weight: 800;
+      color: #0070f2;
+      background: #f5f9ff;
+    }
+    .signatures {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 48px;
+      margin-top: 44px;
+      padding-top: 16px;
+    }
+    .sig-box {
+      border-top: 1px solid #9aa9ba;
+      padding-top: 8px;
+      text-align: center;
+      font-size: 12px;
+      color: #556b82;
+    }
+    @page { size: A4; margin: 10mm; }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .print-toolbar { display: none !important; }
+      .sheet {
+        max-width: none;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+        padding: 4mm 6mm;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="print-toolbar no-print">
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <a href="{{ url_for('siparis.siparis_detail', siparis_id=siparis.id) }}" class="toolbar-btn">&larr; Detaya Dön</a>
+      <div class="doc-lang-control" role="group" aria-label="Belge Dili">
+        <span class="doc-lang-label">Belge Dili:</span>
+        <div class="doc-lang-toggle">
+          <a href="{{ url_for('siparis.siparis_packing_list', siparis_id=siparis.id, lang='tr') }}" class="doc-lang-btn {{ 'doc-lang-btn--active' if lang == 'tr' else 'doc-lang-btn--inactive' }}" aria-current="{{ 'true' if lang == 'tr' else 'false' }}">TR</a>
+          <a href="{{ url_for('siparis.siparis_packing_list', siparis_id=siparis.id, lang='en') }}" class="doc-lang-btn {{ 'doc-lang-btn--active' if lang == 'en' else 'doc-lang-btn--inactive' }}" aria-current="{{ 'true' if lang == 'en' else 'false' }}">EN</a>
+        </div>
+      </div>
+      <a href="{{ url_for('siparis.siparis_print', siparis_id=siparis.id, lang=lang, paket=1) }}" class="toolbar-btn">Proforma + Çeki Listesi</a>
+    </div>
+    <button type="button" onclick="window.print()" class="toolbar-btn toolbar-btn--primary">Yazdır / PDF Kaydet</button>
+  </div>
+
+  {% include 'siparis/_packing_list_sheet.html' %}
+</body>
+</html>

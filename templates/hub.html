@@ -1,0 +1,135 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ hub.title }}{% endblock %}
+{% block current_app_label %}{{ hub.title }}{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ hub.title }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ hub.title }}</h1>
+    <p class="fiori-page-subtitle">{{ hub.subtitle }}</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('launchpad.index') }}" class="fiori-btn">&larr; Ana Sayfa</a>
+  </div>
+</div>
+
+<!-- Üst Hızlı Kısayol Çubuğu -->
+{% if quick_actions %}
+<section class="fiori-card fiori-hub-quickbar" aria-label="Hızlı Kısayol Çubuğu">
+  <div class="fiori-hub-quickbar-label">Hızlı Kısayollar</div>
+  <div class="fiori-hub-quickbar-actions">
+    {% for qa in quick_actions %}
+      <a
+        href="{{ qa.url }}"
+        class="fiori-qa-btn fiori-qa-btn--{{ qa.variant }}"
+      >
+        <span class="fiori-qa-btn-icon" aria-hidden="true">
+          {% with icon=qa.icon %}{% include 'partials/_tile_icon.html' %}{% endwith %}
+        </span>
+        <span>{{ qa.label }}</span>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<!-- Departman / Pano Kartları -->
+{% if dept_cards %}
+<section class="launchpad-group" aria-label="{{ hub.title }} Kartları">
+  <div class="launchpad-group-header">
+    <h2 class="launchpad-group-title">
+      {% if hub.key == 'yonetim-panosu' %}
+        Tanımlamalar, Finans &amp; Analiz Kartları
+      {% else %}
+        Departman Modülleri
+      {% endif %}
+    </h2>
+    <span class="fiori-count-badge">{{ dept_cards|length }}</span>
+  </div>
+  <div class="launchpad-unified-grid">
+    {% for card in dept_cards %}
+      <a href="{{ card.url }}" class="fiori-tile" data-card-key="{{ card.key }}">
+        <div>
+          <span class="fiori-tile-category fiori-tile-category--{{ card.accent }}">{{ hub.title }}</span>
+          <div class="fiori-tile-top">
+            <div>
+              <h3 class="fiori-tile-title">{{ card.title }}</h3>
+              <p class="fiori-tile-subtitle">{{ card.subtitle }}</p>
+            </div>
+            <span class="fiori-tile-icon fiori-tile-icon--{{ card.accent }}" aria-hidden="true">
+              {% with icon=card.icon %}{% include 'partials/_tile_icon.html' %}{% endwith %}
+            </span>
+          </div>
+        </div>
+
+        <div class="fiori-tile-kpi">
+          <span class="fiori-tile-number">{{ card.count }}</span>
+          <span class="fiori-tile-unit">{{ card.unit }}</span>
+        </div>
+
+        <div class="fiori-tile-footer">
+          <span>{{ card.footer }}</span>
+          <span>Aç &rarr;</span>
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<!-- Yönetim Panosu'ndan Yansıtılan Kartlar -->
+{% if yonetim_cards %}
+<section class="launchpad-group" aria-label="Yönetim Panosu Kartları">
+  <div class="launchpad-group-header">
+    <h2 class="launchpad-group-title">Yönetim Panosu'ndan Görünen Kartlar</h2>
+    <span class="fiori-count-badge">{{ yonetim_cards|length }}</span>
+  </div>
+  <div class="launchpad-unified-grid">
+    {% for card in yonetim_cards %}
+      <a href="{{ card.url }}" class="fiori-tile" data-card-key="{{ card.key }}">
+        <div>
+          <span class="fiori-tile-category fiori-tile-category--{{ card.accent }}">Yönetim Panosu</span>
+          <div class="fiori-tile-top">
+            <div>
+              <h3 class="fiori-tile-title">{{ card.title }}</h3>
+              <p class="fiori-tile-subtitle">{{ card.subtitle }}</p>
+            </div>
+            <span class="fiori-tile-icon fiori-tile-icon--{{ card.accent }}" aria-hidden="true">
+              {% with icon=card.icon %}{% include 'partials/_tile_icon.html' %}{% endwith %}
+            </span>
+          </div>
+        </div>
+
+        <div class="fiori-tile-kpi">
+          <span class="fiori-tile-number">{{ card.count }}</span>
+          <span class="fiori-tile-unit">{{ card.unit }}</span>
+        </div>
+
+        <div class="fiori-tile-footer">
+          <span>{{ card.footer }}</span>
+          <span>Aç &rarr;</span>
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if not dept_cards and not yonetim_cards %}
+<div class="fiori-card">
+  <div class="fiori-empty">
+    <p class="fiori-empty-title">Bu panoda yetkili olduğunuz kart bulunmuyor</p>
+    <p class="fiori-empty-desc">Kart yetkileriniz için sistem yöneticinizle iletişime geçiniz.</p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

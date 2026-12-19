@@ -1,0 +1,209 @@
+{# Çek & Senet Durum Aksiyon Modalları (Tahsil/Öde, Bankaya Ver, Ciro, Karşılıksız, İade/İptal) #}
+{% set cs_next_url = request.full_path if request.query_string else request.path %}
+
+<!-- 1) Tahsil Et / Öde Modalı -->
+<div id="csSettleModal" class="fiori-modal-backdrop" data-cs-modal="1" role="dialog" aria-modal="true" style="display:none;">
+  <div class="fiori-modal-dialog">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 id="csSettleTitle" class="fiori-modal-title">Çek / Senet Tahsil Et</h2>
+        <p id="csSettleSummary" class="fiori-modal-subtitle"></p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-cs-close-modal" aria-label="Kapat">&times;</button>
+    </div>
+    <form id="csSettleForm" method="post" action="" class="fiori-compact">
+      <input type="hidden" name="next_url" value="{{ cs_next_url }}">
+      <div class="fiori-modal-body">
+        <div class="fiori-form-grid">
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="cs_settle_kb">Kasa / Banka Hesabı <span class="req">*</span></label>
+            <select id="cs_settle_kb" name="kasa_banka_hesap_id" class="fiori-select" required>
+              <option value="">Kasa veya Banka seçiniz...</option>
+              {% for h in hesaplar %}
+                <option value="{{ h.id }}">
+                  {{ h.hesap_adi }} [{{ h.hesap_tipi }} • {{ h.para_birimi }}] — Bakiye: {{ h.guncel_bakiye|tr_money(h.para_birimi) }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_settle_tarih">İşlem Tarihi</label>
+            <input id="cs_settle_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}">
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_settle_aciklama">Açıklama</label>
+            <input id="cs_settle_aciklama" name="aciklama" type="text" class="fiori-input" maxlength="250" placeholder="Opsiyonel dekont / tahsilat notu">
+          </div>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-cs-close-modal">Vazgeç</button>
+        <button type="submit" id="csSettleSubmit" class="fiori-btn fiori-btn--emphasized">Tahsil Et ve Hesaba İşle</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 2) Bankaya Tahsile Ver Modalı -->
+<div id="csBankModal" class="fiori-modal-backdrop" data-cs-modal="1" role="dialog" aria-modal="true" style="display:none;">
+  <div class="fiori-modal-dialog">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 class="fiori-modal-title">Bankaya Tahsile Ver</h2>
+        <p id="csBankSummary" class="fiori-modal-subtitle"></p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-cs-close-modal" aria-label="Kapat">&times;</button>
+    </div>
+    <form id="csBankForm" method="post" action="" class="fiori-compact">
+      <input type="hidden" name="next_url" value="{{ cs_next_url }}">
+      <div class="fiori-modal-body">
+        <div class="fiori-form-grid">
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="cs_bank_kb">Tahsile Verilen Banka Hesabı <span class="req">*</span></label>
+            <select id="cs_bank_kb" name="kasa_banka_hesap_id" class="fiori-select" required>
+              <option value="">Banka hesabı seçiniz...</option>
+              {% for h in hesaplar %}
+                {% if h.hesap_tipi == 'Banka' %}
+                  <option value="{{ h.id }}">{{ h.hesap_adi }} ({{ h.para_birimi }})</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_bank_tarih">Teslim Tarihi</label>
+            <input id="cs_bank_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}">
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_bank_aciklama">Açıklama</label>
+            <input id="cs_bank_aciklama" name="aciklama" type="text" class="fiori-input" maxlength="250" placeholder="Banka bordro / teslim notu">
+          </div>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-cs-close-modal">Vazgeç</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Bankaya Tahsile Ver</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 3) Ciro Et Modalı -->
+<div id="csEndorseModal" class="fiori-modal-backdrop" data-cs-modal="1" role="dialog" aria-modal="true" style="display:none;">
+  <div class="fiori-modal-dialog">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 class="fiori-modal-title">Çek / Senet Ciro Et</h2>
+        <p id="csEndorseSummary" class="fiori-modal-subtitle"></p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-cs-close-modal" aria-label="Kapat">&times;</button>
+    </div>
+    <form id="csEndorseForm" method="post" action="" class="fiori-compact">
+      <input type="hidden" name="next_url" value="{{ cs_next_url }}">
+      <div class="fiori-modal-body">
+        <div class="fiori-messagestrip fiori-messagestrip--information" style="margin-bottom:0.75rem;">
+          Seçilen tedarikçinin cari hesabına çek tutarı kadar <strong>BORÇ (Ciro Edilen Çek)</strong> işlenir ve borcumuz azalır.
+        </div>
+        <div class="fiori-form-grid">
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="cs_ciro_cari_id">Ciro Edilecek Tedarikçi / Cari <span class="req">*</span></label>
+            <select id="cs_ciro_cari_id" name="ciro_cari_id" class="fiori-select" required>
+              <option value="">Tedarikçi carisi seçiniz...</option>
+              {% for c in cariler %}
+                <option value="{{ c.id }}">{{ c.cari_kodu }} — {{ c.unvan }} ({{ c.cari_tipi }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_ciro_tarih">Ciro Tarihi</label>
+            <input id="cs_ciro_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}">
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_ciro_aciklama">Açıklama</label>
+            <input id="cs_ciro_aciklama" name="aciklama" type="text" class="fiori-input" maxlength="250" placeholder="Opsiyonel ciro açıklaması">
+          </div>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-cs-close-modal">Vazgeç</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Ciro Et</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 4) Karşılıksız İşaretle Modalı -->
+<div id="csBounceModal" class="fiori-modal-backdrop" data-cs-modal="1" role="dialog" aria-modal="true" style="display:none;">
+  <div class="fiori-modal-dialog">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 class="fiori-modal-title" style="color:var(--sap-negative, #aa0808);">Karşılıksız İşaretle</h2>
+        <p id="csBounceSummary" class="fiori-modal-subtitle"></p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-cs-close-modal" aria-label="Kapat">&times;</button>
+    </div>
+    <form id="csBounceForm" method="post" action="" class="fiori-compact">
+      <input type="hidden" name="next_url" value="{{ cs_next_url }}">
+      <div class="fiori-modal-body">
+        <div id="csBounceWarn" class="fiori-messagestrip fiori-messagestrip--negative" style="margin-bottom:0.75rem;">
+          Müşterinin carisine tutar kadar BORÇ (Karşılıksız Çek) hareketi işlenecektir.
+        </div>
+        <div class="fiori-form-grid">
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_bounce_tarih">Karşılıksız Tarihi</label>
+            <input id="cs_bounce_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}">
+          </div>
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="cs_bounce_gerekce">Karşılıksız Açıklaması / Banka Kaşesi <span class="req">*</span></label>
+            <textarea id="cs_bounce_gerekce" name="gerekce" class="fiori-textarea" rows="3" minlength="5" required placeholder="Örn: Banka hesabında yetersiz bakiye nedeniyle karşılıksız kaşesi vuruldu"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-cs-close-modal">Vazgeç</button>
+        <button type="submit" class="fiori-btn fiori-btn--negative">Karşılıksız İşaretle</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 5) İade / İptal Modalı -->
+<div id="csCancelModal" class="fiori-modal-backdrop" data-cs-modal="1" role="dialog" aria-modal="true" style="display:none;">
+  <div class="fiori-modal-dialog">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 class="fiori-modal-title">Çek / Senet İade veya İptal</h2>
+        <p id="csCancelSummary" class="fiori-modal-subtitle"></p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-cs-close-modal" aria-label="Kapat">&times;</button>
+    </div>
+    <form id="csCancelForm" method="post" action="" class="fiori-compact">
+      <input type="hidden" name="next_url" value="{{ cs_next_url }}">
+      <div class="fiori-modal-body">
+        <div class="fiori-messagestrip fiori-messagestrip--critical" style="margin-bottom:0.75rem;">
+          Evrak girişinde oluşturulan ilk cari hareket atomik olarak geri alınacak ve denetim izine yazılacaktır.
+        </div>
+        <div class="fiori-form-grid">
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_cancel_hedef">İşlem Türü</label>
+            <select id="cs_cancel_hedef" name="hedef_durum" class="fiori-select">
+              <option value="IADE_EDILDI">İade Edildi</option>
+              <option value="IPTAL">İptal</option>
+            </select>
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="cs_cancel_tarih">İşlem Tarihi</label>
+            <input id="cs_cancel_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}">
+          </div>
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="cs_cancel_gerekce">Gerekçe <span class="req">*</span></label>
+            <textarea id="cs_cancel_gerekce" name="gerekce" class="fiori-textarea" rows="3" minlength="5" required placeholder="İade veya iptal gerekçesini yazınız (en az 5 karakter)"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-cs-close-modal">Vazgeç</button>
+        <button type="submit" class="fiori-btn fiori-btn--negative">İade / İptal Onayla</button>
+      </div>
+    </form>
+  </div>
+</div>

@@ -1,0 +1,60 @@
+{# Paket 5: Tek Tıkla Reklamasyon (Credit Note) Kredisi Mahsup Seçicisi #}
+{% set _credits = available_reklamasyon_credits or [] %}
+<section
+  id="reklamasyonCreditSection"
+  class="fiori-card fiori-object-section"
+  data-hedef-tip="{{ reklamasyon_hedef_tip|default('PROFORMA') }}"
+  data-hedef-id="{{ reklamasyon_hedef_id|default('') }}"
+  data-api-url="{{ url_for('reklamasyon.api_cari_kredileri') }}"
+  style="margin-top:0.85rem; border-left:3px solid #d97706; {% if not _credits %}display:none;{% endif %}"
+>
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:0.6rem; flex-wrap:wrap; margin-bottom:0.5rem;">
+    <div>
+      <h2 class="fiori-section-heading" style="margin:0; color:#92400e;">
+        Reklamasyon Kredisi Kullan (Credit Note Mahsubu)
+      </h2>
+      <div style="font-size:0.78rem; color:var(--fiori-text-muted);">
+        Carinin kullanılabilir reklamasyon kredilerinden kısmi veya tam tutar seçebilirsiniz. Belge ve TR/EN çıktılarda kaynak PI/Fatura referansı otomatik basılır.
+      </div>
+    </div>
+    <span id="reklamasyonSelectedTotalBadge" class="fiori-status fiori-status--info" style="font-weight:700;">
+      Seçili İndirim: 0,00
+    </span>
+  </div>
+
+  <div id="reklamasyonCreditList" style="display:flex; flex-direction:column; gap:0.45rem;">
+    {% for c in _credits %}
+      {% set _checked = c.mevcut_secili_tutar and c.mevcut_secili_tutar > 0 %}
+      <div class="rek-credit-row" data-credit-id="{{ c.id }}" data-max="{{ c.kalan_tutar }}" data-pb="{{ c.para_birimi }}" style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.5rem 0.7rem; background:#fffbeb; border:1px solid #fde68a; border-radius:6px;">
+        <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; flex:1 1 340px; margin:0;">
+          <input
+            type="checkbox"
+            class="js-rek-credit-check"
+            value="{{ c.id }}"
+            {% if _checked %}checked{% endif %}
+          >
+          <span style="font-size:0.84rem;">
+            <strong>{{ c.reklamasyon_no }}</strong>
+            <span style="color:#64748b;">({{ c.ref_tr }})</span>
+            &mdash; Kalan: <strong class="num">{{ c.kalan_tutar|tr_money(c.para_birimi) }}</strong>
+          </span>
+        </label>
+        <div style="display:flex; align-items:center; gap:0.45rem;">
+          <input type="hidden" name="reklamasyon_mahsup_id[]" class="js-rek-credit-id-hidden" value="{{ c.id }}" {% if not _checked %}disabled{% endif %}>
+          <input
+            type="text"
+            name="reklamasyon_mahsup_tutar[]"
+            class="fiori-input fiori-input--num js-rek-credit-amt"
+            inputmode="decimal"
+            style="width:130px; height:32px;"
+            placeholder="0,00"
+            value="{{ (c.mevcut_secili_tutar|tr_num(2)) if _checked else '' }}"
+            {% if not _checked %}disabled{% endif %}
+          >
+          <span style="font-size:0.78rem; color:#64748b; font-weight:600;">{{ c.para_birimi }}</span>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+<script src="{{ url_for('static', filename='js/reklamasyon_credit_picker.js') }}"></script>

@@ -1,0 +1,159 @@
+{% extends 'base.html' %}
+
+{% block title %}Kârlılık Analizi{% endblock %}
+{% block current_app_label %}Kârlılık Analizi{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('finans.hareketler_list') }}">Finans &amp; Muhasebe</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Kârlılık Analizi</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Sipariş &amp; Sevkiyat Bazlı Gerçek Kârlılık Analizi</h1>
+    <p class="fiori-page-subtitle">Sevk edilen plakaların giydirilmiş maliyetleri (Alış + Nakliye + Gümrük + Fason Net USD) düşülerek hesaplanan gerçek brüt kâr ve marj raporu.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('rapor.karlilik_export', format='excel', baslangic=filters.baslangic or None, bitis=filters.bitis or None, cari_id=filters.cari_id or None, tas_cinsi_id=filters.tas_cinsi_id or None) }}" class="fiori-btn fiori-btn--export fiori-btn--excel">Excel İndir</a>
+    <a href="{{ url_for('rapor.karlilik_export', format='pdf', baslangic=filters.baslangic or None, bitis=filters.bitis or None, cari_id=filters.cari_id or None, tas_cinsi_id=filters.tas_cinsi_id or None) }}" class="fiori-btn fiori-btn--export fiori-btn--pdf">PDF İndir</a>
+  </div>
+</div>
+
+<section class="fiori-kpi-strip" aria-label="Kârlılık Özeti">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Sevk Edilen Alan</span>
+    <span class="fiori-kpi-value">{{ data.toplam_m2|tr_num(2) }} m²</span>
+    <span class="fiori-kpi-sub">{{ data.rows|length }} tamamlanan sevkiyat</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Net Satış (USD)</span>
+    <span class="fiori-kpi-value">{{ data.toplam_satis_usd|tr_money('USD') }}</span>
+    <span class="fiori-kpi-sub">KDV hariç net ciro</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Giydirilmiş Maliyet (USD)</span>
+    <span class="fiori-kpi-value" style="color:var(--fiori-crit-text);">{{ data.toplam_maliyet_usd|tr_money('USD') }}</span>
+    <span class="fiori-kpi-sub">Alış + Ek Maliyet + Fason</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Brüt Kâr &amp; Marj</span>
+    <span class="fiori-kpi-value" style="color:{{ 'var(--fiori-pos-text)' if data.toplam_kar_usd >= 0 else 'var(--fiori-neg-text)' }};">
+      {{ data.toplam_kar_usd|tr_money('USD') }}
+    </span>
+    <span class="fiori-kpi-sub">Ortalama Marj: <strong>%{{ data.ortalama_marj|tr_num(2) }}</strong></span>
+  </div>
+</section>
+
+{% set has_active_filters = filters.baslangic or filters.bitis or filters.cari_id or filters.tas_cinsi_id %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('rapor.karlilik_raporu') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bas">Başlangıç</label>
+      <input id="f_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bit">Bitiş</label>
+      <input id="f_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_cari">Müşteri</label>
+      <select id="f_cari" name="cari_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for c in cariler %}
+          <option value="{{ c.id }}" {% if filters.cari_id == (c.id|string) %}selected{% endif %}>{{ c.unvan }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_tas">Taş Cinsi</label>
+      <select id="f_tas" name="tas_cinsi_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for tc in tas_cinsleri %}
+          <option value="{{ tc.id }}" {% if filters.tas_cinsi_id == (tc.id|string) %}selected{% endif %}>{{ tc.ad }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('rapor.karlilik_raporu') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Sevkiyat Kârlılık Dökümü <span class="fiori-count-badge">{{ data.rows|length }}</span></h2>
+  </div>
+
+  {% if data.rows %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Tarih</th>
+            <th>Müşteri</th>
+            <th>Sevkiyat / Sipariş / Fatura</th>
+            <th>Taş Cinsi</th>
+            <th class="num">Sevk (m²)</th>
+            <th class="num">Net Satış (USD)</th>
+            <th class="num">Giydirilmiş Maliyet (USD)</th>
+            <th class="num">Brüt Kâr (USD)</th>
+            <th class="num">Kâr Marjı (%)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in data.rows %}
+            <tr>
+              <td style="white-space:nowrap;">{{ r.sevkiyat_tarihi|tr_date }}</td>
+              <td>
+                <a href="{{ url_for('cari.cari_ekstre', cari_id=r.cari_id) }}" class="primary-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ r.cari_unvan }}</a>
+                <div class="cell-sub cell-sub--code">{{ r.cari_kodu }}</div>
+              </td>
+              <td>
+                <div class="code-cell">
+                  <a href="{{ url_for('sevkiyat.sevkiyat_detail', sevkiyat_id=r.sevkiyat_id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ r.sevkiyat_no }}</a>
+                </div>
+                <div class="cell-sub">{{ r.siparis_no }}{% if r.fatura_no %} &bull; Ftr: {{ r.fatura_no }}{% endif %}</div>
+              </td>
+              <td class="muted-cell">{{ r.tas_cinsleri }}</td>
+              <td class="num">{{ r.sevk_m2|tr_num(3) }}</td>
+              <td class="num primary-cell">{{ r.net_satis_usd|tr_money('USD') }}</td>
+              <td class="num">{{ r.maliyet_usd|tr_money('USD') }}</td>
+              <td class="num primary-cell" style="color:{{ 'var(--fiori-pos-text)' if r.brut_kar_usd >= 0 else 'var(--fiori-neg-text)' }};">
+                {{ r.brut_kar_usd|tr_money('USD') }}
+              </td>
+              <td class="num">
+                <span class="fiori-status {{ 'fiori-status--positive' if r.kar_marji_yuzde >= 20 else ('fiori-status--info' if r.kar_marji_yuzde >= 0 else 'fiori-status--negative') }}">
+                  %{{ r.kar_marji_yuzde|tr_num(2) }}
+                </span>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="4" class="num"><strong>GENEL TOPLAM</strong></td>
+            <td class="num"><strong>{{ data.toplam_m2|tr_num(3) }}</strong></td>
+            <td class="num"><strong>{{ data.toplam_satis_usd|tr_money('USD') }}</strong></td>
+            <td class="num"><strong>{{ data.toplam_maliyet_usd|tr_money('USD') }}</strong></td>
+            <td class="num"><strong>{{ data.toplam_kar_usd|tr_money('USD') }}</strong></td>
+            <td class="num"><strong>%{{ data.ortalama_marj|tr_num(2) }}</strong></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kârlılık analizi için tamamlanan sevkiyat bulunamadı</p>
+      <p class="fiori-empty-desc">Sevkiyatlar 'Sevk Edildi' onayına alındığında gerçek maliyet ve kâr-zarar otomatik hesaplanır.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

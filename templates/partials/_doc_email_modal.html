@@ -1,0 +1,55 @@
+<!-- Belge E-Posta Gönderim Modalı (Proforma / Satış Faturası / Cari Ekstre) -->
+<div id="docEmailModal" class="ortaklik-modal" hidden>
+  <div class="ortaklik-modal-backdrop js-close-doc-email-modal"></div>
+  <div class="ortaklik-modal-dialog fiori-card">
+    <div class="fiori-toolbar">
+      <div>
+        <h2 class="fiori-toolbar-title">
+          E-Posta Gönder
+          <span id="de_lang_badge" class="fiori-status fiori-status--neutral" style="margin-left:6px; font-size:0.7rem;" hidden>TR</span>
+        </h2>
+        <p class="fiori-page-subtitle" style="margin:0.15rem 0 0; font-size:0.8rem;">
+          {% if active_smtp_account %}
+            Gönderen Hesap:
+            <strong>{{ 'Kişisel Hesap' if active_smtp_account.kaynak == 'kisisel' else 'Firma Ortak Hesabı' }}</strong>
+            ({{ active_smtp_account.gonderen_adres }})
+          {% else %}
+            <span style="color:var(--fiori-neg-text);">{{ active_smtp_error or 'SMTP ayarı eksik' }}</span>
+          {% endif %}
+        </p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-doc-email-modal">Kapat</button>
+    </div>
+
+    <form id="docEmailForm" class="fiori-compact" style="padding:1rem;">
+      <div id="docEmailAlert" class="fiori-messagestrip" hidden style="margin-bottom:0.75rem;"></div>
+
+      <div class="fiori-form-grid">
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="de_alici">Alıcı E-Posta Adresi <span class="req">*</span></label>
+          <input id="de_alici" name="alici" type="email" data-no-uppercase="true" class="fiori-input" required placeholder="musteri@firma.com">
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="de_konu">Konu <span class="req">*</span></label>
+          <input id="de_konu" name="konu" type="text" data-no-uppercase="true" class="fiori-input" required>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <label class="fiori-label" for="de_metin">E-Posta Metni</label>
+          <textarea id="de_metin" name="metin" rows="4" data-no-uppercase="true" class="fiori-input"></textarea>
+        </div>
+
+        <div class="fiori-field fiori-field--full">
+          <span class="fiori-status fiori-status--info" id="de_ek_bilgi">Otomatik PDF eki</span>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.85rem;">
+        <button type="button" class="fiori-btn js-close-doc-email-modal">İptal</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Gönder</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script src="{{ url_for('eposta.static', filename='eposta/eposta.js') }}"></script>

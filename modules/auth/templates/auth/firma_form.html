@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Firma Düzenle' if is_edit else 'Yeni Firma' }}{% endblock %}
+{% block current_app_label %}Firma Tanımları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('auth.firmalar_list') }}">Firma Tanımları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ firma.kod if is_edit else 'Yeni Firma' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ firma.unvan if is_edit else 'Yeni Firma Tanımı' }}</h1>
+    <p class="fiori-page-subtitle">Şirket kimlik, vergi ve varsayılan para birimi bilgilerini tanımlayın.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('auth.firmalar_list') }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+<form method="post" novalidate>
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Firma Bilgileri</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="kod">Firma Kodu <span class="req">*</span></label>
+        <input id="kod" name="kod" type="text" class="fiori-input fiori-input--code" value="{{ form_data.get('kod', '') }}" required maxlength="32">
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="kisa_kod">Şirket Kısaltması (Belge Öneki)</label>
+        <input id="kisa_kod" name="kisa_kod" type="text" class="fiori-input fiori-input--code" value="{{ form_data.get('kisa_kod', '') }}" maxlength="10" placeholder="ÖRN: MLS, MRM">
+        <span class="fiori-help">Proforma / Sipariş numaraları bu kısaltma ile başlar (örn. MLS26121301). Boş bırakılırsa ünvanın ilk 3 harfi atanır.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="varsayilan_para_birimi">Varsayılan Para Birimi <span class="req">*</span></label>
+        <select id="varsayilan_para_birimi" name="varsayilan_para_birimi" class="fiori-select" required>
+          {% for pb in para_birimleri %}
+            <option value="{{ pb }}" {% if form_data.get('varsayilan_para_birimi', 'USD') == pb %}selected{% endif %}>{{ pb }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="unvan">Firma Ünvanı <span class="req">*</span></label>
+        <input id="unvan" name="unvan" type="text" class="fiori-input" value="{{ form_data.get('unvan', '') }}" required maxlength="200" placeholder="ÖRN: MERMER ERP A.Ş.">
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="vergi_dairesi">Vergi Dairesi</label>
+        <input id="vergi_dairesi" name="vergi_dairesi" type="text" class="fiori-input" value="{{ form_data.get('vergi_dairesi', '') }}" maxlength="120">
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="vergi_no">Vergi No</label>
+        <input id="vergi_no" name="vergi_no" type="text" class="fiori-input fiori-input--code" value="{{ form_data.get('vergi_no', '') }}" maxlength="32">
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="adres">Adres</label>
+        <textarea id="adres" name="adres" class="fiori-textarea">{{ form_data.get('adres', '') }}</textarea>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-switch-wrap">
+          <input type="checkbox" name="aktif" {% if form_data.get('aktif') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}>
+          <span><strong>Aktif Firma</strong></span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('auth.firmalar_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Değişiklikleri Kaydet' if is_edit else 'Firmayı Kaydet' }}
+    </button>
+  </div>
+</form>
+{% endblock %}

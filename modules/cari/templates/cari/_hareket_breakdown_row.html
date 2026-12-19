@@ -1,0 +1,43 @@
+{# Ortak açılır fatura / belge kalem kırılımı paneli (Cari Detay, Genel Cari Hareketler, Cari Ekstre) #}
+{% if item.kalemler %}
+  <tr id="{{ breakdown_id }}" class="cari-breakdown-row" style="display:none;">
+    <td colspan="{{ breakdown_colspan }}">
+      <div class="cari-breakdown-panel">
+        <div class="cari-breakdown-head">
+          <strong>Fatura / Belge Kalem Kırılımı ({{ item.kalem_sayisi }} Kalem)</strong>
+          <span class="cell-sub cell-sub--code">{{ item.hareket.belge_no or ('CH-' ~ item.hareket.id) }}</span>
+        </div>
+        <div class="cari-breakdown-scroll">
+          <table class="cari-breakdown-table">
+            <thead>
+              <tr>
+                <th>Stok Kodu</th>
+                <th>Mal Cinsi / Ebat</th>
+                <th class="num">Miktar</th>
+                <th class="num">Birim Tutar</th>
+                <th class="num">Satır Tutarı</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for k in item.kalemler %}
+                <tr>
+                  <td class="code-cell" style="white-space:nowrap;">
+                    {% if k.lot_id %}
+                      <a href="{{ url_for('stok.lot_detail', lot_id=k.lot_id) }}" class="cari-breakdown-lot-link">{{ k.stok_kodu }}</a>
+                    {% else %}
+                      {{ k.stok_kodu }}
+                    {% endif %}
+                  </td>
+                  <td>{{ k.mal_cinsi }}</td>
+                  <td class="num" style="white-space:nowrap;">{{ k.miktar|tr_num(3) }} {{ k.birim }}</td>
+                  <td class="num" style="white-space:nowrap;">{{ k.birim_tutar|tr_money(k.para_birimi) }}</td>
+                  <td class="num" style="white-space:nowrap; font-weight:600;">{{ k.satir_tutari|tr_money(k.para_birimi) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </td>
+  </tr>
+{% endif %}

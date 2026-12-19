@@ -1,0 +1,292 @@
+{% extends 'base.html' %}
+
+{% block title %}Kur Farkı Hesaplama{% if selected_cari %} — {{ selected_cari.unvan }}{% endif %}{% endblock %}
+{% block current_app_label %}Kur Farkı Hesaplama{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('master_data.cariler_list') }}">Cari Kartları</a>
+  {% if selected_cari %}
+    <span class="fiori-breadcrumb-sep">/</span>
+    <a href="{{ url_for('cari.cari_detail', cari_id=selected_cari.id) }}">{{ selected_cari.cari_kodu }}</a>
+  {% endif %}
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Kur Farkı Hesaplama</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">
+      Kur Farkı Hesaplama &amp; Faturalandırma
+      {% if selected_cari %}
+        <span class="fiori-status fiori-status--info" style="margin-left:0.4rem;vertical-align:middle;">{{ selected_cari.unvan }}</span>
+      {% endif %}
+    </h1>
+    <p class="fiori-page-subtitle">
+      Kapanan fatura–ödeme eşleşmeleri veya dönem sonu açık bakiye değerlemesi üzerinden kur farkı hesaplayın ve tek tıkla faturalandırın.
+    </p>
+  </div>
+  {% if selected_cari %}
+    <div class="fiori-page-actions">
+      <a href="{{ url_for('cari.cari_detail', cari_id=selected_cari.id) }}" class="fiori-btn">&larr; Cari Kartına Dön</a>
+      <a href="{{ url_for('cari.cari_ekstre', cari_id=selected_cari.id) }}" class="fiori-btn">Cari Ekstre</a>
+    </div>
+  {% endif %}
+</div>
+
+<!-- 1. Filtre & Hesaplama Parametreleri -->
+<section class="fiori-card fiori-filterbar">
+  <form
+    method="get"
+    action="{{ url_for('cari.cari_kur_farki', cari_id=fixed_cari.id) if fixed_cari else url_for('cari.kur_farki_index') }}"
+    class="fiori-form-grid fiori-form-grid--4"
+    style="align-items:end;"
+  >
+    {% if not fixed_cari %}
+      <div class="fiori-field" style="grid-column:span 2;">
+        <label class="fiori-label" for="kf_cari_id">Cari Hesap <span class="req">*</span></label>
+        <select id="kf_cari_id" name="cari_id" class="fiori-select" required>
+          <option value="">Cari seçiniz...</option>
+          {% for c in tum_cariler %}
+            <option value="{{ c.id }}" {% if filters.cari_id == (c.id|string) %}selected{% endif %}>
+              {{ c.cari_kodu }} — {{ c.unvan }} ({{ c.para_birimi }} · {{ c.ulke }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    {% endif %}
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="kf_pb">Para Birimi <span class="req">*</span></label>
+      <select id="kf_pb" name="para_birimi" class="fiori-select">
+        <option value="USD" {% if filters.para_birimi == 'USD' %}selected{% endif %}>USD</option>
+        <option value="EUR" {% if filters.para_birimi == 'EUR' %}selected{% endif %}>EUR</option>
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="kf_yontem">Hesaplama Yöntemi</label>
+      <select id="kf_yontem" name="yontem" class="fiori-select">
+        {% for kod, lbl in yontemler %}
+          <option value="{{ kod }}" {% if filters.yontem == kod %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div id="kfValDateWrap" class="fiori-field" style="{% if filters.yontem != 'ACIK_BAKIYE' %}display:none;{% endif %}">
+      <label class="fiori-label" for="kf_val_date">Değerleme Tarihi</label>
+      <input id="kf_val_date" name="degerleme_tarihi" type="date" class="fiori-input" value="{{ filters.degerleme_tarihi }}">
+    </div>
+
+    <div id="kfValRateWrap" class="fiori-field" style="{% if filters.yontem != 'ACIK_BAKIYE' %}display:none;{% endif %}">
+      <label class="fiori-label" for="kf_manuel_kur">Değerleme Kuru (Boşsa TCMB)</label>
+      <input id="kf_manuel_kur" name="manuel_kur" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ filters.manuel_kur }}" placeholder="Örn: 43,5000">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="kf_kdv_orani">Yurt İçi KDV Oranı</label>
+      <select id="kf_kdv_orani" name="kdv_orani" class="fiori-select">
+        {% if kdv_oranlari %}
+          {% for ko in kdv_oranlari %}
+            <option value="{{ ko.oran_str }}" {% if filters.kdv_orani == ko.oran_str %}selected{% endif %}>%{{ ko.oran_str }}</option>
+          {% endfor %}
+        {% else %}
+          <option value="0" {% if filters.kdv_orani == '0' %}selected{% endif %}>%0</option>
+          <option value="10" {% if filters.kdv_orani == '10' %}selected{% endif %}>%10</option>
+          <option value="20" {% if filters.kdv_orani == '20' %}selected{% endif %}>%20</option>
+        {% endif %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="kf_kdv_modu">KDV Ayrımı</label>
+      <select id="kf_kdv_modu" name="kdv_modu" class="fiori-select">
+        <option value="HARIC" {% if filters.kdv_modu == 'HARIC' %}selected{% endif %}>KDV Hariç (Üzerine Eklenir)</option>
+        <option value="DAHIL" {% if filters.kdv_modu == 'DAHIL' %}selected{% endif %}>KDV Dahil (İçinden Ayrılır)</option>
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized" style="width:100%;">Kur Farkı Hesapla</button>
+    </div>
+  </form>
+</section>
+
+{% if calc %}
+  <!-- Muaf Kayıt Bilgilendirmesi -->
+  {% if calc.exempt_invoice_count > 0 or calc.exempt_hareket_count > 0 %}
+    <div class="fiori-messagestrip fiori-messagestrip--information" style="margin-bottom:0.8rem;">
+      Bu caride <strong>Kur Farkı Muaf</strong> işaretli
+      {% if calc.exempt_invoice_count > 0 %}<strong>{{ calc.exempt_invoice_count }}</strong> satış faturası{% endif %}
+      {% if calc.exempt_invoice_count > 0 and calc.exempt_hareket_count > 0 %} ve {% endif %}
+      {% if calc.exempt_hareket_count > 0 %}<strong>{{ calc.exempt_hareket_count }}</strong> cari hareket{% endif %}
+      hesaplamanın dışında bırakıldı.
+    </div>
+  {% endif %}
+
+  <!-- 2. Canlı Özet & Kim Kime Fatura Kesecek Bandı -->
+  <div id="kfSummaryBanner" class="fiori-card" style="padding:0.9rem 1.1rem;margin-bottom:0.85rem;border-left:4px solid {% if calc.yon_karari == 'BIZ_KESERIZ' %}#107e3e{% elif calc.yon_karari == 'KARSI_KESER' %}#e76500{% else %}#64748b{% endif %};">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+      <div>
+        <div style="font-size:0.76rem;color:var(--sap-text-muted);font-weight:600;text-transform:uppercase;">
+          {{ 'Yurt İçi Cari (KDV: %' ~ (calc.kdv_orani|tr_num(0)) ~ ' · ' ~ ('KDV Dahil' if calc.kdv_modu == 'DAHIL' else 'KDV Hariç') ~ ')' if calc.is_domestic else 'Yurt Dışı / İhracat Carisi (%0 KDV)' }}
+          {% if calc.yontem == 'ACIK_BAKIYE' %}
+            &bull; Değerleme Kuru: <strong>1 {{ calc.para_birimi }} = {{ calc.degerleme_kuru|tr_rate }} ₺</strong>
+          {% endif %}
+        </div>
+        <div id="kfDirectionTitle" style="font-size:1.05rem;font-weight:700;margin-top:0.2rem;">
+          {{ calc.yon_ozet }}
+        </div>
+      </div>
+      <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:baseline;">
+        <div>
+          <div style="font-size:0.72rem;color:var(--sap-text-muted);">Net Kur Farkı (Matrah)</div>
+          <div id="kfMatrahText" class="num" style="font-size:1.05rem;font-weight:700;">{{ calc.matrah_try|tr_money('TRY') }}</div>
+        </div>
+        <div>
+          <div style="font-size:0.72rem;color:var(--sap-text-muted);">KDV (%{{ calc.kdv_orani|tr_num(0) }})</div>
+          <div id="kfKdvText" class="num" style="font-size:1.05rem;font-weight:700;">{{ calc.kdv_try|tr_money('TRY') }}</div>
+        </div>
+        <div>
+          <div style="font-size:0.72rem;color:var(--sap-text-muted);">Fatura Genel Toplamı</div>
+          <div id="kfGenelText" class="num" style="font-size:1.2rem;font-weight:800;color:var(--fiori-brand);">{{ calc.genel_try|tr_money('TRY') }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Satır Bazlı Seçim & Tek Tıkla Faturalandırma Formu -->
+  <form
+    id="kfExecuteForm"
+    method="post"
+    action="{{ url_for('cari.kur_farki_uygula') }}"
+    data-kdv-orani="{{ calc.kdv_orani }}"
+    data-kdv-modu="{{ calc.kdv_modu }}"
+  >
+    <input type="hidden" name="cari_id" value="{{ calc.cari.id }}">
+    <input type="hidden" name="para_birimi" value="{{ calc.para_birimi }}">
+    <input type="hidden" name="yontem" value="{{ calc.yontem }}">
+    <input type="hidden" name="degerleme_tarihi" value="{{ calc.degerleme_tarihi.isoformat() }}">
+    <input type="hidden" name="manuel_kur" value="{{ filters.manuel_kur }}">
+    <input type="hidden" name="kdv_orani" value="{{ calc.kdv_orani }}">
+    <input type="hidden" name="kdv_modu" value="{{ calc.kdv_modu }}">
+    <input type="hidden" name="next_url" value="{{ request.full_path if request.query_string else request.path }}">
+
+    <section class="fiori-card">
+      <div class="fiori-toolbar">
+        <h2 class="fiori-toolbar-title">
+          Hesaplanan Kur Farkı Satırları <span class="fiori-count-badge">{{ calc.rows|length }}</span>
+        </h2>
+        <span id="kfSelectedCountBadge" class="fiori-status fiori-status--info">{{ calc.rows|length }} satır seçili</span>
+      </div>
+
+      {% if calc.rows %}
+        <div class="fiori-table-wrap">
+          <table class="fiori-table fiori-table--compact">
+            <thead>
+              <tr>
+                <th style="width:36px;text-align:center;">
+                  <input type="checkbox" id="kfSelectAll" checked title="Tümünü seç / bırak">
+                </th>
+                <th>Eşleşme Türü</th>
+                <th>Fatura / Belge</th>
+                <th>Ödeme / Değerleme</th>
+                <th class="num">Eşleşen Tutar</th>
+                <th class="num">Fatura Kuru</th>
+                <th class="num">Ödeme / Değ. Kuru</th>
+                <th class="num">Kur Farkı (TRY)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for r in calc.rows %}
+                <tr>
+                  <td style="text-align:center;">
+                    <input
+                      type="checkbox"
+                      name="selected_rows"
+                      value="{{ r.row_key }}"
+                      class="js-kf-row-cb"
+                      data-fark="{{ r.fark_try }}"
+                      checked
+                    >
+                  </td>
+                  <td><span class="fiori-status fiori-status--neutral">{{ r.tur_etiketi }}</span></td>
+                  <td>
+                    <div class="code-cell">{{ r.belge_no }}</div>
+                    <div class="cell-sub">{{ r.belge_tarihi|tr_date }}</div>
+                  </td>
+                  <td>
+                    <div class="code-cell">{{ r.karsi_belge_no }}</div>
+                    <div class="cell-sub">{{ r.islem_tarihi|tr_date }}</div>
+                  </td>
+                  <td class="num">{{ r.eslesen_tutar|tr_money(r.para_birimi) }}</td>
+                  <td class="num">{{ r.fatura_kuru|tr_rate }}</td>
+                  <td class="num">{{ r.odeme_kuru|tr_rate }}</td>
+                  <td class="num" style="font-weight:700;color:{{ 'var(--fiori-pos-text)' if r.fark_try > 0 else 'var(--fiori-neg-text)' }};">
+                    {{ '+' if r.fark_try > 0 else '' }}{{ r.fark_try|tr_money('TRY') }}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        {% if can_write('finans') %}
+          <div style="padding:0.9rem 1rem;border-top:1px solid var(--fiori-border);background:var(--sap-bg-subtle, #f8fafc);">
+            <div class="fiori-form-grid fiori-form-grid--4" style="align-items:end;">
+              <div class="fiori-field">
+                <label class="fiori-label" for="kf_fatura_tarihi">Fatura / İşlem Tarihi <span class="req">*</span></label>
+                <input id="kf_fatura_tarihi" name="fatura_tarihi" type="date" class="fiori-input" value="{{ today_iso }}" required>
+              </div>
+
+              <div id="kfBizOnayWrap" class="fiori-field" style="{% if calc.yon_karari != 'BIZ_KESERIZ' %}display:none;{% endif %}">
+                <label class="fiori-label" for="kf_onay_modu">Fatura Durumu</label>
+                <select id="kf_onay_modu" name="onay_modu" class="fiori-select">
+                  <option value="ONAYLI" selected>Onaylı Kes &amp; Cariye BORÇ İşle</option>
+                  <option value="TASLAK">Taslak Fatura Oluştur</option>
+                </select>
+              </div>
+
+              <div id="kfKarsiFaturaWrap" class="fiori-field" style="{% if calc.yon_karari != 'KARSI_KESER' %}display:none;{% endif %}">
+                <label class="fiori-label" for="kf_karsi_fatura_no">Karşı Taraf Fatura No <span class="req">*</span></label>
+                <input id="kf_karsi_fatura_no" name="karsi_fatura_no" type="text" class="fiori-input fiori-input--code" maxlength="60" placeholder="ÖRN: GIB2026000012345" {% if calc.yon_karari == 'KARSI_KESER' %}required{% endif %}>
+              </div>
+
+              <div class="fiori-field">
+                <label class="fiori-label" for="kf_aciklama">Açıklama</label>
+                <input id="kf_aciklama" name="aciklama" type="text" class="fiori-input" maxlength="240" placeholder="Opsiyonel kur farkı notu">
+              </div>
+
+              <div class="fiori-field">
+                <button id="kfSubmitBtn" type="submit" class="fiori-btn fiori-btn--emphasized" style="width:100%;">
+                  {{ 'Kur Farkı Faturası Oluştur' if calc.yon_karari == 'BIZ_KESERIZ' else 'Kur Farkı Alacak Kaydını İşle' }}
+                </button>
+              </div>
+            </div>
+          </div>
+        {% endif %}
+      {% else %}
+        <div class="fiori-empty">
+          <p class="fiori-empty-title">Hesaplanacak kur farkı bulunamadı</p>
+          <p class="fiori-empty-desc">Seçili cari ve {{ calc.para_birimi }} dövizi için kur farkına tabi ve henüz işlenmemiş kur farklı eşleşme/açık bakiye yok.</p>
+        </div>
+      {% endif %}
+    </section>
+  </form>
+{% else %}
+  <div class="fiori-card">
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kur farkı hesaplamak için bir cari hesap seçiniz</p>
+      <p class="fiori-empty-desc">Üst filtre çubuğundan cari, para birimi (USD/EUR) ve yöntemi seçip "Kur Farkı Hesapla" butonuna basın.</p>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+  <script src="{{ url_for('cari.static', filename='cari/kur_farki.js') }}"></script>
+{% endblock %}

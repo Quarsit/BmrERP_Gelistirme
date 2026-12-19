@@ -1,0 +1,289 @@
+{% extends 'base.html' %}
+{% set is_en = (doc_lang == 'en') %}
+
+{% block title %}Ortaklık Ekstresi — {{ ortaklik.ad }}{% endblock %}
+{% block current_app_label %}Ortaklık Ekstresi{% endblock %}
+
+{% block extra_head %}
+<style>
+  .print-only-header { display: none; }
+  @media print {
+    @page { size: A4 portrait; margin: 12mm; }
+    .no-print,
+    .fiori-shellbar,
+    .fiori-breadcrumb,
+    .fiori-context-subnav,
+    .fiori-page-actions,
+    .fiori-page-header,
+    .fiori-flash-stack { display: none !important; }
+    body, .fiori-main, .fiori-container {
+      background: #fff !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      max-width: 100% !important;
+    }
+    .print-only-header {
+      display: flex !important;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 2px solid #0b3c5d;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+      font-size: 11px;
+    }
+    .fiori-card {
+      box-shadow: none !important;
+      border: 1px solid #cbd5e1 !important;
+      break-inside: avoid;
+    }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    table { font-size: 10.5px !important; }
+  }
+</style>
+{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb no-print" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('ortaklik.index') }}">İş Ortaklıkları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ ortaklik.ad }} — Ekstre</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="print-only-header">
+  <div>
+    <div style="font-size:15px; font-weight:800; color:#0b3c5d;">{{ active_firma.unvan if active_firma else 'MERMER ERP' }}</div>
+    {% if active_firma and active_firma.adres %}<div style="color:#475569;">{{ active_firma.adres }}</div>{% endif %}
+    {% if active_firma and (active_firma.vergi_dairesi or active_firma.vergi_no) %}
+      <div style="color:#475569;">
+        {{ 'Tax Office / Tax ID' if is_en else 'Vergi Dairesi / No' }}:
+        {{ active_firma.vergi_dairesi or '-' }} / {{ active_firma.vergi_no or '-' }}
+      </div>
+    {% endif %}
+  </div>
+  <div style="text-align:right;">
+    <div style="font-size:14px; font-weight:800; color:#0b3c5d;">{{ 'PARTNERSHIP STATEMENT' if is_en else 'ORTAKLIK HESAP EKSTRESİ' }}</div>
+    <div><strong>{{ ortaklik.ad }}</strong></div>
+    <div>{{ 'Partner' if is_en else 'Ortak' }}: {{ ortaklik.ortak_gorunen_ad }} &bull; {{ today|doc_date(doc_lang) }}</div>
+  </div>
+</div>
+
+<div class="fiori-page-header no-print">
+  <div>
+    <h1 class="fiori-page-title">{{ ortaklik.ad }} — Ortaklık Hesap Ekstresi</h1>
+    <p class="fiori-page-subtitle">
+      Ortak: <strong>{{ ortaklik.ortak_gorunen_ad }}</strong> &bull;
+      Pay: <strong>%{{ ortaklik.bizim_pay|tr_num(0) }} / %{{ ortaklik.ortak_pay|tr_num(0) }}</strong> &bull;
+      Döviz: <strong>{{ ortaklik.doviz }}</strong> &bull;
+      Tarih: {{ today|tr_date }}
+    </p>
+  </div>
+  <div class="fiori-page-actions no-print" style="flex-wrap:wrap; align-items:center;">
+    <div class="doc-lang-control" role="group" aria-label="Belge Dili">
+      <span class="doc-lang-label">Belge Dili:</span>
+      <div class="doc-lang-toggle">
+        <a href="{{ url_for('ortaklik.ekstre', ortaklik_id=ortaklik.id, lang='tr') }}" class="doc-lang-btn {{ 'doc-lang-btn--active' if not is_en else 'doc-lang-btn--inactive' }}" aria-current="{{ 'true' if not is_en else 'false' }}">TR</a>
+        <a href="{{ url_for('ortaklik.ekstre', ortaklik_id=ortaklik.id, lang='en') }}" class="doc-lang-btn {{ 'doc-lang-btn--active' if is_en else 'doc-lang-btn--inactive' }}" aria-current="{{ 'true' if is_en else 'false' }}">EN</a>
+      </div>
+    </div>
+    {% if can_write_ortaklik %}
+      <form method="post" action="{{ url_for('ortaklik.ekstre', ortaklik_id=ortaklik.id) }}" style="display:inline-flex; gap:0.4rem; align-items:center;">
+        <select name="anapara_yontemi" class="fiori-select" style="height:32px;">
+          {% for kod, lbl in anapara_yontemleri %}
+            <option value="{{ kod }}" {% if ortaklik.anapara_yontemi == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="fiori-btn fiori-btn--sm">Yöntemi Kaydet</button>
+      </form>
+    {% endif %}
+    <button type="button" class="fiori-btn fiori-btn--emphasized" onclick="window.print()">Yazdır / PDF</button>
+    <a href="{{ url_for('ortaklik.index') }}" class="fiori-btn">&larr; Ortaklıklara Dön</a>
+  </div>
+</div>
+
+{% if hesap.uyarilar %}
+  {% for u in hesap.uyarilar %}
+    <div class="fiori-messagestrip fiori-messagestrip--critical" style="margin-bottom:0.65rem;">{{ u }}</div>
+  {% endfor %}
+{% endif %}
+
+<!-- Adım Adım Hesaplaşma Özeti -->
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">1. {{ 'Settlement Summary' if is_en else 'Hesaplaşma Özeti' }} ({{ ortaklik.doviz }})</h2>
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <tbody>
+        <tr><td>{{ 'Total Revenue (Sales)' if is_en else 'Toplam Ciro (Satış Geliri)' }}</td><td class="num"><strong>{{ hesap.ciro|doc_money(ortaklik.doviz, doc_lang) }}</strong></td></tr>
+        <tr><td>{{ 'Total Cost (Purchase + Processing + Extra Expenses)' if is_en else 'Toplam Maliyet (Alış + Fason + Ek Gider)' }}</td><td class="num">-{{ hesap.maliyet|doc_money(ortaklik.doviz, doc_lang) }}</td></tr>
+        <tr><td><strong>{{ 'Gross Profit / Loss' if is_en else 'Brüt Kâr / Zarar' }}</strong></td><td class="num"><strong>{{ hesap.brut_kar|doc_money(ortaklik.doviz, doc_lang) }}</strong></td></tr>
+        <tr><td>{{ 'Total Taxes' if is_en else 'Toplam Vergiler' }}</td><td class="num">-{{ hesap.toplam_vergi|doc_money(ortaklik.doviz, doc_lang) }}</td></tr>
+        <tr><td><strong>{{ 'Net Profit / Loss' if is_en else 'Net Kâr / Zarar' }}</strong></td><td class="num"><strong>{{ hesap.net_kar|doc_money(ortaklik.doviz, doc_lang) }}</strong></td></tr>
+        <tr><td>{{ 'Our Share' if is_en else 'Bizim Pay' }} (%{{ ortaklik.bizim_pay|doc_num(doc_lang, 2) }})</td><td class="num">{{ hesap.bizim_kar_payi|doc_money(ortaklik.doviz, doc_lang) }}</td></tr>
+        <tr><td>{{ 'Partner Share' if is_en else 'Ortak Payı' }} (%{{ ortaklik.ortak_pay|doc_num(doc_lang, 2) }})</td><td class="num">{{ hesap.ortak_kar_payi|doc_money(ortaklik.doviz, doc_lang) }}</td></tr>
+        <tr><td>{{ 'Our Remaining Principal / Contribution' if is_en else 'Bizim Kalan Anapara / Katkı' }}</td><td class="num">{{ hesap.biz_kalan_anapara|doc_money(ortaklik.doviz, doc_lang) }}</td></tr>
+        <tr><td>{{ 'Partner Remaining Principal / Contribution' if is_en else 'Ortak Kalan Anapara / Katkı' }}</td><td class="num">{{ hesap.ortak_kalan_anapara|doc_money(ortaklik.doviz, doc_lang) }}</td></tr>
+        <tr><td><strong>{{ 'Payable to Us' if is_en else 'Bizim Ödenecek' }} ({{ ('Return Principal First' if ortaklik.anapara_yontemi == 'once_iade' else 'Separate') if is_en else ('Önce İade' if ortaklik.anapara_yontemi == 'once_iade' else 'Ayrı') }})</strong></td><td class="num"><strong>{{ hesap.biz_odenecek|doc_money(ortaklik.doviz, doc_lang) }}</strong></td></tr>
+        <tr><td><strong>{{ 'Payable to Partner' if is_en else 'Ortağa Ödenecek' }} ({{ ('Return Principal First' if ortaklik.anapara_yontemi == 'once_iade' else 'Separate') if is_en else ('Önce İade' if ortaklik.anapara_yontemi == 'once_iade' else 'Ayrı') }})</strong></td><td class="num"><strong>{{ hesap.ortak_odenecek|doc_money(ortaklik.doviz, doc_lang) }}</strong></td></tr>
+        <tr><td>{{ 'Distributed to Partner' if is_en else 'Ortağa Dağıtılan' }}</td><td class="num">{{ hesap.ortak_dagitilan|doc_money(ortaklik.doviz, doc_lang) }}</td></tr>
+        <tr><td><strong>{{ 'Partner Remaining Balance' if is_en else 'Ortak Kalan Bakiye' }}</strong></td><td class="num"><strong>{{ hesap.ortak_bakiye|doc_money(ortaklik.doviz, doc_lang) }}</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Bağlı İşler -->
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">2. {{ 'Linked Deals / Orders' if is_en else 'Bağlı İşler' }} ({{ hesap.isler|length }})</h2>
+  {% if hesap.isler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>{{ 'Type' if is_en else 'Tip' }}</th>
+            <th>{{ 'Code' if is_en else 'Kod' }}</th>
+            <th>{{ 'Description' if is_en else 'Açıklama' }}</th>
+            <th class="num">{{ 'Revenue' if is_en else 'Ciro' }}</th>
+            <th class="num">{{ 'Cost' if is_en else 'Maliyet' }}</th>
+            <th class="num">{{ 'Gross Profit' if is_en else 'Brüt Kâr' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for j in hesap.isler %}
+            <tr>
+              <td>{{ j.kaynak_tip }}</td>
+              <td class="code-cell">{{ j.kod }}</td>
+              <td>{{ j.aciklama }}</td>
+              <td class="num">{{ j.ciro|doc_money(ortaklik.doviz, doc_lang) }}</td>
+              <td class="num">{{ j.maliyet|doc_money(ortaklik.doviz, doc_lang) }}</td>
+              <td class="num">{{ j.brut_kar|doc_money(ortaklik.doviz, doc_lang) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted-cell">{{ 'No linked deals found.' if is_en else 'Bağlı iş bulunmuyor.' }}</p>
+  {% endif %}
+</section>
+
+<!-- Sermaye & Vergi & Dağıtım -->
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">3. {{ 'CONTRIBUTIONS — CAPITAL & PAID EXPENSES' if is_en else 'KATKILAR — SERMAYE VE ÖDENEN GİDERLER' }} ({{ hesap.sermayeler|length }})</h2>
+  <p class="fiori-help" style="margin:0 0 0.65rem;">
+    {% if is_en %}
+      This section is not a second deduction from profit — it tracks <strong>who funded</strong> the expenses so that each party's contribution is returned during settlement.
+    {% else %}
+      Bu bölüm kârdan İKİNCİ bir indirim değil — işe harcanan paranın <strong>kimden çıktığını</strong> tutuyor. Fason gibi giderler maliyet kaydı üzerinden brüt kârı <strong>zaten düşürmüş</strong> durumda; burada görünmeleri, dağıtımda o parayı ödeyene geri dönmesi içindir.
+    {% endif %}
+  </p>
+  {% if hesap.sermayeler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>{{ 'Date' if is_en else 'Tarih' }}</th>
+            <th>{{ 'Party' if is_en else 'Taraf' }}</th>
+            <th>{{ 'Direction' if is_en else 'Yön' }}</th>
+            <th>{{ 'Source' if is_en else 'Kaynak' }}</th>
+            <th>{{ 'Description' if is_en else 'Açıklama' }}</th>
+            <th class="num">{{ ortaklik.doviz }} {{ 'Equivalent / Original' if is_en else 'Karşılığı / Girilen' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in hesap.sermayeler %}
+            <tr>
+              <td>{{ s.tarih|doc_date(doc_lang) }}</td>
+              <td>{{ ('Us' if s.taraf == 'biz' else 'Partner') if is_en else ('Biz (Milestone)' if s.taraf == 'biz' else 'Ortak') }}</td>
+              <td>{{ ('Contributed' if s.yon == 'koydu' else 'Withdrawn') if is_en else ('Koydu' if s.yon == 'koydu' else 'Geri aldı') }}</td>
+              <td>{{ s.kaynak_tip }}</td>
+              <td>{{ s.aciklama or '-' }}</td>
+              <td class="num">
+                <strong>{{ s.cevrilen_tutar|doc_money(ortaklik.doviz, doc_lang) }}</strong>
+                {% if s.doviz != ortaklik.doviz %}
+                  <div class="cell-sub">&middot; {{ 'Original:' if is_en else 'Girilen:' }} {{ s.tutar|doc_money(s.doviz, doc_lang) }} @ {{ s.kur|doc_num(doc_lang, 4) }}</div>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted-cell">{{ 'No capital entries yet.' if is_en else 'Henüz sermaye hareketi yok' }}</p>
+  {% endif %}
+</section>
+
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">4. {{ 'Tax Items' if is_en else 'Vergi Kalemleri' }} ({{ hesap.vergiler|length }})</h2>
+  {% if hesap.vergiler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>{{ 'Tax Name' if is_en else 'Vergi Adı' }}</th>
+            <th>{{ 'Base' if is_en else 'Matrah' }}</th>
+            <th>{{ 'Status' if is_en else 'Durum' }}</th>
+            <th class="num">{{ 'Rate / Fixed' if is_en else 'Oran / Sabit' }}</th>
+            <th class="num">{{ 'Calculated' if is_en else 'Hesaplanan' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in hesap.vergiler %}
+            <tr>
+              <td>{{ v.ad }}</td>
+              <td>{{ v.matrah_tipi }}</td>
+              <td>{{ v.durum }}</td>
+              <td class="num">{{ ('%' ~ (v.oran|doc_num(doc_lang, 2))) if v.matrah_tipi != 'sabit' else (v.tutar|doc_money(ortaklik.doviz, doc_lang)) }}</td>
+              <td class="num">{{ v.hesaplanan|doc_money(ortaklik.doviz, doc_lang) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted-cell">{{ 'No tax items.' if is_en else 'Vergi kalemi bulunmuyor.' }}</p>
+  {% endif %}
+</section>
+
+<section class="fiori-card fiori-object-section">
+  <h2 class="fiori-section-heading">5. {{ 'Distributions' if is_en else 'Dağıtımlar' }} ({{ hesap.dagitimlar|length }})</h2>
+  {% if hesap.dagitimlar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>{{ 'Date' if is_en else 'Tarih' }}</th>
+            <th>{{ 'Party' if is_en else 'Taraf' }}</th>
+            <th>{{ 'Description' if is_en else 'Açıklama' }}</th>
+            <th class="num">{{ 'Amount' if is_en else 'Tutar' }}</th>
+            <th class="num">{{ 'Original' if is_en else 'Girilen' }}</th>
+            <th>{{ 'Ledger Status' if is_en else 'Cari Durumu' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in hesap.dagitimlar %}
+            <tr>
+              <td>{{ d.tarih|doc_date(doc_lang) }}</td>
+              <td>{{ ('Us' if d.taraf == 'biz' else 'Partner') if is_en else ('Biz (Milestone)' if d.taraf == 'biz' else 'Ortak') }}</td>
+              <td>{{ d.aciklama or '-' }}</td>
+              <td class="num">
+                <strong>{{ d.cevrilen_tutar|doc_money(ortaklik.doviz, doc_lang) }}</strong>
+                {% if d.doviz != ortaklik.doviz %}
+                  <div class="cell-sub">&middot; {{ 'Original:' if is_en else 'Girilen:' }} {{ d.tutar|doc_money(d.doviz, doc_lang) }} @ {{ d.kur|doc_num(doc_lang, 4) }}</div>
+                {% endif %}
+              </td>
+              <td class="num">{{ d.tutar|doc_money(d.doviz, doc_lang) }}</td>
+              <td>{{ ('Posted to Account' if d.cari_hareket_id else 'Pending') if is_en else ('Cariye İşlendi' if d.cari_hareket_id else 'Bekliyor') }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted-cell">{{ 'No distributions recorded.' if is_en else 'Dağıtım kaydı bulunmuyor.' }}</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,179 @@
+{% extends 'base.html' %}
+
+{% block title %}İhracat Operasyon &amp; Gümrük Evrakları{% endblock %}
+{% block current_app_label %}İhracat Operasyon &amp; Evrak{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='sevkiyat') }}">Sevkiyat</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>İhracat Operasyon &amp; Gümrük Evrakları</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">İhracat Operasyon &amp; Gümrük Evrakları</h1>
+    <p class="fiori-page-subtitle">Konşimento (BL), GÇB, gemi/liman takibi, Free Time (demurrage/detention) alarmı, Packing List ve merkezi dijital evrak arşivi.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('sevkiyat.sevkiyat_list') }}" class="fiori-btn">Sevkiyat Listesi</a>
+    {% if can_write('sevkiyat') %}
+      <a href="{{ url_for('sevkiyat.sevkiyat_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Sevkiyat</a>
+    {% endif %}
+  </div>
+</div>
+
+<section class="fiori-kpi-strip" aria-label="İhracat Operasyon Özeti">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Açık İhracat Dosyası</span>
+    <span class="fiori-kpi-value">{{ kpi.hazirlaniyor_count + kpi.sevk_edildi_count }}</span>
+    <span class="fiori-kpi-sub">{{ kpi.sevk_edildi_count }} sevk edildi &bull; {{ kpi.hazirlaniyor_count }} hazırlanıyor</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Free Time Riski (&le; 5 Gün)</span>
+    <span class="fiori-kpi-value" style="color: {{ 'var(--fiori-neg-text)' if kpi.free_time_risk_count > 0 else 'var(--fiori-pos-text)' }};">
+      {{ kpi.free_time_risk_count }}
+    </span>
+    <span class="fiori-kpi-sub">
+      <a href="{{ url_for('sevkiyat.ihracat_operasyon_list', free_time_risk='1') }}" style="color:inherit; text-decoration:underline;">Riskli dosyaları filtrele</a>
+    </span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">BL / GÇB Eksik Dosya</span>
+    <span class="fiori-kpi-value" style="color: {{ 'var(--fiori-crit-text)' if kpi.bl_gcb_eksik_count > 0 else 'var(--fiori-pos-text)' }};">
+      {{ kpi.bl_gcb_eksik_count }}
+    </span>
+    <span class="fiori-kpi-sub">Konşimento veya beyanname bekliyor</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Dijital Evrak Arşivi</span>
+    <span class="fiori-kpi-value">{{ kpi.toplam_evrak_count }}</span>
+    <span class="fiori-kpi-sub">Yüklü PDF / fotoğraf dosyası</span>
+  </div>
+</section>
+
+{% set has_active_filters = filters.q or filters.durum or filters.tasima_tipi or filters.baslangic or filters.bitis or filters.free_time_risk %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('sevkiyat.ihracat_operasyon_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="io_q">Arama</label>
+      <input id="io_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="BL No, GÇB No, gemi, liman, konteyner, müşteri...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="io_durum">Durum</label>
+      <select id="io_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kod, lbl in durumlar %}
+          <option value="{{ kod }}" {% if filters.durum == kod %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="io_risk">Free Time Filtresi</label>
+      <select id="io_risk" name="free_time_risk" class="fiori-select">
+        <option value="">Tüm Dosyalar</option>
+        <option value="1" {% if filters.free_time_risk %}selected{% endif %}>Yalnızca Free Time Riski (&le; 5 gün)</option>
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="io_bas">Başlangıç</label>
+      <input id="io_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="io_bit">Bitiş</label>
+      <input id="io_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('sevkiyat.ihracat_operasyon_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">İhracat Dosyaları <span class="fiori-count-badge">{{ rows|length }}</span></h2>
+  </div>
+
+  {% if rows %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Sevkiyat / Müşteri</th>
+            <th>BL No &amp; GÇB No</th>
+            <th>Gemi / Hat &amp; Konteyner</th>
+            <th>Liman (POL &rarr; POD)</th>
+            <th>ETD / ETA</th>
+            <th>Free Time Durumu</th>
+            <th class="num">Evrak</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in rows %}
+            {% set svk = entry.sevkiyat %}
+            {% set ft = entry.free_time %}
+            <tr>
+              <td>
+                <div class="code-cell">
+                  <a href="{{ url_for('sevkiyat.sevkiyat_detail', sevkiyat_id=svk.id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">
+                    {{ svk.sevkiyat_no }}
+                  </a>
+                </div>
+                <div class="cell-sub">{{ svk.cari.unvan if svk.cari else '-' }}</div>
+              </td>
+              <td>
+                <div class="primary-cell" style="font-size:12.5px;">BL: {{ svk.bl_no or '-' }}</div>
+                <div class="cell-sub">GÇB: {{ svk.gcb_no or '-' }}</div>
+              </td>
+              <td>
+                <div class="primary-cell" style="font-weight:500;">{{ svk.gemi_adi or svk.gemi_acente or '-' }}{% if svk.sefer_no %} / {{ svk.sefer_no }}{% endif %}</div>
+                <div class="cell-sub">{{ svk.hat_acente or svk.tasima_tipi_etiketi }}{% if svk.konteyner_no %} &bull; {{ svk.konteyner_no }}{% endif %}</div>
+              </td>
+              <td>
+                <div class="primary-cell" style="font-weight:500;">{{ svk.yukleme_limani or '-' }}</div>
+                <div class="cell-sub">&rarr; {{ svk.varis_limani or '-' }}</div>
+              </td>
+              <td>
+                <div class="primary-cell" style="font-size:12.5px;">ETD: {{ svk.etd_tarihi|tr_date if svk.etd_tarihi else '-' }}</div>
+                <div class="cell-sub">ETA: {{ svk.eta_tarihi|tr_date if svk.eta_tarihi else '-' }}</div>
+              </td>
+              <td>
+                {% if ft and ft.is_risk %}
+                  <span class="fiori-status fiori-status--{{ ft.severity }}">{{ ft.badge_text }}</span>
+                  <div class="cell-sub">Bitiş: {{ svk.free_time_bitis|tr_date }}</div>
+                {% elif svk.free_time_bitis %}
+                  <span class="fiori-status fiori-status--positive">{{ ft.badge_text if ft else svk.free_time_bitis|tr_date }}</span>
+                  <div class="cell-sub">Bitiş: {{ svk.free_time_bitis|tr_date }}</div>
+                {% else %}
+                  <span class="muted-cell">-</span>
+                {% endif %}
+              </td>
+              <td class="num">
+                <span class="fiori-status {{ 'fiori-status--info' if entry.evrak_sayisi > 0 else 'fiori-status--neutral' }}">
+                  {{ entry.evrak_sayisi }}
+                </span>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('sevkiyat.sevkiyat_detail', sevkiyat_id=svk.id) }}" class="fiori-btn fiori-btn--sm">Operasyon</a>
+                <a href="{{ url_for('sevkiyat.sevkiyat_packing_list', sevkiyat_id=svk.id) }}" target="_blank" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Packing List</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">İhracat operasyon kaydı bulunamadı</p>
+      <p class="fiori-empty-desc">Filtreleri temizleyebilir veya yeni bir sevkiyat oluşturarak konşimento ve gümrük evraklarını takip edebilirsiniz.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,208 @@
+{% extends 'base.html' %}
+
+{% block title %}Yetki Matrisi — {{ hedef_user.ad_soyad }}{% endblock %}
+{% block current_app_label %}Kullanıcı & Yetki Yönetimi{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('auth.kullanicilar_list') }}">Kullanıcı & Yetki Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ hedef_user.kullanici_adi }} &mdash; Yetki Matrisi</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ hedef_user.ad_soyad }} ({{ hedef_user.kullanici_adi }})</h1>
+    <p class="fiori-page-subtitle">Atanmış firmaları görüntüleyin; düzenlemek veya yeni firma eklemek için ilgili aksiyonu seçin.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('auth.kullanicilar_list') }}" class="fiori-btn">&larr; Listeye Dön</a>
+    <a href="{{ url_for('auth.kullanici_edit', user_id=hedef_user.id) }}" class="fiori-btn">Kullanıcı Bilgileri</a>
+    <a href="{{ url_for('auth.kullanici_yetkiler', user_id=hedef_user.id, yeni=1) }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Firma Yetkisi Ekle</a>
+  </div>
+</div>
+
+{% if hedef_user.sistem_yoneticisi %}
+  <div class="fiori-messagestrip fiori-messagestrip--information" style="margin-bottom: 1rem;">
+    <div class="fiori-messagestrip-body">
+      <span>Bu kullanıcı <strong>Sistem Yöneticisi</strong> olarak işaretlidir; tüm aktif firmalarda ve tüm modüllerde otomatik tam yetkiye sahiptir.</span>
+    </div>
+  </div>
+{% endif %}
+
+<!-- Mevcut Firma Atamaları -->
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Atanmış Firmalar <span class="fiori-count-badge">{{ hedef_user.firma_yetkileri|length }}</span></h2>
+  </div>
+
+  {% if hedef_user.firma_yetkileri %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table">
+        <thead>
+          <tr>
+            <th>Firma</th>
+            <th>Rol</th>
+            <th>Yetkili Modüller</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for y in hedef_user.firma_yetkileri %}
+            <tr>
+              <td class="primary-cell">{{ y.firma.kod }} &mdash; {{ y.firma.unvan }}</td>
+              <td><span class="fiori-status fiori-status--info">{{ y.rol_adi }}</span></td>
+              <td>
+                <div class="fiori-badge-list">
+                  {% for m_key, m_label in yetki_modulleri %}
+                    {% set p = y.yetkiler.get(m_key, {}) %}
+                    {% if p.get('yazma') %}
+                      <span class="fiori-status fiori-status--positive">{{ m_label }} (O/Y)</span>
+                    {% elif p.get('okuma') %}
+                      <span class="fiori-status fiori-status--neutral">{{ m_label }} (O)</span>
+                    {% endif %}
+                  {% endfor %}
+                </div>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('auth.kullanici_yetkiler', user_id=hedef_user.id, firma_id=y.firma_id) }}" class="fiori-btn fiori-btn--sm">Matrisi Düzenle</a>
+                <form method="post" action="{{ url_for('auth.kullanici_yetki_sil', user_id=hedef_user.id, yetki_id=y.id) }}" style="display:inline;">
+                  <button type="submit" class="fiori-btn fiori-btn--danger-ghost fiori-btn--sm">Kaldır</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Henüz firma yetkisi atanmadı</p>
+      <p class="fiori-empty-desc">Bu kullanıcıya firma ve modül yetkisi tanımlamak için aşağıdaki butonu kullanabilirsiniz.</p>
+      <a href="{{ url_for('auth.kullanici_yetkiler', user_id=hedef_user.id, yeni=1) }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Firma Yetkisi Ekle</a>
+    </div>
+  {% endif %}
+</section>
+
+{% if show_matrix_form %}
+  <script id="rolePresetsJson" type="application/json">{{ role_presets_json|safe }}</script>
+
+  <form method="post" action="{{ url_for('auth.kullanici_yetkiler', user_id=hedef_user.id) }}" novalidate>
+    <section class="fiori-card fiori-object-section fiori-section-highlight">
+      <h2 class="fiori-section-heading">Firma Seçimi ve Modül Yetki Matrisi</h2>
+      <div class="fiori-form-grid" style="margin-bottom: 1.15rem;">
+        <div class="fiori-field">
+          <label class="fiori-label" for="firma_id">Firma <span class="req">*</span></label>
+          <select id="firma_id" name="firma_id" class="fiori-select" required>
+            {% for f in firmalar %}
+              <option value="{{ f.id }}" {% if selected_firma_id == f.id %}selected{% endif %}>
+                {{ f.kod }} — {{ f.unvan }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="rol_adi">Rol Şablonu <span class="req">*</span></label>
+          <div style="display:flex; gap:0.5rem;">
+            <select id="rol_adi" name="rol_adi" class="fiori-select" required>
+              {% for r in rol_adlari %}
+                <option value="{{ r }}" {% if current_rol == r %}selected{% endif %}>{{ r }}</option>
+              {% endfor %}
+            </select>
+            <button type="button" id="applyRolePresetBtn" class="fiori-btn">Şablonu Uygula</button>
+          </div>
+          <span class="fiori-help">Rol şablonunu uygulayıp aşağıdaki kutucukları dilediğiniz gibi özelleştirebilirsiniz.</span>
+        </div>
+      </div>
+
+      <div class="fiori-table-wrap">
+        <table class="fiori-table">
+          <thead>
+            <tr>
+              <th>Modül</th>
+              <th style="text-align:center;">Görebilir (Okuma)</th>
+              <th style="text-align:center;">Ekleyebilir / Düzenleyebilir (Yazma)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for m_key, m_label in yetki_modulleri %}
+              {% set perm = current_matrix.get(m_key, {}) %}
+              <tr>
+                <td class="primary-cell">{{ m_label }} <span class="muted-cell">({{ m_key }})</span></td>
+                <td style="text-align:center;">
+                  <input
+                    type="checkbox"
+                    name="perm_{{ m_key }}_okuma"
+                    id="perm_{{ m_key }}_okuma"
+                    data-mod-read="{{ m_key }}"
+                    {% if perm.get('okuma') %}checked{% endif %}
+                    style="width:18px; height:18px; accent-color:var(--fiori-brand); cursor:pointer;"
+                  >
+                </td>
+                <td style="text-align:center;">
+                  <input
+                    type="checkbox"
+                    name="perm_{{ m_key }}_yazma"
+                    id="perm_{{ m_key }}_yazma"
+                    data-mod-write="{{ m_key }}"
+                    {% if perm.get('yazma') %}checked{% endif %}
+                    style="width:18px; height:18px; accent-color:var(--fiori-brand); cursor:pointer;"
+                  >
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="fiori-object-footer">
+      <a href="{{ url_for('auth.kullanici_yetkiler', user_id=hedef_user.id) }}" class="fiori-btn">İptal</a>
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Yetki Matrisini Kaydet</button>
+    </div>
+  </form>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if show_matrix_form %}
+<script>
+(function () {
+  const presetsEl = document.getElementById("rolePresetsJson");
+  const rolSelect = document.getElementById("rol_adi");
+  const applyBtn = document.getElementById("applyRolePresetBtn");
+  if (!presetsEl || !rolSelect) return;
+
+  const presets = JSON.parse(presetsEl.textContent || "{}");
+
+  // Yazma seçildiğinde otomatik olarak okuma kutusunu da işaretle
+  document.querySelectorAll("[data-mod-write]").forEach((wBox) => {
+    wBox.addEventListener("change", () => {
+      if (wBox.checked) {
+        const rBox = document.querySelector(`[data-mod-read="${wBox.dataset.modWrite}"]`);
+        if (rBox) rBox.checked = true;
+      }
+    });
+  });
+
+  if (applyBtn) {
+    applyBtn.addEventListener("click", () => {
+      const preset = presets[rolSelect.value];
+      if (!preset) return;
+      Object.entries(preset).forEach(([key, vals]) => {
+        const rBox = document.querySelector(`[data-mod-read="${key}"]`);
+        const wBox = document.querySelector(`[data-mod-write="${key}"]`);
+        if (rBox) rBox.checked = Boolean(vals.okuma);
+        if (wBox) wBox.checked = Boolean(vals.yazma);
+      });
+    });
+  }
+})();
+</script>
+{% endif %}
+{% endblock %}

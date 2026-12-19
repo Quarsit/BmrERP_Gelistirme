@@ -1,0 +1,281 @@
+{# Paylaşılan Hızlı Maliyet Ekle Modalı (Stok Listesi & Maliyet Dökümü ekranları — RBAC korumalı) #}
+{% if can_add_cost %}
+  <div id="quickCostModal" class="fiori-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="quickCostModalTitle">
+    <div class="fiori-modal-dialog" style="max-width:740px;">
+      <div class="fiori-modal-header">
+        <div>
+          <h3 id="quickCostModalTitle" class="fiori-modal-title">+ Hızlı Maliyet Ekle</h3>
+          <p class="fiori-modal-subtitle">Tekil veya birden fazla stok lotuna nakliye, gümrük, liman ya da fason maliyeti işleyin.</p>
+        </div>
+        <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm" id="btnCloseQuickCostModal" aria-label="Kapat">&times;</button>
+      </div>
+
+      <form
+        id="quickCostForm"
+        method="post"
+        action="{{ url_for('stok.lotlar_quick_add_cost') }}"
+        data-rate-api="{{ url_for('stok.api_usd_kur') }}"
+        data-today-iso="{{ today_iso }}"
+        class="fiori-compact"
+      >
+        <input type="hidden" name="return_to" value="{{ quick_cost_return_to|default('lotlar') }}">
+        <input type="hidden" name="return_q" value="{{ filters.q|default('') }}">
+        {% if quick_cost_return_to == 'maliyetler' %}
+          <input type="hidden" name="return_maliyet_turu" value="{{ filters.maliyet_turu|default('') }}">
+          <input type="hidden" name="return_tedarikci_cari_id" value="{{ filters.tedarikci_cari_id|default('') }}">
+          <input type="hidden" name="return_olusturan_id" value="{{ filters.olusturan_id|default('') }}">
+          <input type="hidden" name="return_baslangic" value="{{ filters.baslangic|default('') }}">
+          <input type="hidden" name="return_bitis" value="{{ filters.bitis|default('') }}">
+        {% else %}
+          <input type="hidden" name="return_kategori" value="{{ filters.kategori|default('') }}">
+          <input type="hidden" name="return_tas_cinsi_id" value="{{ filters.tas_cinsi_id|default('') }}">
+          <input type="hidden" name="return_depo_id" value="{{ filters.depo_id|default('') }}">
+          <input type="hidden" name="return_durum" value="{{ filters.durum|default('') }}">
+          <input type="hidden" name="return_fatura_durumu" value="{{ filters.fatura_durumu|default('') }}">
+        {% endif %}
+
+        <div class="fiori-modal-body">
+          <!-- Üst Bilgi Kutusu -->
+          <div class="fiori-callout cost-modal-info" style="margin-top:0; margin-bottom:0.75rem;">
+            Bu tutarın KDV hariç net kısmı seçilen stoğun <strong>birim maliyetine</strong> eklenir ve kârlılığa yansır. Birden fazla stok seçilirse tutar <strong>ağırlık (kg/ton) veya alan (m²)</strong> oranına göre otomatik bölünür. Tedarikçi (cari) seçilirse KDV dahil toplam tutar doğrudan cari hesabına işlenir.
+          </div>
+
+          <!-- En Üstte: Aranabilir & Çoklu Seçilebilir Stok / Blok / Plaka Seçimi -->
+          <div class="quick-lot-picker">
+            <div class="quick-lot-picker-head">
+              <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                <label class="fiori-label" for="qmLotSearch" style="margin:0;">
+                  Stok / Blok / Plaka Seçimi <span class="req">*</span>
+                </label>
+                <span id="qmSelectedCount" class="fiori-status fiori-status--neutral">0 stok seçili</span>
+              </div>
+              <div id="qmBasisWrap" style="display:none; align-items:center; gap:0.35rem;">
+                <label class="fiori-label" for="qm_dagitim_bazi" style="margin:0; font-size:0.74rem;">Dağıtım:</label>
+                <select id="qm_dagitim_bazi" name="dagitim_bazi" class="fiori-select" style="width:auto; height:26px; font-size:0.76rem; padding:0 0.45rem;">
+                  <option value="auto" selected>Otomatik (Ağırlık / Alan)</option>
+                  <option value="agirlik">Ağırlık (kg/ton)</option>
+                  <option value="alan">Alan (m²)</option>
+                  <option value="esit">Eşit Paylaştır</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="quick-lot-picker-tools">
+              <input
+                id="qmLotSearch"
+                type="text"
+                class="fiori-input"
+                placeholder="Stok kodu (BUL901, MLS4591-01), taş cinsi veya depo ara..."
+                autocomplete="off"
+              >
+              <select id="qmLotKatFilter" class="fiori-select" style="max-width:125px; flex-shrink:0;">
+                <option value="">Tüm Türler</option>
+                <option value="BLOK">BLOK</option>
+                <option value="PLAKA">PLAKA</option>
+                <option value="EBATLI">EBATLI</option>
+              </select>
+              <button
+                type="button"
+                id="qmSelectFilteredBtn"
+                class="fiori-btn fiori-btn--sm"
+                style="height:33px; white-space:nowrap; flex-shrink:0;"
+                title="Filtrelenen görünür tüm stokları seç"
+              >Hepsini Seç</button>
+              <button
+                type="button"
+                id="qmClearLotsBtn"
+                class="fiori-btn fiori-btn--transparent fiori-btn--sm"
+                style="height:33px; white-space:nowrap; flex-shrink:0;"
+                title="Tüm seçili stokları temizle"
+                disabled
+              >Seçimleri Bırak</button>
+            </div>
+
+            <div id="qmSelectedChips" class="quick-lot-chips" style="display:none;"></div>
+
+            <div id="qmLotList" class="quick-lot-list" role="listbox" aria-multiselectable="true">
+              {% if quick_cost_lots %}
+                {% for ql in quick_cost_lots %}
+                  <label
+                    class="quick-lot-option"
+                    data-lot-kat="{{ ql.kategori }}"
+                    data-lot-search="{{ (ql.display_code ~ ' ' ~ ql.lot_no ~ ' ' ~ ql.cinsi ~ ' ' ~ ql.depo_adi ~ ' ' ~ ql.kategori)|lower }}"
+                  >
+                    <input
+                      type="checkbox"
+                      name="lot_ids"
+                      value="{{ ql.id }}"
+                      class="js-qm-lot-cb"
+                      data-code="{{ ql.display_code }}"
+                      data-kat="{{ ql.kategori }}"
+                      data-weight-kg="{{ ql.weight_kg }}"
+                      data-area-m2="{{ ql.area_m2 }}"
+                      data-qty="{{ ql.qty_num }}"
+                      data-qty-label="{{ ql.miktar_str }} {{ ql.birim }}"
+                    >
+                    <span class="quick-lot-main">
+                      <span class="code-cell">{{ ql.display_code }}</span>
+                      <span class="fiori-status fiori-status--neutral" style="font-size:10px; padding:1px 5px; min-height:17px;">{{ ql.kategori }}</span>
+                      <span class="quick-lot-desc">{{ ql.cinsi }} &bull; {{ ql.depo_adi }}</span>
+                    </span>
+                    <span class="quick-lot-meta">
+                      <strong>{{ ql.miktar_str }} {{ ql.birim }}</strong>
+                      {% if ql.weight_kg_str %}
+                        <span class="muted-cell">({{ ql.weight_kg_str }} kg)</span>
+                      {% endif %}
+                    </span>
+                  </label>
+                {% endfor %}
+              {% else %}
+                <div class="muted-cell" style="padding:0.75rem; text-align:center;">Maliyet işlenebilecek stok kaydı bulunamadı.</div>
+              {% endif %}
+              <div id="qmLotNoMatch" class="muted-cell" style="display:none; padding:0.75rem; text-align:center;">Aramaya uygun stok bulunamadı.</div>
+            </div>
+            <div id="qmLotError" class="fiori-help" style="display:none; color:var(--fiori-neg-text); font-weight:600; margin-top:0.25rem;">
+              Kaydetmeden önce en az bir stok / blok / plaka seçiniz.
+            </div>
+          </div>
+
+          <!-- Satır 1: Maliyet Tipi + Fatura No + İşlem Tarihi -->
+          <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.7rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="qm_tur">Maliyet Tipi <span class="req">*</span></label>
+              <select id="qm_tur" name="maliyet_turu" class="fiori-select" required>
+                {% for kod, lbl in maliyet_turleri %}
+                  <option value="{{ kod }}">{{ lbl }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="qm_belge">Fatura No</label>
+              <input id="qm_belge" name="belge_no" type="text" class="fiori-input fiori-input--code" placeholder="NKL-2026-001" maxlength="60">
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="qm_tarih">İşlem Tarihi <span class="req">*</span></label>
+              <input id="qm_tarih" name="islem_tarihi" type="date" class="fiori-input" value="{{ today_iso }}" required>
+            </div>
+          </div>
+
+          <!-- Satır 2: Tutar * + Döviz + KDV Oranı -->
+          <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.65rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="qm_tutar">Tutar <span class="req">*</span></label>
+              <input
+                id="qm_tutar"
+                name="tutar"
+                type="text"
+                inputmode="decimal"
+                class="fiori-input fiori-input--num"
+                placeholder="0,00"
+                required
+              >
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="qm_pb">Döviz <span class="req">*</span></label>
+              <select id="qm_pb" name="para_birimi" class="fiori-select" required>
+                {% for pb in para_birimleri %}
+                  <option value="{{ pb }}" {% if pb == 'TRY' %}selected{% endif %}>{{ pb }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="qm_kdv">KDV Oranı</label>
+              <select id="qm_kdv" name="kdv_orani" class="fiori-select">
+                {% if kdv_oranlari %}
+                  {% for ko in kdv_oranlari %}
+                    <option value="{{ ko.oran_str }}" {% if ko.oran == 0 %}selected{% endif %}>%{{ ko.oran_str }}</option>
+                  {% endfor %}
+                {% else %}
+                  <option value="0" selected>%0</option>
+                  <option value="10">%10</option>
+                  <option value="20">%20</option>
+                {% endif %}
+              </select>
+            </div>
+          </div>
+
+          <!-- Satır 3: Tedarikçi (cari) + Tutar KDV dahil -->
+          <div class="cost-modal-supplier-row" style="margin-top:0.65rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="qm_cari">Tedarikçi (cari)</label>
+              <select id="qm_cari" name="tedarikci_cari_id" class="fiori-select">
+                <option value="">— yok —</option>
+                {% for cari in maliyet_cariler %}
+                  <option value="{{ cari.id }}">{{ cari.unvan }} ({{ cari.cari_kodu }})</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="fiori-field cost-modal-checkbox-field" style="display:flex; gap:1rem; flex-wrap:wrap;">
+              <label class="fiori-switch-wrap" for="qm_kdv_dahil" style="height:33px;">
+                <input id="qm_kdv_dahil" name="kdv_dahil" type="checkbox" value="on">
+                <span class="fiori-label" style="margin:0; cursor:pointer;">Tutar KDV dahil</span>
+              </label>
+              <input type="hidden" name="kur_farkina_tabi_present" value="1">
+              <label class="fiori-switch-wrap" for="qm_kur_farkina_tabi" style="height:33px;">
+                <input id="qm_kur_farkina_tabi" name="kur_farkina_tabi" type="checkbox" value="1" checked>
+                <span class="fiori-label" style="margin:0; cursor:pointer;">Kur farkı hesaplamasına dahil et</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Koşullu USD Çevrim Kuru Satırı -->
+          <div id="qmKurRow" class="fiori-form-grid" style="margin-top:0.65rem;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="qm_kur">TCMB USD Çevrim Kuru</label>
+              <input
+                id="qm_kur"
+                name="kur_degeri"
+                type="text"
+                inputmode="decimal"
+                class="fiori-input fiori-input--num"
+                value="1,0000"
+              >
+            </div>
+            <div class="fiori-field" style="justify-content:flex-end;">
+              <span class="fiori-help" id="qmKurHelp" style="margin-bottom:0.35rem;">TRY için USD/TRY; EUR için EUR/USD TCMB kuru otomatik çekilir.</span>
+            </div>
+          </div>
+
+          <!-- Satır 4: Açıklama (opsiyonel not) -->
+          <div class="fiori-field" style="margin-top:0.65rem;">
+            <label class="fiori-label" for="qm_aciklama">Açıklama <span class="muted-cell" style="font-weight:400;">(opsiyonel not)</span></label>
+            <input
+              id="qm_aciklama"
+              name="aciklama"
+              type="text"
+              class="fiori-input"
+              placeholder="Örn: Ocak - fabrika tır nakliyesi, gümrük ardiye veya fason imalat notu"
+              maxlength="240"
+            >
+          </div>
+
+          <!-- Canlı Net Maliyet / Cari Tutarı & Çoklu Dağıtım Önizlemesi -->
+          <div class="cost-preview-strip" style="margin-top:0.75rem;">
+            <div class="cost-preview-item">
+              <span class="cost-preview-label">Stoğa Yansıyacak Net Maliyet:</span>
+              <strong id="qmNetPreview" class="cost-preview-val">0,00 TRY</strong>
+              <span id="qmUsdPreview" class="cost-preview-sub">(0,00 USD)</span>
+            </div>
+            <span class="cost-preview-sep" aria-hidden="true">|</span>
+            <div class="cost-preview-item">
+              <span class="cost-preview-label">Cariye İşlenecek KDV Dahil Tutar:</span>
+              <strong id="qmBrutPreview" class="cost-preview-val">0,00 TRY</strong>
+              <span id="qmCariPreviewNote" class="cost-preview-sub">(tedarikçi seçilmedi)</span>
+            </div>
+          </div>
+          <div id="qmAllocationPreview" class="quick-lot-alloc-preview" style="display:none;"></div>
+        </div>
+
+        <div class="fiori-modal-footer">
+          <button type="button" class="fiori-btn" id="btnCancelQuickCostModal">İptal</button>
+          <button type="submit" id="qmSubmitBtn" class="fiori-btn fiori-btn--emphasized">Maliyeti Kaydet</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}

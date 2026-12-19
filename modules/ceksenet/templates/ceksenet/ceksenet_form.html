@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% block title %}Yeni Çek / Senet — MermerERP{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <div class="fiori-breadcrumb">
+      <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+      <span class="sep">/</span>
+      <a href="{{ url_for('ceksenet.ceksenet_list') }}">Çek &amp; Senetler</a>
+      <span class="sep">/</span>
+      <span>Yeni Evrak</span>
+    </div>
+    <h1 class="fiori-page-title">Yeni Çek / Senet Girişi</h1>
+    <p class="fiori-page-subtitle">Alınan evrakta müşteriye ALACAK, verilen evrakta tedarikçiye BORÇ hareketi atomik olarak işlenir.</p>
+  </div>
+  <div class="fiori-actions">
+    <a class="fiori-btn" href="{{ url_for('ceksenet.kocanlar_list') }}">Çek Koçanları</a>
+  </div>
+</div>
+
+{% set is_cek = (form_data.evrak_turu or 'CEK') == 'CEK' %}
+{% set is_verilen = (form_data.yon or 'ALINAN') == 'VERILEN' %}
+
+<form method="post" action="{{ url_for('ceksenet.ceksenet_create') }}" class="fiori-compact">
+  <div class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Evrak Kimliği &amp; Cari Bilgileri</h2>
+    <div class="fiori-form-grid fiori-form-grid--3">
+      <div class="fiori-field">
+        <label class="fiori-label" for="cs_evrak_turu">Evrak Türü <span class="req">*</span></label>
+        <select id="cs_evrak_turu" name="evrak_turu" class="fiori-select" required>
+          {% for t in evrak_turleri %}
+            <option value="{{ t }}" {% if form_data.evrak_turu == t %}selected{% endif %}>{{ tur_etiketleri[t] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="cs_yon">Yön <span class="req">*</span></label>
+        <select id="cs_yon" name="yon" class="fiori-select" required>
+          {% for y in yonler %}
+            <option value="{{ y }}" {% if form_data.yon == y %}selected{% endif %}>
+              {{ 'Alınan (Müşteri Çeki/Senedi → Cari ALACAK)' if y == 'ALINAN' else 'Verilen (Kendi Çekimiz/Senedimiz → Cari BORÇ)' }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="cs_belge_no">Fiziksel Çek / Senet No <span class="req">*</span></label>
+        <input
+          id="cs_belge_no"
+          name="belge_no"
+          type="text"
+          class="fiori-input fiori-input--code"
+          maxlength="60"
+          value="{{ form_data.belge_no }}"
+          placeholder="ÖRN: 0003850"
+          {% if is_cek and is_verilen %}readonly style="background:var(--sap-bg-subtle, #f1f5f9);cursor:not-allowed;"{% endif %}
+          required
+        >
+        <span id="cs_belge_no_help" class="fiori-help" style="display:none;"></span>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label id="cs_cari_label" class="fiori-label" for="cs_kesideci_cari_id">
+          {% if is_verilen %}
+            Verilen Cari (Tedarikçi / Alacaklı) <span class="req">*</span>
+          {% else %}
+            Alınan Cari (Müşteri / Borçlu) <span class="req">*</span>
+          {% endif %}
+        </label>
+        <select id="cs_kesideci_cari_id" name="kesideci_cari_id" class="fiori-select" required>
+          <option value="">Cari hesap seçiniz...</option>
+          {% for c in cariler %}
+            <option value="{{ c.id }}" data-pb="{{ c.para_birimi }}" {% if form_data.kesideci_cari_id == (c.id|string) %}selected{% endif %}>
+              {{ c.cari_kodu }} — {{ c.unvan }} ({{ c.cari_tipi }} • {{ c.para_birimi }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">2. Tutar, Döviz, Vade &amp; Evrak Bilgileri</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="cs_duzenleme_tarihi">Düzenleme Tarihi <span class="req">*</span></label>
+        <input id="cs_duzenleme_tarihi" name="duzenleme_tarihi" type="date" class="fiori-input" value="{{ form_data.duzenleme_tarihi }}" required>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="cs_vade_tarihi">Vade Tarihi <span class="req">*</span></label>
+        <input id="cs_vade_tarihi" name="vade_tarihi" type="date" class="fiori-input" value="{{ form_data.vade_tarihi }}" required>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="cs_tutar">Tutar <span class="req">*</span></label>
+        <input id="cs_tutar" name="tutar" type="text" class="fiori-input fiori-input--num" inputmode="decimal" value="{{ form_data.tutar }}" placeholder="0,00" required>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="cs_para_birimi">Para Birimi <span class="req">*</span></label>
+        <select id="cs_para_birimi" name="para_birimi" class="fiori-select" required>
+          {% for pb in para_birimleri %}
+            <option value="{{ pb }}" {% if form_data.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
+          {% endfor %}
+        </select>
+        <span id="cs_pb_help" class="fiori-help" style="{% if not (is_cek and is_verilen) %}display:none;{% endif %}">Seçilen dövize göre yalnızca o dövizde aktif koçanı olan bankalar listelenir.</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="cs_uygulanan_kur">Kur (Opsiyonel — Boşsa TCMB)</label>
+        <input id="cs_uygulanan_kur" name="uygulanan_kur" type="text" class="fiori-input fiori-input--num" inputmode="decimal" value="{{ form_data.uygulanan_kur }}" placeholder="Otomatik TCMB">
+      </div>
+
+      <!-- Yalnızca ALINAN ÇEK seçiliyken görünür -->
+      <div id="cs_alinan_cek_bank_wrap" class="fiori-field" style="{% if not (is_cek and not is_verilen) %}display:none;{% endif %}">
+        <label class="fiori-label" for="cs_banka_adi">Çek Bankası <span class="req">*</span></label>
+        <input id="cs_banka_adi" name="banka_adi" type="text" class="fiori-input" maxlength="120" value="{{ form_data.banka_adi }}" placeholder="ÖRN: GARANTİ BBVA" {% if is_cek and not is_verilen %}required{% else %}disabled{% endif %}>
+      </div>
+
+      <div id="cs_alinan_cek_sube_wrap" class="fiori-field" style="{% if not (is_cek and not is_verilen) %}display:none;{% endif %}">
+        <label class="fiori-label" for="cs_sube_adi">Şube Adı</label>
+        <input id="cs_sube_adi" name="sube_adi" type="text" class="fiori-input" maxlength="120" value="{{ form_data.sube_adi }}" placeholder="ÖRN: DENİZLİ MERKEZ" {% if not (is_cek and not is_verilen) %}disabled{% endif %}>
+      </div>
+
+      <!-- Yalnızca VERİLEN ÇEK seçiliyken görünür: Kaskad (Döviz → Banka → Çek Koçanı) -->
+      <div id="cs_verilen_cek_bank_wrap" class="fiori-field" style="grid-column:span 2;{% if not (is_cek and is_verilen) %}display:none;{% endif %}">
+        <label class="fiori-label" for="cs_kasa_banka_hesap_id">Çekin Kesildiği Kendi Bankamız <span class="req">*</span></label>
+        <select
+          id="cs_kasa_banka_hesap_id"
+          name="kasa_banka_hesap_id"
+          class="fiori-select"
+          data-initial-banka="{{ form_data.kasa_banka_hesap_id or '' }}"
+          {% if is_cek and is_verilen %}required{% else %}disabled{% endif %}
+        >
+          <option value="">Banka seçiniz...</option>
+          {% for h in banka_hesaplari %}
+            <option value="{{ h.id }}" data-pb="{{ h.para_birimi }}" {% if form_data.kasa_banka_hesap_id == (h.id|string) %}selected{% endif %}>
+              {{ h.hesap_adi }} ({{ h.para_birimi }}){% if h.banka_adi %} — {{ h.banka_adi }}{% if h.sube_adi %} / {{ h.sube_adi }}{% endif %}{% endif %}
+            </option>
+          {% endfor %}
+        </select>
+        <span id="cs_banka_info" class="fiori-help">Yalnızca seçili dövizde boş yaprağı kalan aktif koçanlı bankalar listelenir.</span>
+      </div>
+
+      <div id="cs_verilen_cek_kocan_wrap" class="fiori-field" style="{% if not (is_cek and is_verilen) %}display:none;{% endif %}">
+        <label class="fiori-label" for="cs_kocan_id">Çek Koçanı Seç <span class="req">*</span></label>
+        <select id="cs_kocan_id" name="kocan_id" class="fiori-select" data-initial-kocan="{{ form_data.kocan_id or '' }}" {% if is_cek and is_verilen %}required{% else %}disabled{% endif %}>
+          <option value="">Önce banka seçiniz...</option>
+        </select>
+        <span id="cs_kocan_info" class="fiori-help">Koçan seçildiğinde sıradaki boş yaprak numarası otomatik ve salt okunur atanır.</span>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="cs_aciklama">Açıklama</label>
+        <input id="cs_aciklama" name="aciklama" type="text" class="fiori-input" maxlength="300" value="{{ form_data.aciklama }}" placeholder="Evrak ile ilgili not">
+      </div>
+    </div>
+  </div>
+
+  <div class="fiori-object-footer">
+    <a class="fiori-btn" href="{{ url_for('ceksenet.ceksenet_list') }}">İptal</a>
+    <button id="cs_submit_btn" type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Verilen Evrakı Kaydet' if is_verilen else 'Portföye Kaydet' }}
+    </button>
+  </div>
+</form>
+
+<script id="csBankaData" type="application/json">{{ banka_options|tojson }}</script>
+<script id="csKocanData" type="application/json">{{ kocan_options|tojson }}</script>
+{% endblock %}
+
+{% block extra_js %}
+  <script src="{{ url_for('ceksenet.static', filename='ceksenet/ceksenet.js') }}"></script>
+{% endblock %}

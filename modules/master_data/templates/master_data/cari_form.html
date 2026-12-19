@@ -1,0 +1,288 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Cari Kartı Düzenle' if is_edit else ('Yeni Müşteri Kartı' if sadece_musteri else 'Yeni Cari Kartı') }}{% endblock %}
+{% block current_app_label %}{{ 'Müşteri Kartları' if sadece_musteri else 'Cari Kartları' }}{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('master_data.cariler_list', sadece_musteri='1' if sadece_musteri else None) }}">{{ 'Müşteri Kartları' if sadece_musteri else 'Cari Kartları' }}</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ cari.cari_kodu if is_edit else ('Yeni Müşteri' if sadece_musteri else 'Yeni Kayıt') }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ cari.unvan if is_edit else ('Yeni Müşteri Kartı' if sadece_musteri else 'Yeni Cari Kartı') }}</h1>
+    <p class="fiori-page-subtitle">
+      {% if is_edit %}
+        Cari Kodu: <strong>{{ cari.cari_kodu }}</strong> &mdash; Bilgileri ve cari rollerini güncelleyebilirsiniz.
+      {% elif sadece_musteri %}
+        Pazarlama &amp; Satış ekranından yeni müşteri kartı açıyorsunuz; cari tipi otomatik <strong>MÜŞTERİ</strong> olarak kilitlidir.
+      {% else %}
+        Yeni cari kartı oluşturun; birden fazla rol (ör. ÜRETİCİ + TEDARİKÇİ) seçebilirsiniz.
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('master_data.cariler_list', sadece_musteri='1' if sadece_musteri else None) }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+<form method="post" novalidate>
+  {% if sadece_musteri %}
+    <input type="hidden" name="sadece_musteri" value="1">
+    <input type="hidden" name="cari_rolleri" value="MÜŞTERİ">
+  {% endif %}
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Temel Cari Bilgileri ve Roller</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="cari_kodu">Cari Kodu <span class="req">*</span></label>
+        <input
+          id="cari_kodu"
+          name="cari_kodu"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('cari_kodu', '') }}"
+          required
+          maxlength="32"
+        >
+        <span class="fiori-help">Benzersiz olmalıdır (ör. CRI-0001).</span>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="para_birimi">Varsayılan Para Birimi <span class="req">*</span></label>
+        <select id="para_birimi" name="para_birimi" class="fiori-select" required>
+          {% for pb in para_birimleri %}
+            <option value="{{ pb }}" {% if form_data.get('para_birimi', 'TRY') == pb %}selected{% endif %}>{{ pb }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <label class="fiori-label" for="unvan">Ünvan / Firma Adı <span class="req">*</span></label>
+        <input
+          id="unvan"
+          name="unvan"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('unvan', '') }}"
+          required
+          maxlength="200"
+          placeholder="ÖRN: EGE DOĞAL TAŞ SAN. VE TİC. A.Ş."
+        >
+      </div>
+
+      <div class="fiori-field fiori-field--full">
+        <span class="fiori-label">Cari Rolleri {{ '(MÜŞTERİ — Kilitli)' if sadece_musteri else '(Çoklu Seçim)' }} <span class="req">*</span></span>
+        <div class="fiori-checkbox-group">
+          {% for rol in cari_rolleri %}
+            <label class="fiori-check-chip" {% if sadece_musteri %}style="opacity:0.75; cursor:not-allowed;"{% endif %}>
+              <input
+                type="checkbox"
+                name="cari_rolleri"
+                value="{{ rol }}"
+                {% if sadece_musteri %}{% if rol == 'MÜŞTERİ' %}checked{% endif %} disabled readonly{% else %}{% if rol in selected_roles %}checked{% endif %}{% endif %}
+              >
+              <span>{{ rol }}</span>
+            </label>
+          {% endfor %}
+        </div>
+        <span class="fiori-help">
+          {% if sadece_musteri %}
+            Bu ekrandan yalnızca <strong>MÜŞTERİ</strong> rolünde cari açılabilir; tedarikçi veya üretici kaydı için Muhasebe &amp; Finans &rarr; Cari Kartları ekranını kullanınız.
+          {% else %}
+            Bir cari aynı anda birden fazla role sahip olabilir (ör. hem ÜRETİCİ hem TEDARİKÇİ).
+          {% endif %}
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Vergi, Lokasyon ve İletişim Bilgileri</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="vergi_dairesi">Vergi Dairesi</label>
+        <input
+          id="vergi_dairesi"
+          name="vergi_dairesi"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('vergi_dairesi', '') }}"
+          maxlength="120"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="vergi_no">Vergi No / TCKN</label>
+        <input
+          id="vergi_no"
+          name="vergi_no"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('vergi_no', '') }}"
+          maxlength="32"
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="ulke_kodu">Ülke <span class="req">*</span></label>
+        <div class="fiori-country-picker" style="display:flex; flex-direction:column; gap:0.35rem;">
+          <input
+            id="ulke_search"
+            type="search"
+            class="fiori-input"
+            data-no-uppercase="true"
+            placeholder="Ülke ara (ör. Türkiye, Almanya, USA, DE...)"
+            autocomplete="off"
+            aria-label="Ülke listesinde ara"
+            style="font-size:0.82rem; height:30px;"
+          >
+          <select id="ulke_kodu" name="ulke_kodu" class="fiori-select" required>
+            {% if not form_data.get('ulke_kodu') %}
+              <option value="">-- Ülke Seçiniz --</option>
+            {% endif %}
+            {% for u in ulkeler %}
+              <option
+                value="{{ u.iso_kod }}"
+                data-search="{{ (u.ad_tr ~ ' ' ~ u.ad_en ~ ' ' ~ u.iso_kod)|lower }}"
+                {% if form_data.get('ulke_kodu') == u.iso_kod %}selected{% endif %}
+              >{{ u.ad_tr }} ({{ u.iso_kod }})</option>
+            {% endfor %}
+          </select>
+          {% set cur_iso = form_data.get('ulke_kodu', 'TR') %}
+          <div id="ulke_doc_lang_badge" style="margin-top:2px;">
+            {% if cur_iso == 'TR' or not cur_iso %}
+              <span class="fiori-status fiori-status--neutral" data-doc-lang-badge="tr">Belgeler varsayılan Türkçe (TR) hazırlanır</span>
+            {% else %}
+              <span class="fiori-status fiori-status--info" data-doc-lang-badge="en">Belgeler &amp; Ekstreler otomatik İngilizce (EN) hazırlanır</span>
+            {% endif %}
+          </div>
+          {% if legacy_unmatched_ulke %}
+            <span class="fiori-help" style="color:#9a6700;">
+              Eski serbest metin ülke değeri: <strong>{{ legacy_unmatched_ulke }}</strong> — lütfen BM ülke listesinden eşleştiriniz.
+            </span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="sehir">Şehir</label>
+        <input
+          id="sehir"
+          name="sehir"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('sehir', '') }}"
+          maxlength="80"
+          placeholder="ÖRN: DENİZLİ, AFYON, İZMİR..."
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="telefon">Telefon</label>
+        <input
+          id="telefon"
+          name="telefon"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('telefon', '') }}"
+          maxlength="40"
+          placeholder="+90 258 ..."
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="eposta">E-posta</label>
+        <input
+          id="eposta"
+          name="eposta"
+          type="email"
+          data-no-uppercase="true"
+          class="fiori-input"
+          value="{{ form_data.get('eposta', '') }}"
+          maxlength="160"
+          placeholder="info@firma.com"
+        >
+      </div>
+    </div>
+  </section>
+
+  <!-- Sade Kayıt Durumu Bölümü (Geçmiş hareket bütünlüğü için silme koruması) -->
+  <section class="fiori-card fiori-object-section fiori-subtle-section">
+    <div class="fiori-field">
+      <label class="fiori-switch-wrap">
+        <input
+          type="checkbox"
+          name="aktif"
+          {% if form_data.get('aktif') in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}
+        >
+        <span><strong>Aktif Cari</strong> &mdash; Geçmiş finans/stok hareket bütünlüğü için kayıtlar silinmez, gerektiğinde pasife alınır.</span>
+      </label>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('master_data.cariler_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Değişiklikleri Kaydet' if is_edit else 'Cari Kartını Kaydet' }}
+    </button>
+  </div>
+</form>
+<script>
+(function () {
+  var selectEl = document.getElementById("ulke_kodu");
+  var searchEl = document.getElementById("ulke_search");
+  var badgeWrap = document.getElementById("ulke_doc_lang_badge");
+  if (!selectEl) return;
+
+  var allOptions = Array.prototype.slice.call(selectEl.options).map(function (opt) {
+    return {
+      value: opt.value,
+      text: opt.text,
+      search: (opt.getAttribute("data-search") || opt.text || "").toLocaleLowerCase("tr-TR")
+    };
+  });
+
+  function updateDocLangBadge() {
+    if (!badgeWrap) return;
+    var iso = (selectEl.value || "").toUpperCase();
+    if (!iso || iso === "TR") {
+      badgeWrap.innerHTML = '<span class="fiori-status fiori-status--neutral" data-doc-lang-badge="tr">Belgeler varsay\u0131lan T\u00fcrk\u00e7e (TR) haz\u0131rlan\u0131r</span>';
+    } else {
+      badgeWrap.innerHTML = '<span class="fiori-status fiori-status--info" data-doc-lang-badge="en">Belgeler &amp; Ekstreler otomatik \u0130ngilizce (EN) haz\u0131rlan\u0131r</span>';
+    }
+  }
+
+  selectEl.addEventListener("change", updateDocLangBadge);
+
+  if (searchEl) {
+    searchEl.addEventListener("input", function () {
+      var q = (searchEl.value || "").trim().toLocaleLowerCase("tr-TR");
+      var currentVal = selectEl.value;
+      selectEl.innerHTML = "";
+      var matched = allOptions.filter(function (o) {
+        return !q || o.value === "" || o.search.indexOf(q) !== -1;
+      });
+      matched.forEach(function (o) {
+        var opt = document.createElement("option");
+        opt.value = o.value;
+        opt.text = o.text;
+        opt.setAttribute("data-search", o.search);
+        if (o.value === currentVal) opt.selected = true;
+        selectEl.appendChild(opt);
+      });
+      if (q && selectEl.options.length > 0 && selectEl.value !== currentVal) {
+        selectEl.selectedIndex = 0;
+        updateDocLangBadge();
+      }
+    });
+  }
+})();
+</script>
+{% endblock %}

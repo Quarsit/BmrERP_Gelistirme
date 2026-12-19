@@ -1,0 +1,113 @@
+{% extends 'base.html' %}
+
+{% block title %}Kullanıcı & Yetki Yönetimi{% endblock %}
+{% block current_app_label %}Kullanıcı & Yetki Yönetimi{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('auth.kullanicilar_list') }}">Sistem Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Kullanıcı & Yetki Yönetimi</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Kullanıcı &amp; Yetki Yönetimi</h1>
+    <p class="fiori-page-subtitle">Kullanıcı hesaplarını, firma erişimlerini ve modül bazlı okuma/yazma yetki matrislerini yönetin.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('auth.firmalar_list') }}" class="fiori-btn">Firma Tanımları</a>
+    <a href="{{ url_for('auth.kullanici_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Kullanıcı</a>
+  </div>
+</div>
+
+{% set has_active_filters = filters.q or filters.durum %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('auth.kullanicilar_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Kullanıcı adı, ad soyad, e-posta...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        <option value="aktif" {% if filters.durum == 'aktif' %}selected{% endif %}>Aktif</option>
+        <option value="pasif" {% if filters.durum == 'pasif' %}selected{% endif %}>Pasif</option>
+      </select>
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('auth.kullanicilar_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Kullanıcılar <span class="fiori-count-badge">{{ kullanicilar|length }}</span></h2>
+  </div>
+  {% if kullanicilar %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table">
+        <thead>
+          <tr>
+            <th>Kullanıcı Adı</th>
+            <th>Ad Soyad</th>
+            <th>Birim</th>
+            <th>E-posta</th>
+            <th>Yetki / Firma Atamaları</th>
+            <th>Son Giriş</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in kullanicilar %}
+            <tr>
+              <td class="code-cell">{{ u.kullanici_adi }}</td>
+              <td class="primary-cell">{{ u.ad_soyad }}</td>
+              <td>
+                <span class="fiori-status fiori-status--neutral">{{ u.birim_etiketi }}</span>
+              </td>
+              <td class="muted-cell">{{ u.eposta or '-' }}</td>
+              <td>
+                <div class="fiori-badge-list">
+                  {% if u.sistem_yoneticisi %}
+                    <span class="fiori-status fiori-status--critical">SİSTEM YÖNETİCİSİ (TÜM FİRMALAR)</span>
+                  {% endif %}
+                  {% for y in u.firma_yetkileri %}
+                    <span class="fiori-status fiori-status--info">{{ y.firma.kod }}: {{ y.rol_adi }}</span>
+                  {% endfor %}
+                  {% if not u.sistem_yoneticisi and not u.firma_yetkileri %}
+                    <span class="muted-cell">Firma atanmadı</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td class="muted-cell">{{ u.son_giris.strftime('%d.%m.%Y %H:%M') if u.son_giris else '-' }}</td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if u.aktif else 'fiori-status--negative' }}">
+                  {{ 'Aktif' if u.aktif else 'Pasif' }}
+                </span>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('auth.kullanici_edit', user_id=u.id) }}" class="fiori-btn fiori-btn--sm">Düzenle &amp; Yetkiler</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kullanıcı bulunamadı</p>
+      <a href="{{ url_for('auth.kullanici_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Kullanıcı Ekle</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

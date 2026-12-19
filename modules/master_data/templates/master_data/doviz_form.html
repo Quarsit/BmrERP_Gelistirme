@@ -1,0 +1,114 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ 'Döviz Kuru Düzenle' if is_edit else 'Yeni Döviz Kuru' }}{% endblock %}
+{% block current_app_label %}Döviz Kurları{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('master_data.doviz_list') }}">Döviz Kurları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ kur.tarih|tr_date if is_edit else 'Yeni Giriş' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ (kur.tarih|tr_date ~ ' Döviz Kurları') if is_edit else 'Yeni Günlük Döviz Kuru' }}</h1>
+    <p class="fiori-page-subtitle">Kurları virgül veya nokta kullanarak 4 ondalık hassasiyetle girebilirsiniz (ör. 38,4520).</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('master_data.doviz_list') }}" class="fiori-btn">&larr; Listeye Dön</a>
+  </div>
+</div>
+
+<form method="post" novalidate>
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">Kur Tarihi</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="tarih">Tarih <span class="req">*</span></label>
+        <input
+          id="tarih"
+          name="tarih"
+          type="date"
+          class="fiori-input"
+          value="{{ form_data.get('tarih', '') }}"
+          required
+        >
+        <span class="fiori-help">Her tarih için yalnızca tek bir kur kaydı tanımlanabilir.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">USD ve EUR Kur Değerleri (TRY Karşılığı)</h2>
+    <div class="fiori-form-grid">
+      <div class="fiori-field">
+        <label class="fiori-label" for="usd_alis">USD Alış <span class="req">*</span></label>
+        <input
+          id="usd_alis"
+          name="usd_alis"
+          type="text"
+          inputmode="decimal"
+          class="fiori-input fiori-input--num"
+          value="{{ form_data.get('usd_alis', '') if form_data.get('usd_alis', '') is string else form_data.get('usd_alis')|tr_input(4) }}"
+          placeholder="0,0000"
+          required
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="usd_satis">USD Satış <span class="req">*</span></label>
+        <input
+          id="usd_satis"
+          name="usd_satis"
+          type="text"
+          inputmode="decimal"
+          class="fiori-input fiori-input--num"
+          value="{{ form_data.get('usd_satis', '') if form_data.get('usd_satis', '') is string else form_data.get('usd_satis')|tr_input(4) }}"
+          placeholder="0,0000"
+          required
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="eur_alis">EUR Alış <span class="req">*</span></label>
+        <input
+          id="eur_alis"
+          name="eur_alis"
+          type="text"
+          inputmode="decimal"
+          class="fiori-input fiori-input--num"
+          value="{{ form_data.get('eur_alis', '') if form_data.get('eur_alis', '') is string else form_data.get('eur_alis')|tr_input(4) }}"
+          placeholder="0,0000"
+          required
+        >
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="eur_satis">EUR Satış <span class="req">*</span></label>
+        <input
+          id="eur_satis"
+          name="eur_satis"
+          type="text"
+          inputmode="decimal"
+          class="fiori-input fiori-input--num"
+          value="{{ form_data.get('eur_satis', '') if form_data.get('eur_satis', '') is string else form_data.get('eur_satis')|tr_input(4) }}"
+          placeholder="0,0000"
+          required
+        >
+      </div>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('master_data.doviz_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">
+      {{ 'Kur Kaydını Güncelle' if is_edit else 'Döviz Kurunu Kaydet' }}
+    </button>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,159 @@
+{% extends 'base.html' %}
+
+{% block title %}Stok Hareketleri & Transfer{% endblock %}
+{% block current_app_label %}Stok Hareketleri & Transfer{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('stok.lotlar_list') }}">Stok &amp; Depo Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Stok Hareketleri</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Stok Hareket Geçmişi</h1>
+    <p class="fiori-page-subtitle">Giriş, çıkış, depolar arası transfer, fason gönderim ve sayım düzeltme kayıtları.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a
+      href="{{ url_for('stok.hareketler_export', format='excel', q=filters.q or None, hareket_tipi=filters.hareket_tipi or None, depo_id=filters.depo_id or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+      title="Aktif filtrelerle Excel (.xlsx) indir"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('stok.hareketler_export', format='pdf', q=filters.q or None, hareket_tipi=filters.hareket_tipi or None, depo_id=filters.depo_id or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+      title="Aktif filtrelerle PDF (.pdf) indir"
+    >PDF İndir</a>
+    <a href="{{ url_for('stok.lotlar_list') }}" class="fiori-btn">Stok Lotları</a>
+    {% if can_write('stok') %}
+      <a href="{{ url_for('stok.hareket_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Hareket / Transfer</a>
+    {% endif %}
+  </div>
+</div>
+
+{% set has_active_filters = filters.q or filters.hareket_tipi or filters.depo_id or filters.baslangic or filters.bitis %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('stok.hareketler_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Sevkiyat/ref no, lot no, ürün, açıklama...">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_tip">Hareket Tipi</label>
+      <select id="f_tip" name="hareket_tipi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for tip in hareket_tipleri %}
+          <option value="{{ tip }}" {% if filters.hareket_tipi == tip %}selected{% endif %}>{{ tip }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_depo">Depo</label>
+      <select id="f_depo" name="depo_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for d in depolar %}
+          <option value="{{ d.id }}" {% if filters.depo_id == (d.id|string) %}selected{% endif %}>{{ d.depo_kodu }} - {{ d.depo_adi }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bas">Başlangıç</label>
+      <input id="f_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bit">Bitiş</label>
+      <input id="f_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('stok.hareketler_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Hareketler <span class="fiori-count-badge">{{ hareketler|length }}</span>
+    </h2>
+  </div>
+
+  {% if hareketler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Tarih</th>
+            <th>Sevkiyat / Ref No</th>
+            <th>Hareket Tipi</th>
+            <th>Stok Kodu</th>
+            <th>Ürün</th>
+            <th>Kaynak Depo</th>
+            <th>Hedef Depo</th>
+            <th class="num">Miktar</th>
+            <th class="num">Birim Fiyat</th>
+            <th class="num">Tutar</th>
+            <th>Açıklama</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for h in hareketler %}
+            <tr>
+              <td class="primary-cell" style="white-space: nowrap;">{{ h.tarih|tr_date }}</td>
+              <td class="code-cell">
+                {% if h.belge_no %}
+                  <span class="fiori-status fiori-status--info">{{ h.belge_no }}</span>
+                {% else %}
+                  <span class="muted-cell">-</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if h.hareket_tipi in ['Giriş / Satınalma', 'Üretim Girişi'] %}
+                  <span class="fiori-status fiori-status--positive">{{ h.hareket_tipi }}</span>
+                {% elif h.hareket_tipi == 'Çıkış / Sevkiyat' %}
+                  <span class="fiori-status fiori-status--negative">{{ h.hareket_tipi }}</span>
+                {% elif h.hareket_tipi == 'Fasona Gönderim' %}
+                  <span class="fiori-status fiori-status--critical">{{ h.hareket_tipi }}</span>
+                {% else %}
+                  <span class="fiori-status fiori-status--info">{{ h.hareket_tipi }}</span>
+                {% endif %}
+              </td>
+              <td class="code-cell">{{ h.lot.display_code }}</td>
+              <td>
+                <div class="primary-cell">{{ h.urun.urun_adi }}</div>
+                <div class="cell-sub cell-sub--code">{{ h.urun.urun_kodu }}</div>
+              </td>
+              <td class="muted-cell">{{ (h.kaynak_depo.depo_kodu ~ ' - ' ~ h.kaynak_depo.depo_adi) if h.kaynak_depo else '-' }}</td>
+              <td class="muted-cell">{{ (h.hedef_depo.depo_kodu ~ ' - ' ~ h.hedef_depo.depo_adi) if h.hedef_depo else '-' }}</td>
+              <td class="num primary-cell">{{ h.miktar|tr_num(3) }} <span class="muted-cell">{{ h.urun.birim }}</span></td>
+              <td class="num">{{ h.birim_fiyat|tr_money(h.lot.para_birimi) }}</td>
+              <td class="num">{{ h.toplam_tutar|tr_money(h.lot.para_birimi) }}</td>
+              <td class="muted-cell">{{ h.aciklama or '-' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Stok hareketi bulunamadı</p>
+      <p class="fiori-empty-desc">Seçili kriterlere uyan bir stok hareketi yok veya henüz hareket kaydedilmedi.</p>
+      {% if can_write('stok') %}
+        <a href="{{ url_for('stok.hareket_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Hareket / Transfer</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

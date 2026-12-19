@@ -1,0 +1,230 @@
+{% extends 'base.html' %}
+
+{% block title %}Sipariş & Proforma{% endblock %}
+{% block current_app_label %}Sipariş & Proforma{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('siparis.siparisler_list') }}">Satış &amp; İhracat</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Sipariş &amp; Proforma</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Sipariş &amp; Proforma Yönetimi</h1>
+    <p class="fiori-page-subtitle">İhracat proformaları, kesin siparişler, TCMB kur değerlemesi ve stok lot rezervasyon takibi.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a
+      href="{{ url_for('siparis.siparisler_export', format='excel', q=q or None, belge_tipi=selected_belge_tipi or None, durum=selected_durum or None, cari_id=selected_cari_id or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+      title="Aktif filtrelerle Excel (.xlsx) indir"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('siparis.siparisler_export', format='pdf', q=q or None, belge_tipi=selected_belge_tipi or None, durum=selected_durum or None, cari_id=selected_cari_id or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+      title="Aktif filtrelerle PDF (.pdf) indir"
+    >PDF İndir</a>
+    {% if can_write('siparis') %}
+      <a href="{{ url_for('siparis.siparis_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Proforma / Sipariş</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Üst KPI Özet Şeridi -->
+<section class="fiori-kpi-strip" aria-label="Sipariş Özet Göstergeleri">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Toplam Açık Sipariş Tutarı</span>
+    {% if kpi.acik_tutar_by_pb %}
+      {% for pb, tutar in kpi.acik_tutar_by_pb.items() %}
+        <span class="fiori-kpi-value" style="font-size: 1.05rem;">{{ tutar|tr_money(pb) }}</span>
+      {% endfor %}
+    {% else %}
+      <span class="fiori-kpi-value">0,00 USD</span>
+    {% endif %}
+    <span class="fiori-kpi-sub">TL Karşılığı: {{ kpi.acik_tl_toplam|tr_money('TRY') }}</span>
+  </div>
+
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Bekleyen Proformalar</span>
+    <span class="fiori-kpi-value">{{ kpi.bekleyen_proforma }}</span>
+    <span class="fiori-kpi-sub">Kesinleşmemiş aktif proforma</span>
+  </div>
+
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Üretimdeki Siparişler</span>
+    <span class="fiori-kpi-value">{{ kpi.uretimde_sayisi }}</span>
+    <span class="fiori-kpi-sub">Aktif üretim aşamasında</span>
+  </div>
+
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Açık Belge / Toplam</span>
+    <span class="fiori-kpi-value">{{ kpi.acik_siparis_sayisi }}</span>
+    <span class="fiori-kpi-sub">Toplam {{ kpi.toplam_kayit }} kayıt (seçili firma)</span>
+  </div>
+</section>
+
+<!-- Fiori Filter Bar -->
+{% set has_active_filters = q or selected_belge_tipi or selected_durum or selected_cari_id %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('siparis.siparisler_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input
+        id="f_q"
+        name="q"
+        type="text"
+        class="fiori-input"
+        value="{{ q }}"
+        placeholder="Belge no, müşteri, liman..."
+      >
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_belge_tipi">Belge Tipi</label>
+      <select id="f_belge_tipi" name="belge_tipi" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for bt in belge_tipleri %}
+          <option value="{{ bt }}" {% if selected_belge_tipi == bt %}selected{% endif %}>{{ bt }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_durum">Durum</label>
+      <select id="f_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for dr in siparis_durumlari %}
+          <option value="{{ dr }}" {% if selected_durum == dr %}selected{% endif %}>{{ dr }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_cari">Müşteri</label>
+      <select id="f_cari" name="cari_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for c in musteriler %}
+          <option value="{{ c.id }}" {% if selected_cari_id == c.id %}selected{% endif %}>
+            {{ c.cari_kodu }} - {{ c.unvan }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('siparis.siparisler_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Fiori List Report Table -->
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">
+      Proforma &amp; Sipariş Listesi
+      <span class="fiori-count-badge">{{ siparisler|length }}</span>
+    </h2>
+  </div>
+
+  {% if siparisler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Belge No</th>
+            <th>Tip</th>
+            <th>Müşteri</th>
+            <th>Tarih / Sevk</th>
+            <th>Teslim / Liman</th>
+            <th class="num">Kalem</th>
+            <th class="num">TCMB Kuru</th>
+            <th class="num">Genel Toplam</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlemler</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in siparisler %}
+            <tr>
+              <td class="code-cell">
+                <a href="{{ url_for('siparis.siparis_detail', siparis_id=item.id) }}" style="color: var(--fiori-brand); text-decoration: none; font-weight: 700;">
+                  {{ item.siparis_no }}
+                </a>
+              </td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--info' if item.belge_tipi == 'PROFORMA' else 'fiori-status--positive' }}">
+                  {{ item.belge_tipi }}
+                </span>
+              </td>
+              <td>
+                <div class="primary-cell">{{ item.cari.unvan if item.cari else '-' }}</div>
+                {% if item.cari %}
+                  <div class="cell-sub cell-sub--code">{{ item.cari.cari_kodu }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <div class="primary-cell" style="font-weight:500;">{{ item.siparis_tarihi|tr_date }}</div>
+                {% if item.tahmini_sevk_tarihi %}
+                  <div class="cell-sub">Sevk: {{ item.tahmini_sevk_tarihi|tr_date }}</div>
+                {% endif %}
+              </td>
+              <td class="muted-cell">
+                <div>{{ item.teslim_sekli or '-' }}</div>
+                {% if item.yukleme_limani or item.varis_limani %}
+                  <div class="cell-sub">{{ item.yukleme_limani or '?' }} &rarr; {{ item.varis_limani or '?' }}</div>
+                {% endif %}
+              </td>
+              <td class="num">{{ item.kalemler|length }}</td>
+              <td class="num">{{ item.tcmb_kuru|tr_rate }}</td>
+              <td class="num">
+                <div class="primary-cell">{{ item.cari_borc_tutari|tr_money(item.para_birimi) }}</div>
+                {% if item.para_birimi != 'TRY' %}
+                  <div class="cell-sub">{{ item.tl_karsiligi|tr_money('TRY') }}</div>
+                {% endif %}
+                <div class="cell-sub">{{ item.satis_turu_etiketi }}</div>
+              </td>
+              <td>
+                {% set badge_cls = {
+                  'TASLAK': 'fiori-status--neutral',
+                  'ONAYLANDI': 'fiori-status--positive',
+                  'ÜRETİMDE': 'fiori-status--info',
+                  'SEVKİYATA HAZIR': 'fiori-status--warning',
+                  'SEVK EDİLDİ': 'fiori-status--positive',
+                  'REVİZE EDİLDİ': 'fiori-status--neutral',
+                  'İPTAL': 'fiori-status--negative'
+                }.get(item.durum, 'fiori-status--neutral') %}
+                <span class="fiori-status {{ badge_cls }}">{{ item.durum }}</span>
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('siparis.siparis_detail', siparis_id=item.id) }}" class="fiori-btn fiori-btn--sm">Detay</a>
+                <a href="{{ url_for('siparis.siparis_print', siparis_id=item.id, lang='en') }}" target="_blank" class="fiori-btn fiori-btn--sm" title="İhracat Proforma Yazdır">Yazdır</a>
+                {% if can_write('siparis') and item.durum not in ('İPTAL', 'REVİZE EDİLDİ') %}
+                  <a href="{{ url_for('siparis.siparis_edit', siparis_id=item.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Henüz sipariş veya proforma kaydı yok</p>
+      <p class="fiori-empty-desc">
+        İhracat proforması veya kesin sipariş oluşturarak blok/plaka/ebatlı kalemlerini ve stok lot rezervasyonlarını takip edebilirsiniz.
+      </p>
+      {% if can_write('siparis') %}
+        <a href="{{ url_for('siparis.siparis_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Proforma / Sipariş</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

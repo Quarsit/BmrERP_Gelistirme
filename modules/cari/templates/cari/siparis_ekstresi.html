@@ -1,0 +1,329 @@
+{% extends 'base.html' %}
+{% set is_en = (doc_lang == 'en') %}
+
+{% block title %}Sipariş Ekstresi — {{ cari.unvan }}{% endblock %}
+{% block current_app_label %}Sipariş Bazlı Cari Ekstre{% endblock %}
+
+{% block extra_head %}
+<style>
+  .print-only-header,
+  .print-only-footer { display: none; }
+  @media print {
+    @page { size: A4 portrait; margin: 12mm; }
+    .no-print,
+    .fiori-shellbar,
+    .fiori-breadcrumb,
+    .fiori-context-subnav,
+    .fiori-page-actions,
+    .fiori-filterbar,
+    .fiori-page-header,
+    .fiori-toolbar,
+    .fiori-flash-stack { display: none !important; }
+    body, .fiori-main, .fiori-container {
+      background: #fff !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      max-width: 100% !important;
+    }
+    .fiori-card {
+      box-shadow: none !important;
+      border: 1px solid #cbd5e1 !important;
+      break-inside: avoid;
+    }
+    .print-only-header {
+      display: flex !important;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 2px solid #0b3c5d;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+      font-size: 11px;
+    }
+    .print-only-footer {
+      display: block !important;
+      margin-top: 14px;
+      padding-top: 8px;
+      border-top: 1px solid #cbd5e1;
+      font-size: 10px;
+      color: #475569;
+    }
+    tr, .fiori-kpi-card { break-inside: avoid; page-break-inside: avoid; }
+    table { font-size: 10px !important; }
+  }
+</style>
+{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb no-print" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('master_data.cariler_list') }}">Cari Kartları</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('cari.cari_detail', cari_id=cari.id) }}">{{ cari.cari_kodu }}</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Sipariş Ekstresi</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<!-- Baskı Anteti (Yalnızca @media print — Seçili Belge Dilinde: TR / EN) -->
+<div class="print-only-header">
+  <div>
+    <div style="font-size:15px; font-weight:800; color:#0b3c5d;">{{ active_firma.unvan if active_firma else 'MERMER ERP' }}</div>
+    {% if active_firma and active_firma.adres %}
+      <div style="color:#475569; margin-top:2px;">{{ active_firma.adres }}</div>
+    {% endif %}
+    {% if active_firma and (active_firma.vergi_dairesi or active_firma.vergi_no) %}
+      <div style="color:#475569;">
+        {{ 'Tax Office / Tax ID' if is_en else 'Vergi Dairesi / No' }}:
+        {{ active_firma.vergi_dairesi or '-' }} / {{ active_firma.vergi_no or '-' }}
+      </div>
+    {% endif %}
+  </div>
+  <div style="text-align:right;">
+    <div style="font-size:14px; font-weight:800; color:#0b3c5d;">{{ 'ORDER STATEMENT' if is_en else 'SİPARİŞ EKSTRESİ' }}</div>
+    <div><strong>{{ 'Account' if is_en else 'Cari' }}:</strong> {{ cari.cari_kodu }} &mdash; {{ cari.unvan }}</div>
+    {% if selected_order %}
+      <div><strong>{{ 'Order No' if is_en else 'Sipariş No' }}:</strong> {{ selected_order.siparis_no }}</div>
+    {% endif %}
+    <div><strong>{{ 'Date' if is_en else 'Tarih' }}:</strong> {{ today|doc_date(doc_lang) }}</div>
+  </div>
+</div>
+
+<!-- ERP Ekran Üst Başlığı (Her Zaman %100 Türkçe) -->
+<div class="fiori-page-header no-print">
+  <div>
+    <h1 class="fiori-page-title">Sipariş Ekstresi &mdash; {{ cari.unvan }}</h1>
+    <p class="fiori-page-subtitle">
+      <strong class="code-cell">{{ cari.cari_kodu }}</strong> &bull;
+      {% if selected_order %}
+        Seçili Sipariş: <strong>{{ selected_order.siparis_no }}</strong> ({{ selected_order.belge_tipi }} &bull; {{ selected_order.durum }})
+      {% else %}
+        Tüm Proforma ve Kesin Siparişler ({{ orders|length }} belge)
+      {% endif %}
+    </p>
+  </div>
+  <div class="fiori-page-actions no-print" style="flex-wrap:wrap; align-items:center;">
+    <div class="doc-lang-control" role="group" aria-label="Belge Dili">
+      <span class="doc-lang-label">Belge Dili:</span>
+      <div class="doc-lang-toggle">
+        <a
+          href="{{ url_for('cari.cari_siparis_ekstresi', cari_id=cari.id, lang='tr', siparis_id=selected_siparis_id or None) }}"
+          class="doc-lang-btn {{ 'doc-lang-btn--active' if not is_en else 'doc-lang-btn--inactive' }}"
+          aria-current="{{ 'true' if not is_en else 'false' }}"
+        >TR</a>
+        <a
+          href="{{ url_for('cari.cari_siparis_ekstresi', cari_id=cari.id, lang='en', siparis_id=selected_siparis_id or None) }}"
+          class="doc-lang-btn {{ 'doc-lang-btn--active' if is_en else 'doc-lang-btn--inactive' }}"
+          aria-current="{{ 'true' if is_en else 'false' }}"
+        >EN</a>
+      </div>
+    </div>
+    <button type="button" onclick="window.print()" class="fiori-btn">Yazdır / PDF</button>
+    <a
+      href="{{ url_for('cari.cari_siparis_ekstresi_export', cari_id=cari.id, format='excel', lang=doc_lang, siparis_id=selected_siparis_id or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('cari.cari_siparis_ekstresi_export', cari_id=cari.id, format='pdf', lang=doc_lang, siparis_id=selected_siparis_id or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+    >PDF İndir</a>
+    <a href="{{ url_for('cari.cari_ekstre', cari_id=cari.id, lang=doc_lang) }}" class="fiori-btn">Genel Cari Ekstre</a>
+    <a href="{{ url_for('cari.cari_detail', cari_id=cari.id) }}" class="fiori-btn">&larr; Cari Kartı</a>
+  </div>
+</div>
+
+{% macro dir_text(yon) -%}
+  {%- if is_en -%}
+    {{ 'DEBIT' if yon == 'BORÇLU' else ('CREDIT' if yon == 'ALACAKLI' else 'BALANCED') }}
+  {%- else -%}
+    {{ yon }}
+  {%- endif -%}
+{%- endmacro %}
+
+<!-- Sipariş Seçim Çubuğu (Her Zaman %100 Türkçe) -->
+<section class="fiori-card fiori-filterbar no-print">
+  <form method="get" action="{{ url_for('cari.cari_siparis_ekstresi', cari_id=cari.id) }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <input type="hidden" name="lang" value="{{ doc_lang }}">
+    <div class="fiori-field" style="grid-column:span 2;">
+      <label class="fiori-label" for="f_siparis_id">Sipariş / Proforma Seçiniz</label>
+      <select id="f_siparis_id" name="siparis_id" class="fiori-select">
+        <option value="">— Tüm Siparişler ({{ orders|length }}) —</option>
+        {% for o in orders %}
+          <option value="{{ o.id }}" {% if selected_siparis_id == (o.id|string) %}selected{% endif %}>
+            {{ o.siparis_no }} ({{ o.belge_tipi }} · {{ o.durum }}) — {{ o.orijinal_tutar|tr_money(o.para_birimi) }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if selected_siparis_id %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('cari.cari_siparis_ekstresi', cari_id=cari.id, lang=doc_lang) }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Tüm Siparişleri Göster</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Özet KPI Kartları (Döviz Bazlı) -->
+{% for k in kpi_cards %}
+  <section class="fiori-kpi-strip" aria-label="Sipariş Ekstresi Özet ({{ k.para_birimi }})">
+    <div class="fiori-kpi-card">
+      <span class="fiori-kpi-label">{{ 'Order Amount' if is_en else 'Sipariş Tutarı' }} ({{ k.para_birimi }})</span>
+      <span class="fiori-kpi-value">{{ k.siparis_tutari|doc_money(k.para_birimi, doc_lang) }}</span>
+      <span class="fiori-kpi-sub no-print">
+        {% if selected_order and selected_order.is_cancelled %}
+          İptal Edilen Sipariş (Orijinal: {{ selected_order.orijinal_tutar|tr_money(k.para_birimi) }})
+        {% else %}
+          Etkin sipariş net toplamı
+        {% endif %}
+      </span>
+    </div>
+    <div class="fiori-kpi-card">
+      <span class="fiori-kpi-label">{{ 'Total Advances / Payments' if is_en else 'Toplam Alınan Avans / Tahsilat' }}</span>
+      <span class="fiori-kpi-value" style="color:var(--fiori-pos-text);">{{ k.alinan_avans_tahsilat|doc_money(k.para_birimi, doc_lang) }}</span>
+      <span class="fiori-kpi-sub no-print">Avanslar, kaydırmalar &amp; tahsilatlar neti</span>
+    </div>
+    <div class="fiori-kpi-card">
+      <span class="fiori-kpi-label">{{ 'Invoiced Amount' if is_en else 'Faturalanan Tutar' }}</span>
+      <span class="fiori-kpi-value" style="color:var(--fiori-brand);">{{ k.faturalanan_tutar|doc_money(k.para_birimi, doc_lang) }}</span>
+      <span class="fiori-kpi-sub no-print">Siparişe bağlı kesilen faturalar</span>
+    </div>
+    <div class="fiori-kpi-card">
+      <span class="fiori-kpi-label">{{ 'Remaining Order Balance' if is_en else 'Sipariş Kalan Bakiye' }}</span>
+      <span class="fiori-kpi-value" style="color:{{ 'var(--fiori-neg-text)' if k.kalan_bakiye > 0 else ('var(--fiori-pos-text)' if k.kalan_bakiye < 0 else 'var(--fiori-text)') }};">
+        {{ k.kalan_bakiye|doc_money(k.para_birimi, doc_lang) }}
+      </span>
+      <span class="fiori-kpi-sub no-print">
+        {% if k.kalan_bakiye > 0 %}
+          Tahsil edilecek kalan tutar
+        {% elif k.kalan_bakiye < 0 %}
+          Fazla avans / başka siparişe kaydırılabilir
+        {% else %}
+          Bakiyesiz / Kapalı
+        {% endif %}
+      </span>
+    </div>
+  </section>
+{% endfor %}
+
+<!-- Tüm Siparişler Modunda Sipariş Özet Tablosu -->
+{% if not selected_order and orders %}
+  <section class="fiori-card" style="margin-bottom:1rem;">
+    <div class="fiori-toolbar no-print">
+      <h2 class="fiori-toolbar-title">
+        Carinin Siparişleri &amp; Durum Özeti
+        <span class="fiori-count-badge">{{ orders|length }}</span>
+      </h2>
+    </div>
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>{{ 'Date' if is_en else 'Tarih' }}</th>
+            <th>{{ 'Order No' if is_en else 'Sipariş No' }}</th>
+            <th>{{ 'Type / Status' if is_en else 'Tür / Durum' }}</th>
+            <th class="num">{{ 'Order Amount' if is_en else 'Sipariş Tutarı' }}</th>
+            <th class="num">{{ 'Advances / Paid' if is_en else 'Alınan Avans / Tahsilat' }}</th>
+            <th class="num">{{ 'Invoiced' if is_en else 'Faturalanan' }}</th>
+            <th class="num">{{ 'Remaining Balance' if is_en else 'Kalan Bakiye' }}</th>
+            <th class="actions-col no-print">Ekstre</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for o in orders %}
+            <tr {% if o.is_cancelled %}style="opacity:0.72;"{% endif %}>
+              <td style="white-space:nowrap;">{{ o.siparis_tarihi|doc_date(doc_lang) }}</td>
+              <td class="code-cell">
+                <a href="{{ url_for('siparis.siparis_detail', siparis_id=o.id) }}" style="color:var(--fiori-brand-hover);">{{ o.siparis_no }}</a>
+              </td>
+              <td>
+                <span class="fiori-status fiori-status--neutral">{{ o.belge_tipi }}</span>
+                <span class="fiori-status {{ 'fiori-status--negative' if o.is_cancelled else ('fiori-status--positive' if o.durum in ('ONAYLANDI', 'TAMAMLANDI', 'SEVK EDİLDİ') else 'fiori-status--info') }}" style="margin-left:3px;">{{ o.durum }}</span>
+              </td>
+              <td class="num">{{ o.siparis_tutari|doc_money(o.para_birimi, doc_lang) }}</td>
+              <td class="num" style="color:var(--fiori-pos-text); font-weight:600;">{{ o.alinan_avans_tahsilat|doc_money(o.para_birimi, doc_lang) }}</td>
+              <td class="num">{{ o.faturalanan_tutar|doc_money(o.para_birimi, doc_lang) }}</td>
+              <td class="num" style="font-weight:700; color:{{ 'var(--fiori-neg-text)' if o.kalan_bakiye > 0 else ('var(--fiori-pos-text)' if o.kalan_bakiye < 0 else 'var(--fiori-text)') }};">
+                {{ o.kalan_bakiye|doc_money(o.para_birimi, doc_lang) }}
+              </td>
+              <td class="actions-col no-print">
+                <a href="{{ url_for('cari.cari_siparis_ekstresi', cari_id=cari.id, siparis_id=o.id, lang=doc_lang) }}" class="fiori-btn fiori-btn--sm">Detay ({{ o.hareket_sayisi }})</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+
+<!-- Kronolojik Sipariş Hareketleri & Yürüyen Bakiye Tablosu -->
+<section class="fiori-card">
+  <div class="fiori-toolbar no-print">
+    <h2 class="fiori-toolbar-title">
+      Kronolojik Sipariş Hareketleri
+      <span class="fiori-count-badge">{{ entries|length }}</span>
+    </h2>
+  </div>
+
+  {% if entries %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>{{ 'Date' if is_en else 'Tarih' }}</th>
+            <th>{{ 'Order No' if is_en else 'Sipariş No' }}</th>
+            <th>{{ 'Document No' if is_en else 'Belge No' }}</th>
+            <th>{{ 'Type' if is_en else 'İşlem Türü' }}</th>
+            <th>{{ 'Description' if is_en else 'Açıklama' }}</th>
+            <th class="num">{{ 'Debit' if is_en else 'Borç' }}</th>
+            <th class="num">{{ 'Credit' if is_en else 'Alacak' }}</th>
+            <th class="num">{{ 'Balance' if is_en else 'Yürüyen Bakiye' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in entries %}
+            {% set h = item.hareket %}
+            <tr>
+              <td style="white-space:nowrap;">{{ h.tarih|doc_date(doc_lang) }}</td>
+              <td class="code-cell" style="white-space:nowrap;">
+                <a href="{{ url_for('siparis.siparis_detail', siparis_id=item.siparis_id) }}" style="color:var(--fiori-brand-hover);">{{ item.siparis_no }}</a>
+              </td>
+              <td class="code-cell" style="white-space:nowrap;">{{ h.belge_no or '-' }}</td>
+              <td style="white-space:nowrap;">
+                <span class="fiori-status {{ 'fiori-status--info' if item.alt_tipi in ('AVANS_KAYDIRMA_CIKIS', 'AVANS_KAYDIRMA_GIRIS') else ('fiori-status--negative' if item.borc > 0 else 'fiori-status--positive') }}">
+                  {{ item.tip_etiketi }}
+                </span>
+              </td>
+              <td class="primary-cell" style="font-weight:500;">{{ h.aciklama }}</td>
+              <td class="num" style="color:var(--fiori-neg-text); font-weight:600;">
+                {{ item.borc|doc_money(item.para_birimi, doc_lang) if item.borc > 0 else '-' }}
+              </td>
+              <td class="num" style="color:var(--fiori-pos-text); font-weight:600;">
+                {{ item.alacak|doc_money(item.para_birimi, doc_lang) if item.alacak > 0 else '-' }}
+              </td>
+              <td class="num" style="white-space:nowrap;">
+                <strong>{{ item.yuruyen_mutlak|doc_money(item.para_birimi, doc_lang) }}</strong>
+                <span class="cell-sub">{{ dir_text(item.yuruyen_yon) }}</span>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Seçili siparişe bağlı cari hareket bulunamadı</p>
+      <p class="fiori-empty-desc">Cari kartından "+ Hareket Ekle" ile bu siparişe avans tahsilatı, tahsilat veya sipariş avans aktarımı işleyebilirsiniz.</p>
+    </div>
+  {% endif %}
+</section>
+
+<div class="print-only-footer">
+  {% if is_en %}
+    Order Statement generated for reconciliation purposes.
+  {% else %}
+    Sipariş Ekstresi mutabakat amaçlı hazırlanmıştır.
+  {% endif %}
+</div>
+{% endblock %}

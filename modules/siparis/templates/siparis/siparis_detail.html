@@ -1,0 +1,460 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ siparis.siparis_no }}{% endblock %}
+{% block current_app_label %}Sipariş & Proforma{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('siparis.siparisler_list') }}">Sipariş &amp; Proforma</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ siparis.siparis_no }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">
+      {{ siparis.siparis_no }}
+      <span class="fiori-status {{ 'fiori-status--info' if siparis.belge_tipi == 'PROFORMA' else 'fiori-status--positive' }}" style="font-size:0.8rem; vertical-align:middle; margin-left:0.4rem;">
+        {{ siparis.belge_tipi }}
+      </span>
+      {% set badge_cls = {
+        'TASLAK': 'fiori-status--neutral',
+        'ONAYLANDI': 'fiori-status--positive',
+        'ÜRETİMDE': 'fiori-status--info',
+        'SEVKİYATA HAZIR': 'fiori-status--warning',
+        'KISMİ SEVK': 'fiori-status--info',
+        'SEVK EDİLDİ': 'fiori-status--positive',
+        'TAMAMLANDI': 'fiori-status--positive',
+        'REVİZE EDİLDİ': 'fiori-status--neutral',
+        'İPTAL': 'fiori-status--negative'
+      }.get(siparis.durum, 'fiori-status--neutral') %}
+      <span class="fiori-status {{ badge_cls }}" style="font-size:0.8rem; vertical-align:middle; margin-left:0.25rem;">
+        {{ siparis.durum }}
+      </span>
+      <span class="fiori-status fiori-status--info" style="font-size:0.75rem; vertical-align:middle; margin-left:0.25rem;">
+        {{ siparis.satis_turu_etiketi }}
+      </span>
+    </h1>
+    <p class="fiori-page-subtitle">
+      {{ siparis.cari.unvan if siparis.cari else '-' }} &bull;
+      Belge Tarihi: {{ siparis.siparis_tarihi|tr_date }} &bull;
+      Oluşturan: {{ siparis.olusturan_kullanici.ad_soyad if siparis.olusturan_kullanici else '-' }}
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    {% if can_write('siparis') and siparis.belge_tipi == 'PROFORMA' and siparis.durum not in ('İPTAL', 'REVİZE EDİLDİ') %}
+      <form method="post" action="{{ url_for('siparis.siparis_kesinlestir', siparis_id=siparis.id) }}" style="display:inline;">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Kesin Siparişe Dönüştür</button>
+      </form>
+    {% endif %}
+    {% if can_write('sevkiyat') and siparis.belge_tipi == 'KESİN SİPARİŞ' and siparis.durum in ('ONAYLANDI', 'ÜRETİMDE', 'SEVKİYATA HAZIR', 'KISMİ SEVK') %}
+      <a href="{{ url_for('sevkiyat.sevkiyat_create', siparis_id=siparis.id) }}" class="fiori-btn fiori-btn--emphasized">+ Sevkiyat / Konteyner Oluştur</a>
+    {% endif %}
+    {% if can_write('siparis') and siparis.durum not in ('İPTAL', 'REVİZE EDİLDİ', 'SEVK EDİLDİ') %}
+      <button type="button" id="btnOpenRevizyonModal" class="fiori-btn">Revizyon Oluştur</button>
+      <button
+        type="button"
+        id="btnOpenIptalModal"
+        class="fiori-btn"
+        style="color: var(--fiori-neg-text); border-color: var(--fiori-neg-border);"
+      >Proformayı / Siparişi İptal Et</button>
+    {% endif %}
+    {% set _sip_mail = build_doc_email_template('proforma', cari=siparis.cari, doc_no=siparis.siparis_no, firma_unvan=active_firma.unvan if active_firma else 'MermerERP') %}
+    <button
+      type="button"
+      class="fiori-btn js-open-doc-email-modal"
+      data-endpoint="{{ url_for('eposta.api_send_proforma_email', siparis_id=siparis.id) }}"
+      data-default-to="{{ siparis.cari.eposta if siparis.cari and siparis.cari.eposta else '' }}"
+      data-default-lang="{{ _sip_mail.lang }}"
+      data-default-subject="{{ _sip_mail.subject }}"
+      data-default-body="{{ _sip_mail.body }}"
+      data-attachment-label="{{ _sip_mail.attachment_label }}"
+    >E-Posta Gönder</button>
+    <a href="{{ url_for('siparis.siparis_print', siparis_id=siparis.id, lang='tr') }}" target="_blank" class="fiori-btn">Yazdır (TR)</a>
+    <a href="{{ url_for('siparis.siparis_print', siparis_id=siparis.id, lang='en') }}" target="_blank" class="fiori-btn">Print Proforma (EN)</a>
+    <a href="{{ url_for('siparis.siparis_packing_list', siparis_id=siparis.id, lang='tr') }}" target="_blank" class="fiori-btn">Packing List (TR)</a>
+    <a href="{{ url_for('siparis.siparis_packing_list', siparis_id=siparis.id, lang='en') }}" target="_blank" class="fiori-btn">Packing List (EN)</a>
+    <a href="{{ url_for('siparis.siparis_print', siparis_id=siparis.id, lang='en', paket=1) }}" target="_blank" class="fiori-btn">Proforma + Packing List (EN)</a>
+    {% if can_write('siparis') and siparis.durum not in ('İPTAL', 'REVİZE EDİLDİ') %}
+      <a href="{{ url_for('siparis.siparis_edit', siparis_id=siparis.id) }}" class="fiori-btn">Düzenle</a>
+    {% endif %}
+    <a href="{{ url_for('siparis.siparisler_list') }}" class="fiori-btn">&larr; Liste</a>
+  </div>
+</div>
+
+{% if siparis.durum_aciklamasi %}
+  {% if siparis.durum == 'İPTAL' %}
+    <div class="fiori-message-strip fiori-message-strip--negative" role="alert" style="margin-bottom:0.85rem;">
+      <div><strong>İPTAL GEREKÇESİ:</strong> {{ siparis.durum_aciklamasi }}</div>
+    </div>
+  {% elif siparis.durum == 'REVİZE EDİLDİ' %}
+    <div class="fiori-message-strip fiori-message-strip--critical" role="status" style="margin-bottom:0.85rem;">
+      <div><strong>REVİZE EDİLMİŞ ESKİ SÜRÜM:</strong> {{ siparis.durum_aciklamasi }}</div>
+    </div>
+  {% else %}
+    <div class="fiori-message-strip fiori-message-strip--information" role="status" style="margin-bottom:0.85rem;">
+      <div><strong>REVİZYON BİLGİSİ:</strong> {{ siparis.durum_aciklamasi }}</div>
+    </div>
+  {% endif %}
+{% endif %}
+
+{% if revisions and revisions|length > 1 %}
+  <section class="fiori-card fiori-filterbar" style="margin-bottom:0.85rem; padding:0.55rem 0.9rem;">
+    <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+      <strong style="font-size:0.82rem; color:var(--fiori-text-muted);">Revizyon Zinciri:</strong>
+      {% for rev in revisions %}
+        <a
+          href="{{ url_for('siparis.siparis_detail', siparis_id=rev.id) }}"
+          class="fiori-btn fiori-btn--sm {{ 'fiori-btn--emphasized' if rev.id == siparis.id else '' }}"
+        >
+          {{ rev.siparis_no }} ({{ rev.durum }})
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+
+<!-- Hızlı Durum Güncelleme Çubuğu -->
+{% if can_write('siparis') and siparis.durum not in ('İPTAL', 'REVİZE EDİLDİ') %}
+  <section class="fiori-card fiori-filterbar" style="margin-bottom:1rem;">
+    <form method="post" action="{{ url_for('siparis.siparis_durum_guncelle', siparis_id=siparis.id) }}" style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+      <label class="fiori-label" for="quick_durum" style="margin:0;">Hızlı Durum Güncelle:</label>
+      <select id="quick_durum" name="durum" class="fiori-select" style="max-width:240px;">
+        {% for dr in siparis_durumlari %}
+          <option value="{{ dr }}" {% if siparis.durum == dr %}selected{% endif %}>{{ dr }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="fiori-btn fiori-btn--sm">Durumu Uygula</button>
+      <span class="fiori-help" style="margin:0;">
+        ONAYLANDI / ÜRETİMDE / SEVKİYATA HAZIR durumunda bağlı stok lotları <strong>Rezerve</strong> yapılır; İPTAL veya TASLAK durumunda <strong>Stokta</strong> konumuna döner.
+      </span>
+    </form>
+  </section>
+{% endif %}
+
+<!-- Üst Bilgi Kartları -->
+<div class="fiori-form-grid" style="margin-bottom:1rem;">
+  <section class="fiori-card fiori-object-section" style="margin-bottom:0;">
+    <h2 class="fiori-section-heading">Müşteri &amp; Belge Bilgileri</h2>
+    <table class="fiori-table">
+      <tbody>
+        <tr><th style="width:40%;">Müşteri</th><td><strong>{{ siparis.cari.unvan }}</strong> ({{ siparis.cari.cari_kodu }})</td></tr>
+        <tr><th>Ülke / Şehir</th><td>{{ siparis.cari.ulke or '-' }}{% if siparis.cari.sehir %} / {{ siparis.cari.sehir }}{% endif %}</td></tr>
+        <tr><th>Vergi Dairesi / No</th><td>{{ siparis.cari.vergi_dairesi or '-' }} / {{ siparis.cari.vergi_no or '-' }}</td></tr>
+        <tr><th>Sipariş Tarihi</th><td>{{ siparis.siparis_tarihi|tr_date }}</td></tr>
+        <tr><th>Tahmini Sevk</th><td>{{ siparis.tahmini_sevk_tarihi|tr_date if siparis.tahmini_sevk_tarihi else '-' }}</td></tr>
+        <tr><th>Geçerlilik Tarihi</th><td>{{ siparis.gecerlilik_tarihi|tr_date if siparis.gecerlilik_tarihi else '-' }}</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="fiori-card fiori-object-section" style="margin-bottom:0;">
+    <h2 class="fiori-section-heading">İhracat, Ödeme &amp; Kur Şartları</h2>
+    <table class="fiori-table">
+      <tbody>
+        <tr><th style="width:40%;">Satış Türü / Vergi</th><td><strong>{{ siparis.satis_turu_etiketi }}</strong>{% if siparis.kdv_orani > 0 %} &bull; KDV %{{ siparis.kdv_orani|tr_num(0) }}{% endif %}{% if siparis.tevkifat_orani %} (Tevkifat: {{ siparis.tevkifat_orani }}){% endif %}</td></tr>
+        <tr><th style="width:40%;">Teslim Şekli</th><td><strong>{{ siparis.teslim_sekli or '-' }}</strong></td></tr>
+        <tr><th>Ödeme Şekli</th><td>{{ siparis.odeme_sekli or '-' }}</td></tr>
+        <tr><th>Yükleme Limanı</th><td>{{ siparis.yukleme_limani or '-' }}</td></tr>
+        <tr><th>Varış Limanı</th><td>{{ siparis.varis_limani or '-' }}</td></tr>
+        <tr><th>Para Birimi / TCMB Kuru</th><td><span class="currency-badge">{{ siparis.para_birimi }}</span> &bull; {{ siparis.tcmb_kuru|tr_rate }}</td></tr>
+        <tr><th>Kasa / Konteyner Notu</th><td>{{ siparis.kasa_konteyner_notu or '-' }}</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<!-- Sipariş Kalemleri -->
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Sipariş Kalemleri <span class="fiori-count-badge">{{ siparis.kalemler|length }}</span></h2>
+  </div>
+  <div class="fiori-table-wrap">
+    <table class="fiori-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Kategori</th>
+          <th>Taş Cinsi / Yüzey</th>
+          <th>Ölçüler (cm)</th>
+          <th class="num">Adet / Kasa</th>
+          <th class="num">Miktar</th>
+          <th>Birim</th>
+          <th class="num">Birim Fiyat</th>
+          <th class="num">Satır Toplamı</th>
+          <th>Bağlı Stok Lotu</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for k in siparis.kalemler %}
+          <tr>
+            <td class="code-cell">{{ k.sira_no }}</td>
+            <td><span class="fiori-status fiori-status--neutral">{{ k.kategori }}</span></td>
+            <td class="primary-cell">
+              {{ k.tas_cinsi.ad if k.tas_cinsi else '-' }}
+              {% if k.yuzey_islemi %}
+                <div class="muted-cell" style="font-size:0.78rem;">{{ k.yuzey_islemi.ad }}</div>
+              {% endif %}
+            </td>
+            <td class="muted-cell">
+              {% if k.boy_cm or k.yukseklik_cm or k.kalinlik_genislik_cm %}
+                {{ k.boy_cm|tr_num(2) if k.boy_cm else '-' }} &times;
+                {{ k.yukseklik_cm|tr_num(2) if k.yukseklik_cm else '-' }} &times;
+                {{ k.kalinlik_genislik_cm|tr_num(2) if k.kalinlik_genislik_cm else '-' }}
+              {% else %}
+                -
+              {% endif %}
+            </td>
+            <td class="num">
+              {% if k.kategori == 'EBATLI' and k.kasa_adedi %}
+                {{ k.kasa_adedi }} kasa &times; {{ k.kasa_ici_adet }} ad.
+              {% elif k.adet %}
+                {{ k.adet }} ad.
+              {% else %}
+                -
+              {% endif %}
+            </td>
+            <td class="num">{{ k.miktar|tr_num(3) }}</td>
+            <td>{{ k.birim }}</td>
+            <td class="num">{{ k.birim_fiyat|tr_money(siparis.para_birimi) }}</td>
+            <td class="num"><strong>{{ k.satir_toplam|tr_money(siparis.para_birimi) }}</strong></td>
+            <td>
+              {% if k.plakalar %}
+                <div>
+                  <span class="fiori-status fiori-status--warning">{{ k.plakalar|length }} Tekil Plaka</span>
+                </div>
+                <div class="muted-cell" style="font-size:0.74rem; margin-top:2px;">
+                  {% for p in k.plakalar[:6] %}
+                    {% set pinfo = lot_map.get(p.stok_lot_id) %}
+                    {{ (pinfo.display_code or pinfo.lot_no) if pinfo else ('#' ~ p.stok_lot_id) }} [B{{ p.bundle_no }}]{% if not loop.last %}, {% endif %}
+                  {% endfor %}
+                  {% if k.plakalar|length > 6 %}
+                    +{{ k.plakalar|length - 6 }} plaka
+                  {% endif %}
+                </div>
+              {% elif k.rezerve_lot_id and k.rezerve_lot_id in lot_map %}
+                {% set linfo = lot_map[k.rezerve_lot_id] %}
+                <span class="code-cell">{{ linfo.display_code or linfo.lot_no }}</span>
+                <span class="fiori-status {{ 'fiori-status--warning' if linfo.durum == 'Rezerve' else 'fiori-status--positive' }}">
+                  {{ linfo.durum }}
+                </span>
+              {% else %}
+                <span class="muted-cell">-</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="8" class="num"><strong>Ara Toplam</strong></td>
+          <td class="num"><strong>{{ siparis.ara_toplam|tr_money(siparis.para_birimi) }}</strong></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td colspan="8" class="num">Ek Masraf (Navlun / Sigorta / Paketleme)</td>
+          <td class="num">{{ siparis.ek_masraf_tutari|tr_money(siparis.para_birimi) }}</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td colspan="8" class="num"><strong>KDV Matrahı</strong></td>
+          <td class="num"><strong>{{ siparis.kdv_matrahi|tr_money(siparis.para_birimi) }}</strong></td>
+          <td class="muted-cell" style="font-size:0.78rem;">{{ siparis.satis_turu_etiketi }}</td>
+        </tr>
+        {% if siparis.satis_turu == 'YURT_ICI_KDVLI' %}
+          <tr>
+            <td colspan="8" class="num">Hesaplanan KDV (%{{ siparis.kdv_orani|tr_num(0) }})</td>
+            <td class="num">{{ siparis.hesaplanan_kdv|tr_money(siparis.para_birimi) }}</td>
+            <td></td>
+          </tr>
+        {% elif siparis.satis_turu == 'IHRAC_KAYITLI' %}
+          <tr>
+            <td colspan="8" class="num" style="color: var(--fiori-crit-text);">
+              İhraç Kayıtlı Tecil Edilecek KDV (%{{ siparis.kdv_orani|tr_num(0) }} — Tahsil Edilmez)
+            </td>
+            <td class="num" style="color: var(--fiori-crit-text);">{{ siparis.hesaplanan_kdv|tr_money(siparis.para_birimi) }}</td>
+            <td class="muted-cell" style="font-size:0.76rem;">Cariye Yansımaz</td>
+          </tr>
+        {% elif siparis.satis_turu == 'TEVKIFATLI' %}
+          <tr>
+            <td colspan="8" class="num">Hesaplanan KDV (%{{ siparis.kdv_orani|tr_num(0) }})</td>
+            <td class="num">{{ siparis.hesaplanan_kdv|tr_money(siparis.para_birimi) }}</td>
+            <td></td>
+          </tr>
+          <tr>
+            <td colspan="8" class="num">Tevkif Edilen KDV ({{ siparis.tevkifat_orani }} — Alıcı Beyanı)</td>
+            <td class="num">-{{ siparis.tevkif_edilen_kdv|tr_money(siparis.para_birimi) }}</td>
+            <td></td>
+          </tr>
+          <tr>
+            <td colspan="8" class="num">Cariye Yansıyan Net KDV</td>
+            <td class="num">{{ siparis.cariye_yansiyan_kdv|tr_money(siparis.para_birimi) }}</td>
+            <td></td>
+          </tr>
+        {% else %}
+          <tr>
+            <td colspan="8" class="num">KDV (%0 — İstisna / Muaf)</td>
+            <td class="num">{{ siparis.hesaplanan_kdv|tr_money(siparis.para_birimi) }}</td>
+            <td></td>
+          </tr>
+        {% endif %}
+        {% if reklamasyon_indirim_satirlari %}
+          {% for dr in reklamasyon_indirim_satirlari %}
+            <tr style="background:#fff5f5; color:#b42318;">
+              <td colspan="8" class="num" style="font-weight:600;">
+                <a href="{{ url_for('reklamasyon.reklamasyon_detail', reklamasyon_id=dr.reklamasyon_id) }}" style="color:#b42318; text-decoration:underline;">
+                  {{ dr.label }}
+                </a>
+              </td>
+              <td class="num" style="font-weight:700;">-{{ dr.tutar|tr_money(siparis.para_birimi) }}</td>
+              <td></td>
+            </tr>
+          {% endfor %}
+        {% endif %}
+        <tr>
+          <td colspan="8" class="num"><strong>Belge Genel Toplamı</strong></td>
+          <td class="num"><strong>{{ siparis.genel_toplam|tr_money(siparis.para_birimi) }}</strong></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td colspan="8" class="num" style="font-size:1rem;"><strong>CARİ HESABA YANSIYACAK NET TUTAR</strong></td>
+          <td class="num" style="font-size:1rem; color:var(--fiori-brand);">
+            <strong>{{ siparis.cari_borc_tutari|tr_money(siparis.para_birimi) }}</strong>
+          </td>
+          <td class="muted-cell" style="font-size:0.8rem;">
+            {% if siparis.para_birimi != 'TRY' %}
+              &approx; {{ siparis.tl_karsiligi|tr_money('TRY') }}
+            {% endif %}
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  {% if siparis.satis_turu == 'IHRAC_KAYITLI' %}
+    <div style="padding: 0.85rem 1.25rem; border-top: 1px solid var(--fiori-border); background: #fff8e6; color: #8c5200; font-weight: 600;">
+      3065 Sayılı KDV Kanunu 11/1-c Maddesi Gereğince İhraç Kayıtlı Satış &mdash; KDV Tahsil Edilmemiştir.
+    </div>
+  {% endif %}
+
+  {% if siparis.genel_notlar %}
+    <div style="padding: 1rem 1.25rem; border-top: 1px solid var(--fiori-border); background: var(--fiori-surface-subtle);">
+      <strong>Genel Notlar:</strong> {{ siparis.genel_notlar }}
+    </div>
+  {% endif %}
+</section>
+
+{% if can_write('siparis') and siparis.durum not in ('İPTAL', 'REVİZE EDİLDİ', 'SEVK EDİLDİ') %}
+  <!-- Revizyon Oluştur Modalı -->
+  <div
+    id="revizyonModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="revizyonModalTitle"
+    style="display:none; position:fixed; inset:0; z-index:1200; background:rgba(29,45,62,0.52); align-items:center; justify-content:center; padding:1rem;"
+  >
+    <div class="fiori-card" style="width:min(540px, 95vw); margin:0; padding:1.1rem 1.25rem;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem;">
+        <h2 id="revizyonModalTitle" style="margin:0; font-size:1.02rem;">Revizyon Oluştur ({{ siparis.siparis_no }})</h2>
+        <button type="button" class="fiori-btn fiori-btn--sm js-close-action-modal">&times;</button>
+      </div>
+      <p class="fiori-help" style="margin:0 0 0.75rem 0;">
+        Mevcut belge <strong>REVİZE EDİLDİ</strong> durumuna çekilir, bağlı plaka/lot rezervasyonları yeni
+        <strong>-Rev.{{ (revisions|length) if revisions else 1 }}</strong> taslağına devredilir ve düzenleme ekranı açılır.
+      </p>
+      <form method="post" action="{{ url_for('siparis.siparis_revizyon', siparis_id=siparis.id) }}">
+        <div class="fiori-field">
+          <label class="fiori-label" for="revizyon_gerekce">Revizyon Nedeni <span class="req">*</span></label>
+          <textarea
+            id="revizyon_gerekce"
+            name="gerekce"
+            class="fiori-textarea"
+            rows="3"
+            required
+            placeholder="ÖRN: MÜŞTERİ FİYAT VE MİKTAR GÜNCELLEMESİ TALEP ETTİ"
+          ></textarea>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.85rem;">
+          <button type="button" class="fiori-btn js-close-action-modal">Vazgeç</button>
+          <button type="submit" class="fiori-btn fiori-btn--emphasized">Revizyonu Oluştur ve Düzenle</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Gerekçeli İptal Modalı -->
+  <div
+    id="iptalModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="iptalModalTitle"
+    style="display:none; position:fixed; inset:0; z-index:1200; background:rgba(29,45,62,0.52); align-items:center; justify-content:center; padding:1rem;"
+  >
+    <div class="fiori-card" style="width:min(540px, 95vw); margin:0; padding:1.1rem 1.25rem;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem;">
+        <h2 id="iptalModalTitle" style="margin:0; font-size:1.02rem; color:var(--fiori-neg-text);">Belgeyi İptal Et ({{ siparis.siparis_no }})</h2>
+        <button type="button" class="fiori-btn fiori-btn--sm js-close-action-modal">&times;</button>
+      </div>
+      <p class="fiori-help" style="margin:0 0 0.75rem 0;">
+        Belge <strong>İPTAL</strong> durumuna alınır, iptal gerekçesi kalıcı olarak kaydedilir ve bağlı tüm
+        stok/plaka rezervasyonları otomatik olarak <strong>Stokta</strong> konumuna iade edilir.
+      </p>
+      <form method="post" action="{{ url_for('siparis.siparis_iptal', siparis_id=siparis.id) }}">
+        <div class="fiori-field">
+          <label class="fiori-label" for="iptal_gerekce">İptal Nedeni <span class="req">*</span></label>
+          <textarea
+            id="iptal_gerekce"
+            name="gerekce"
+            class="fiori-textarea"
+            rows="3"
+            required
+            placeholder="ÖRN: MÜŞTERİ TEKLİFİ REDDETTİ / RAKİP FİYAT"
+          ></textarea>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.85rem;">
+          <button type="button" class="fiori-btn js-close-action-modal">Vazgeç</button>
+          <button
+            type="submit"
+            class="fiori-btn"
+            style="background:var(--fiori-neg-text); color:#fff; border-color:var(--fiori-neg-text);"
+          >İptali Onayla</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const revModal = document.getElementById("revizyonModal");
+      const iptalModal = document.getElementById("iptalModal");
+      const btnRev = document.getElementById("btnOpenRevizyonModal");
+      const btnIptal = document.getElementById("btnOpenIptalModal");
+      if (btnRev && revModal) {
+        btnRev.addEventListener("click", () => {
+          revModal.style.display = "flex";
+          const ta = document.getElementById("revizyon_gerekce");
+          if (ta) ta.focus();
+        });
+      }
+      if (btnIptal && iptalModal) {
+        btnIptal.addEventListener("click", () => {
+          iptalModal.style.display = "flex";
+          const ta = document.getElementById("iptal_gerekce");
+          if (ta) ta.focus();
+        });
+      }
+      document.querySelectorAll(".js-close-action-modal").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (revModal) revModal.style.display = "none";
+          if (iptalModal) iptalModal.style.display = "none";
+        });
+      });
+    })();
+  </script>
+{% endif %}
+{% include 'partials/_doc_email_modal.html' %}
+{% endblock %}

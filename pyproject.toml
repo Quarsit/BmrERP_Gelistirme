@@ -1,0 +1,18 @@
+[tool.ruff]
+target-version = "py314"
+line-length = 110
+exclude = [".venv", "__pycache__", ".git", ".pytest_cache"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+    "E501",  # Uzun Türkçe hata/etiket metinleri için esneklik
+]
+
+[tool.ruff.lint.per-file-ignores]
+"core/database.py" = ["E402"]  # Windows libpq runtime hazırlığı import öncesi çalışır
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-v"

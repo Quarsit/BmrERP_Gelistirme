@@ -1,0 +1,171 @@
+{% extends 'base.html' %}
+
+{% set is_edit = fatura is not none %}
+{% block title %}{{ 'Gelen Fatura Düzenle' if is_edit else 'Yeni Gelen Fatura' }}{% endblock %}
+{% block current_app_label %}Gelen Faturalar{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('gelen_fatura.gelen_faturalar_list') }}">Gelen Faturalar</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>{{ fatura.fatura_no if is_edit else 'Yeni Gelen Fatura' }}</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">{{ 'Gelen Fatura Düzenle: ' ~ fatura.fatura_no if is_edit else 'Yeni Gelen Fatura (Alış / Gider)' }}</h1>
+    <p class="fiori-page-subtitle">Fatura taslak olarak kaydedilir; onaylandığında tedarikçi carisine otomatik ALACAK işlenir.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('gelen_fatura.gelen_faturalar_list') }}" class="fiori-btn">&larr; Liste</a>
+  </div>
+</div>
+
+<form
+  id="gelenFaturaForm"
+  method="post"
+  enctype="multipart/form-data"
+  data-tcmb-url="{{ url_for('gelen_fatura.api_tcmb_kur') }}"
+  class="fiori-compact"
+>
+  <input type="hidden" name="kur_farkina_tabi_present" value="1">
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Belge Kimliği &amp; Tedarikçi</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field" style="grid-column: span 2;">
+        <label class="fiori-label" for="gf_cari_id">Tedarikçi / Fasoncu / Nakliyeci <span class="req">*</span></label>
+        <select id="gf_cari_id" name="cari_id" class="fiori-select" required>
+          <option value="">-- Tedarikçi Seçiniz --</option>
+          {% for c in cariler %}
+            <option value="{{ c.id }}" {% if form_data.cari_id|string == c.id|string %}selected{% endif %}>
+              {{ c.unvan }} ({{ c.cari_kodu }}{% if c.cari_tipi %} • {{ c.cari_tipi }}{% endif %})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_fatura_no">Fatura No <span class="req">*</span></label>
+        <input id="gf_fatura_no" name="fatura_no" type="text" class="fiori-input" maxlength="60" value="{{ form_data.fatura_no }}" placeholder="Örn: GIB2026000012345" required>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_gider_tipi">Gider Tipi <span class="req">*</span></label>
+        <select id="gf_gider_tipi" name="gider_tipi" class="fiori-select" required>
+          {% for kod, lbl in gider_tipleri %}
+            <option value="{{ kod }}" {% if form_data.gider_tipi == kod %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_fatura_tarihi">Fatura Tarihi <span class="req">*</span></label>
+        <input id="gf_fatura_tarihi" name="fatura_tarihi" type="date" class="fiori-input" value="{{ form_data.fatura_tarihi }}" required>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_vade_tarihi">Vade Tarihi</label>
+        <input id="gf_vade_tarihi" name="vade_tarihi" type="date" class="fiori-input" value="{{ form_data.vade_tarihi }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_para_birimi">Para Birimi <span class="req">*</span></label>
+        <select id="gf_para_birimi" name="para_birimi" class="fiori-select" required>
+          {% for pb in para_birimleri %}
+            <option value="{{ pb }}" {% if form_data.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_kur">Döviz Kuru <span id="gf_kur_hint" class="muted-cell" style="font-weight:400; font-size:11px;">(TCMB / Manuel)</span></label>
+        <input id="gf_kur" name="kur" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.kur }}" placeholder="1,0000">
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">2. Matrah, KDV &amp; Tevkifat Hesabı</h2>
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_matrah">Matrah (KDV Hariç) <span class="req">*</span></label>
+        <input id="gf_matrah" name="matrah" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.matrah }}" placeholder="0,00" required>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_kdv_orani">KDV Oranı (%) <span class="req">*</span></label>
+        <select id="gf_kdv_orani" name="kdv_orani" class="fiori-select" required>
+          {% for k in kdv_oranlari %}
+            {% set k_str = k.oran|tr_num(2) %}
+            <option value="{{ k_str }}" {% if form_data.kdv_orani == k_str or form_data.kdv_orani|string == k.oran|string %}selected{% endif %}>
+              %{{ k.oran|tr_num(0) }} — {{ k.aciklama }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_tevkifat_orani">Tevkifat Oranı</label>
+        <select id="gf_tevkifat_orani" name="tevkifat_orani" class="fiori-select">
+          <option value="">Tevkifat Yok (0/10)</option>
+          {% for t in tevkifat_oranlari %}
+            <option value="{{ t.kesir_kodu }}" {% if form_data.tevkifat_orani == t.kesir_kodu %}selected{% endif %}>
+              {{ t.kesir_kodu }} — {{ t.aciklama }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field" id="gf_kur_farki_wrap" style="display:flex; align-items:flex-end;">
+        <label class="fiori-checkbox-label" style="display:flex; align-items:center; gap:0.45rem; font-size:12.5px; cursor:pointer;">
+          <input type="checkbox" name="kur_farkina_tabi" value="1" {% if form_data.kur_farkina_tabi %}checked{% endif %}>
+          <span>Kur Farkına Tabi</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="fiori-kpi-strip" style="margin-top:0.8rem; margin-bottom:0;">
+      <div class="fiori-kpi-card">
+        <span class="fiori-kpi-label">Matrah</span>
+        <span id="preview_matrah" class="fiori-kpi-value" style="font-size:1.05rem;">0,00 TRY</span>
+      </div>
+      <div class="fiori-kpi-card">
+        <span class="fiori-kpi-label">Hesaplanan KDV (İndirilecek)</span>
+        <span id="preview_kdv" class="fiori-kpi-value" style="font-size:1.05rem; color: var(--fiori-brand-hover);">0,00 TRY</span>
+      </div>
+      <div class="fiori-kpi-card">
+        <span class="fiori-kpi-label">Tevkif Edilen KDV</span>
+        <span id="preview_tevkifat" class="fiori-kpi-value" style="font-size:1.05rem; color:#b45309;">0,00 TRY</span>
+      </div>
+      <div class="fiori-kpi-card">
+        <span class="fiori-kpi-label">Tedarikçiye Ödenecek (Cari ALACAK)</span>
+        <span id="preview_genel_toplam" class="fiori-kpi-value" style="font-size:1.1rem; color: var(--fiori-pos-text);">0,00 TRY</span>
+        <span id="preview_try_karsilik" class="fiori-kpi-sub"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">3. Açıklama{% if not is_edit %} &amp; Fatura Kopyası (Opsiyonel){% endif %}</h2>
+    <div class="fiori-form-grid fiori-form-grid--3">
+      <div class="fiori-field" style="grid-column: span {{ 3 if is_edit else 2 }};">
+        <label class="fiori-label" for="gf_aciklama">Açıklama / Gider Notu</label>
+        <input id="gf_aciklama" name="aciklama" type="text" class="fiori-input" value="{{ form_data.aciklama }}" placeholder="Örn: Burdur ocak blok alışı veya Mersin liman ardiye gideri">
+      </div>
+      {% if not is_edit %}
+        <div class="fiori-field">
+          <label class="fiori-label" for="gf_dosya">Fatura PDF / Fotoğraf Eki</label>
+          <input id="gf_dosya" name="dosya" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="fiori-input">
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('gelen_fatura.gelen_fatura_detail', fatura_id=fatura.id) if is_edit else url_for('gelen_fatura.gelen_faturalar_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" class="fiori-btn fiori-btn--emphasized">{{ 'Değişiklikleri Kaydet' if is_edit else 'Taslak Olarak Kaydet' }}</button>
+  </div>
+</form>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('gelen_fatura.static', filename='gelen_fatura/gelen_fatura_form.js') }}"></script>
+{% endblock %}

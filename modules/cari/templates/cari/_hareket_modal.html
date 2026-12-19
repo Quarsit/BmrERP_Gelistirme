@@ -1,0 +1,443 @@
+{# Yeniden kullanılabilir Kapsamlı Cari Hareket Ekle/Düzenle & Gerekçeli İptal Modalları #}
+{% set modal_fixed_cari = cari if cari is defined and cari is not none else none %}
+{% set modal_next_url = request.full_path if request.query_string else request.path %}
+
+<!-- 1) Cari Hareket Ekle / Düzenle Modalı -->
+<div
+  id="cariHareketModal"
+  class="fiori-modal-backdrop"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="cariHareketModalTitle"
+  style="display:none;"
+  data-create-url="{{ url_for('cari.hareket_create') }}"
+  data-edit-url-template="{{ url_for('cari.hareket_edit', hareket_id=0) }}"
+  data-tcmb-url="{{ url_for('cari.api_tcmb_kur') }}"
+  data-belgeler-url-template="{{ url_for('cari.api_cari_belgeler', cari_id=0) }}"
+  data-fixed-cari-id="{{ modal_fixed_cari.id if modal_fixed_cari else '' }}"
+  data-default-pb="{{ modal_fixed_cari.para_birimi if modal_fixed_cari else 'USD' }}"
+  data-today-iso="{{ today_iso }}"
+  data-default-kur="{{ default_kur }}"
+  data-default-kur-date="{{ default_kur_date }}"
+>
+  <div class="fiori-modal-dialog fiori-modal-dialog--lg">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 id="cariHareketModalTitle" class="fiori-modal-title">Yeni Cari Hareket</h2>
+        {% if modal_fixed_cari %}
+          <p class="fiori-modal-subtitle">{{ modal_fixed_cari.cari_kodu }} &bull; {{ modal_fixed_cari.unvan }}</p>
+        {% else %}
+          <p class="fiori-modal-subtitle">Borç/alacak, kasa/banka tahsilat-ödeme, çek, avans, virman veya mahsup kaydı işleyin.</p>
+        {% endif %}
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-cari-modal" aria-label="Kapat">&times;</button>
+    </div>
+
+    <form id="cariHareketForm" method="post" action="{{ url_for('cari.hareket_create') }}" class="fiori-compact" novalidate>
+      <input type="hidden" name="next_url" value="{{ modal_next_url }}">
+      {% if modal_fixed_cari %}
+        <input type="hidden" id="cm_cari_id" name="cari_id" value="{{ modal_fixed_cari.id }}">
+      {% endif %}
+
+      <div class="fiori-modal-body">
+        <!-- Dinamik BORÇ / ALACAK Yön Uyarısı Bandı -->
+        <div id="cariModalYonBanner" class="cari-direction-banner cari-direction-banner--alacak" role="status">
+          <strong id="cariModalYonTitle">ALACAK</strong>
+          <span id="cariModalYonDesc">Cariye borcumuz artar / müşterinin bize olan borcu azalır.</span>
+        </div>
+
+        <div class="fiori-form-grid fiori-form-grid--3" style="margin-top:0.65rem;">
+          {% if not modal_fixed_cari %}
+            <div class="fiori-field fiori-field--full">
+              <label class="fiori-label" for="cm_cari_id">Cari Hesap <span class="req">*</span></label>
+              <select id="cm_cari_id" name="cari_id" class="fiori-select" required>
+                <option value="">Cari seçiniz...</option>
+                {% for c in tum_cariler %}
+                  <option value="{{ c.id }}" data-pb="{{ c.para_birimi }}">
+                    {{ c.cari_kodu }} — {{ c.unvan }} ({{ c.para_birimi }})
+                  </option>
+                {% endfor %}
+              </select>
+            </div>
+          {% endif %}
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="cm_islem_alt_tipi">İşlem Tipi <span class="req">*</span></label>
+            <select id="cm_islem_alt_tipi" name="islem_alt_tipi" class="fiori-select" required>
+              {% for grp in modal_islem_gruplari %}
+                <optgroup label="{{ grp.grup }}">
+                  {% for item in grp['items'] %}
+                    <option
+                      value="{{ item.kod }}"
+                      data-yon="{{ item.yon }}"
+                      data-kasa="{{ '1' if item.kasa_gerekli else '0' }}"
+                      data-kb-turu="{{ item.kb_turu or '' }}"
+                      data-karsi="{{ item.karsi_cari }}"
+                    >{{ item.etiket }}</option>
+                  {% endfor %}
+                </optgroup>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="cm_tarih">Belge Tarihi <span class="req">*</span></label>
+            <input id="cm_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}" required>
+          </div>
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="cm_vade_tarihi">Vade Tarihi</label>
+            <input id="cm_vade_tarihi" name="vade_tarihi" type="date" class="fiori-input" value="">
+          </div>
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="cm_tutar">Tutar <span class="req">*</span></label>
+            <input
+              id="cm_tutar"
+              name="tutar"
+              type="text"
+              class="fiori-input fiori-input--num"
+              inputmode="decimal"
+              placeholder="0,00"
+              required
+            >
+          </div>
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="cm_para_birimi">İşlem Dövizi <span class="req">*</span></label>
+            <select id="cm_para_birimi" name="para_birimi" class="fiori-select" required>
+              {% for pb in para_birimleri %}
+                <option value="{{ pb }}" {% if (modal_fixed_cari and modal_fixed_cari.para_birimi == pb) or (not modal_fixed_cari and pb == 'USD') %}selected{% endif %}>{{ pb }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="cm_belge_no">Evrak / Dekont / Çek No</label>
+            <input
+              id="cm_belge_no"
+              name="belge_no"
+              type="text"
+              class="fiori-input fiori-input--code"
+              maxlength="60"
+              placeholder="ÖRN: DKT-2026-01"
+            >
+          </div>
+        </div>
+
+        <!-- Akıllı Kur Satırı (TCMB / Sözleşme Kuru) -->
+        <div class="cari-modal-subbox">
+          <div class="fiori-form-grid fiori-form-grid--3" style="align-items:end;">
+            <div class="fiori-field" style="justify-content:center;">
+              <label class="fiori-check-chip" style="margin-top:0.2rem;">
+                <input id="cm_sozlesme_kuru_mu" name="sozlesme_kuru_mu" type="checkbox" value="1">
+                <span>Sözleşme kuru kullan (TCMB dışı)</span>
+              </label>
+            </div>
+
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_uygulanan_kur">Uygulanan Kur (4 Ondalık)</label>
+              <input
+                id="cm_uygulanan_kur"
+                name="uygulanan_kur"
+                type="text"
+                class="fiori-input fiori-input--num"
+                inputmode="decimal"
+                value="{{ default_kur }}"
+                readonly
+              >
+            </div>
+
+            <div class="fiori-field">
+              <span class="fiori-label">Kur Kaynağı</span>
+              <div id="cm_kur_badge" class="cari-kur-info">TCMB{% if default_kur_date %} &bull; {{ default_kur_date }}{% endif %}</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Koşullu Alan 1: Kasa / Banka Hesabı (Tahsilat, Ödeme, Avans) -->
+        <div id="cm_kb_wrap" class="cari-modal-subbox cari-modal-subbox--accent">
+          <div class="fiori-form-grid" style="align-items:end;">
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_kasa_banka_hesap_id">Kasa / Banka Hesabı <span class="req">*</span></label>
+              <select id="cm_kasa_banka_hesap_id" name="kasa_banka_hesap_id" class="fiori-select">
+                <option value="">Hesap seçiniz...</option>
+              </select>
+            </div>
+            <div class="fiori-field">
+              <span class="fiori-label">Hesap Çevrim Önizleme</span>
+              <div id="cm_kb_preview" class="cari-kur-info">Aynı dövizde doğrudan işlenir.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Koşullu Alan 2: Karşı Cari (Bakiye Transfer / Mahsup) -->
+        <div id="cm_karsi_cari_wrap" class="cari-modal-subbox cari-modal-subbox--warn" style="display:none;">
+          <div class="fiori-form-grid">
+            <div class="fiori-field fiori-field--full">
+              <label class="fiori-label" for="cm_karsi_cari_id">
+                Karşı Cari Hesap <span id="cm_karsi_req" class="req">*</span>
+              </label>
+              <select id="cm_karsi_cari_id" name="karsi_cari_id" class="fiori-select">
+                <option value="">Karşı cari seçiniz...</option>
+                {% for c in tum_cariler %}
+                  <option value="{{ c.id }}">{{ c.cari_kodu }} — {{ c.unvan }} ({{ c.para_birimi }})</option>
+                {% endfor %}
+              </select>
+              <span id="cm_karsi_help" class="fiori-help">Seçilen karşı cariye ters yönlü hareket atomik olarak eşzamanlı yazılır.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Koşullu Alan 3: Sipariş Avans Aktarımı (Kaynak Sipariş → Hedef Sipariş) -->
+        <div id="cm_avans_aktarim_wrap" class="cari-modal-subbox cari-modal-subbox--accent" style="display:none;">
+          <div class="fiori-form-grid">
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_kaynak_siparis_id">Kaynak Sipariş (Avansın Bulunduğu) <span class="req">*</span></label>
+              <select id="cm_kaynak_siparis_id" name="kaynak_siparis_id" class="fiori-select">
+                <option value="">Kaynak sipariş seçiniz...</option>
+                {% if siparisler is defined %}
+                  {% for s in siparisler %}
+                    <option value="{{ s.id }}">
+                      {{ s.siparis_no }} ({{ s.belge_tipi }}) — {{ (s.cari_borc_tutari or s.genel_toplam)|tr_money(s.para_birimi) }} [{{ s.durum }}]
+                    </option>
+                  {% endfor %}
+                {% endif %}
+              </select>
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_hedef_siparis_id">Hedef Sipariş (Aktarılacak Aktif Sipariş) <span class="req">*</span></label>
+              <select id="cm_hedef_siparis_id" name="hedef_siparis_id" class="fiori-select">
+                <option value="">Hedef sipariş seçiniz...</option>
+                {% if siparisler is defined %}
+                  {% for s in siparisler %}
+                    {% if s.durum != 'İPTAL' %}
+                      <option value="{{ s.id }}">
+                        {{ s.siparis_no }} ({{ s.belge_tipi }}) — {{ (s.cari_borc_tutari or s.genel_toplam)|tr_money(s.para_birimi) }} [{{ s.durum }}]
+                      </option>
+                    {% endif %}
+                  {% endfor %}
+                {% endif %}
+              </select>
+            </div>
+          </div>
+          <span class="fiori-help">Carinin genel bakiyesi değişmeden eski siparişteki avans yeni siparişe mahsup edilir.</span>
+        </div>
+
+        <!-- Koşullu Alan 4: Çek / Senet Portföy Bilgileri (Alınan Çek / Verilen Çek) -->
+        <div id="cm_ceksenet_wrap" class="cari-modal-subbox cari-modal-subbox--warn" style="display:none;">
+          <div class="fiori-form-grid fiori-form-grid--4">
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_cek_evrak_turu">Evrak Türü</label>
+              <select id="cm_cek_evrak_turu" name="cek_evrak_turu" class="fiori-select">
+                <option value="CEK" selected>Çek</option>
+                <option value="SENET">Senet</option>
+              </select>
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_cek_banka_adi">Banka Adı</label>
+              <input id="cm_cek_banka_adi" name="cek_banka_adi" type="text" class="fiori-input" maxlength="120" placeholder="ÖRN: GARANTİ BBVA">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_cek_sube_adi">Şube Adı</label>
+              <input id="cm_cek_sube_adi" name="cek_sube_adi" type="text" class="fiori-input" maxlength="120" placeholder="ÖRN: DENİZLİ MERKEZ">
+            </div>
+            <div class="fiori-field">
+              <label class="fiori-label" for="cm_cek_hesap_no">Çek Hesap No</label>
+              <input id="cm_cek_hesap_no" name="cek_hesap_no" type="text" class="fiori-input fiori-input--code" maxlength="60" placeholder="Opsiyonel">
+            </div>
+          </div>
+          <span class="fiori-help">Bu işlem kaydedildiğinde <strong>Çek &amp; Senetler</strong> modülünde otomatik <strong>PORTFÖYDE</strong> kaydı oluşturulur; tahsilat, ciro ve karşılıksız takibi oradan yönetilir.</span>
+        </div>
+
+        <!-- Açık Fatura / Alış & Sipariş Bağlantısı -->
+        <div id="cm_doc_links_wrap" class="fiori-form-grid" style="margin-top:0.65rem;">
+          <div class="fiori-field">
+            <label class="fiori-label" for="cm_kapatilacak_belge">Kapatılacak Fatura / Alış (Opsiyonel)</label>
+            <select id="cm_kapatilacak_belge" name="kapatilacak_belge" class="fiori-select">
+              <option value="">— Serbest Hareket (Belge Bağımsız) —</option>
+              {% if settlement_targets is defined %}
+                {% if settlement_targets.satis_faturalari %}
+                  <optgroup label="Açık Satış Faturaları">
+                    {% for inv in settlement_targets.satis_faturalari %}
+                      <option value="{{ inv.value }}" data-kalan="{{ inv.kalan|tr_num(2) }}" data-pb="{{ inv.para_birimi }}">
+                        {{ inv.fatura_no }} — Kalan: {{ inv.kalan|tr_money(inv.para_birimi) }} (Toplam: {{ inv.genel_toplam|tr_num(2) }})
+                      </option>
+                    {% endfor %}
+                  </optgroup>
+                {% endif %}
+                {% if settlement_targets.alis_borclari %}
+                  <optgroup label="Açık Alış / Maliyet Borçları">
+                    {% for a in settlement_targets.alis_borclari %}
+                      <option value="{{ a.value }}" data-kalan="{{ a.kalan|tr_num(2) }}" data-pb="{{ a.para_birimi }}">
+                        {{ a.belge_no }} ({{ a.tip_etiketi }}) — Kalan: {{ a.kalan|tr_money(a.para_birimi) }}
+                      </option>
+                    {% endfor %}
+                  </optgroup>
+                {% endif %}
+              {% endif %}
+            </select>
+          </div>
+
+          <div class="fiori-field">
+            <label class="fiori-label" for="cm_bagli_siparis_id">Sipariş Bağlantısı (Opsiyonel)</label>
+            <select id="cm_bagli_siparis_id" name="bagli_siparis_id" class="fiori-select">
+              <option value="">— Sipariş Bağlama —</option>
+              {% if siparisler is defined %}
+                {% for s in siparisler %}
+                  <option value="{{ s.id }}">
+                    {{ s.siparis_no }} ({{ s.belge_tipi }}) — {{ (s.cari_borc_tutari or s.genel_toplam)|tr_money(s.para_birimi) }} [{{ s.durum }}]
+                  </option>
+                {% endfor %}
+              {% endif %}
+            </select>
+          </div>
+
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="cm_aciklama">Açıklama</label>
+            <input
+              id="cm_aciklama"
+              name="aciklama"
+              type="text"
+              class="fiori-input"
+              maxlength="300"
+              placeholder="Hareket açıklaması (boş bırakılırsa otomatik oluşturulur)"
+            >
+          </div>
+
+          <div class="fiori-field fiori-field--full">
+            <input type="hidden" name="kur_farkina_tabi_present" value="1">
+            <label class="fiori-check-chip" for="cm_kur_farkina_tabi">
+              <input id="cm_kur_farkina_tabi" name="kur_farkina_tabi" type="checkbox" value="1" checked>
+              <span>Kur farkı hesaplamasına dahil et</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-close-cari-modal">Vazgeç</button>
+        <button type="submit" id="cm_submit_btn" class="fiori-btn fiori-btn--emphasized">Hareketi Kaydet</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Kasa / Banka Hesapları JSON Verisi (Aynı döviz / Farklı döviz dinamik gruplama için) -->
+<script id="cariModalAccountsData" type="application/json">
+[
+  {% for h in hesaplar %}
+    {
+      "id": "{{ h.id }}",
+      "kod": {{ h.hesap_kodu|tojson }},
+      "ad": {{ h.hesap_adi|tojson }},
+      "tip": {{ h.hesap_tipi|tojson }},
+      "pb": {{ h.para_birimi|tojson }},
+      "bakiye": {{ h.guncel_bakiye|tr_money(h.para_birimi)|tojson }},
+      "kullanilabilir": {{ h.kullanilabilir_limit|tr_money(h.para_birimi)|tojson }}
+    }{% if not loop.last %},{% endif %}
+  {% endfor %}
+]
+</script>
+
+<!-- 2) Gerekçeli Hareket İptal Modalı -->
+<div
+  id="cariHareketIptalModal"
+  class="fiori-modal-backdrop"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="cariIptalModalTitle"
+  style="display:none;"
+  data-cancel-url-template="{{ url_for('cari.hareket_cancel', hareket_id=0) }}"
+>
+  <div class="fiori-modal-dialog fiori-modal-dialog--sm">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 id="cariIptalModalTitle" class="fiori-modal-title" style="color:var(--fiori-neg-text);">Cari Hareketi İptal Et</h2>
+        <p id="cariIptalModalSummary" class="fiori-modal-subtitle">Bağlı kasa/banka ve karşı cari bakiyeleri atomik geri alınır.</p>
+      </div>
+      <button type="button" class="fiori-btn fiori-btn--sm js-close-iptal-modal" aria-label="Kapat">&times;</button>
+    </div>
+    <form id="cariIptalForm" method="post" action="">
+      <input type="hidden" name="next_url" value="{{ modal_next_url }}">
+      <div class="fiori-modal-body">
+        <div class="fiori-field">
+          <label class="fiori-label" for="cm_iptal_gerekce">İptal Gerekçesi <span class="req">*</span></label>
+          <textarea
+            id="cm_iptal_gerekce"
+            name="gerekce"
+            rows="3"
+            class="fiori-textarea"
+            minlength="5"
+            required
+            placeholder="En az 5 karakter iptal gerekçesi yazınız (Denetim kaydına işlenir)..."
+          ></textarea>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-close-iptal-modal">Vazgeç</button>
+        <button type="submit" class="fiori-btn" style="background:var(--fiori-neg-text); color:#fff; border-color:var(--fiori-neg-text);">İptali Onayla</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 3) Sipariş Avansını Başka Siparişe Kaydır Modalı -->
+<div
+  id="advanceReassignModal"
+  class="fiori-modal-backdrop"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="advanceReassignTitle"
+  style="display:none;"
+  data-reassign-url-template="{{ url_for('cari.hareket_reassign_advance', hareket_id=0) }}"
+>
+  <div class="fiori-modal-dialog fiori-modal-dialog--sm">
+    <div class="fiori-modal-header">
+      <div>
+        <h2 id="advanceReassignTitle" class="fiori-modal-title">Avansı Başka Siparişe Kaydır</h2>
+        <p id="advanceReassignSub" class="fiori-modal-subtitle">Carinin genel bakiyesi bozulmadan eski siparişteki avans yeni siparişe aktarılır.</p>
+      </div>
+      <button type="button" class="fiori-modal-close js-close-reassign-modal" aria-label="Kapat">&times;</button>
+    </div>
+    <form id="advanceReassignForm" method="post" action="">
+      <input type="hidden" name="next_url" value="{{ modal_next_url }}">
+      <div class="fiori-modal-body">
+        <div class="fiori-form-grid">
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="ar_hedef_siparis_id">Hedef Aktif Sipariş <span class="req">*</span></label>
+            <select id="ar_hedef_siparis_id" name="hedef_siparis_id" class="fiori-select" required>
+              <option value="">Hedef sipariş seçiniz...</option>
+              {% if siparisler is defined %}
+                {% for s in siparisler %}
+                  {% if s.durum != 'İPTAL' %}
+                    <option value="{{ s.id }}">
+                      {{ s.siparis_no }} ({{ s.belge_tipi }}) — {{ (s.cari_borc_tutari or s.genel_toplam)|tr_money(s.para_birimi) }} [{{ s.durum }}]
+                    </option>
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+            </select>
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="ar_tutar">Aktarılacak Tutar <span class="req">*</span></label>
+            <input id="ar_tutar" name="tutar" type="text" inputmode="decimal" class="fiori-input fiori-input--num" required placeholder="0,00">
+            <span id="ar_tutar_help" class="fiori-help">Kısmi veya tam aktarım yapılabilir.</span>
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="ar_tarih">İşlem Tarihi</label>
+            <input id="ar_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}">
+          </div>
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="ar_aciklama">Not (Opsiyonel)</label>
+            <input id="ar_aciklama" name="aciklama" type="text" class="fiori-input" maxlength="200" placeholder="Örn: İptal sipariş avansı yeni siparişe aktarıldı">
+          </div>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-close-reassign-modal">Vazgeç</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Avansı Kaydır</button>
+      </div>
+    </form>
+  </div>
+</div>

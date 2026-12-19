@@ -1,0 +1,181 @@
+{% extends 'base.html' %}
+
+{% block title %}Tahsilat & Ödeme{% endblock %}
+{% block current_app_label %}Tahsilat & Ödeme{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('master_data.kasabanka_list') }}">Finans &amp; Muhasebe</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Tahsilat &amp; Ödeme</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Kasa &amp; Banka Tahsilat / Ödeme</h1>
+    <p class="fiori-page-subtitle">Müşteri tahsilatları ve tedarikçi ödemeleri; kasa eksi bakiye &amp; banka KMH limit korumalı atomik işleme.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('finans.hareketler_export', format='excel', q=filters.q or None, islem_turu=filters.islem_turu or None, kasa_banka_id=filters.kasa_banka_id or None, cari_id=filters.cari_id or None, durum=filters.durum or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}" class="fiori-btn fiori-btn--export fiori-btn--excel">Excel İndir</a>
+    <a href="{{ url_for('finans.hareketler_export', format='pdf', q=filters.q or None, islem_turu=filters.islem_turu or None, kasa_banka_id=filters.kasa_banka_id or None, cari_id=filters.cari_id or None, durum=filters.durum or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}" class="fiori-btn fiori-btn--export fiori-btn--pdf">PDF İndir</a>
+    {% if can_write('finans') %}
+      <a href="{{ url_for('finans.hareket_create', islem_turu='ODEME') }}" class="fiori-btn">+ Ödeme Kaydet</a>
+      <a href="{{ url_for('finans.hareket_create', islem_turu='TAHSILAT') }}" class="fiori-btn fiori-btn--emphasized">+ Tahsilat Kaydet</a>
+    {% endif %}
+  </div>
+</div>
+
+<section class="fiori-kpi-strip" aria-label="Finans Özeti">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Aktif İşlem</span>
+    <span class="fiori-kpi-value">{{ kpi.toplam_count }}</span>
+    <span class="fiori-kpi-sub">Kasa &amp; Banka hareketi</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Tahsilat (Giriş)</span>
+    <span class="fiori-kpi-value" style="color:var(--fiori-pos-text);">{{ kpi.tahsilat_count }}</span>
+    <span class="fiori-kpi-sub">Müşteri tahsilatları</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Ödeme (Çıkış)</span>
+    <span class="fiori-kpi-value" style="color:var(--fiori-crit-text);">{{ kpi.odeme_count }}</span>
+    <span class="fiori-kpi-sub">Tedarikçi / fason ödemeleri</span>
+  </div>
+</section>
+
+{% set has_active_filters = filters.q or filters.islem_turu or filters.kasa_banka_id or filters.cari_id or filters.durum or filters.baslangic or filters.bitis %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('finans.hareketler_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_q">Arama</label>
+      <input id="f_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="Dekont no, cari, hesap, açıklama...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_tip">İşlem Türü</label>
+      <select id="f_tip" name="islem_turu" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kod, lbl in islem_turleri %}
+          <option value="{{ kod }}" {% if filters.islem_turu == kod %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_kb">Kasa / Banka</label>
+      <select id="f_kb" name="kasa_banka_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for h in hesaplar %}
+          <option value="{{ h.id }}" {% if filters.kasa_banka_id == (h.id|string) %}selected{% endif %}>{{ h.hesap_adi }} ({{ h.para_birimi }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_cari">Cari Hesap</label>
+      <select id="f_cari" name="cari_id" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for c in cariler %}
+          <option value="{{ c.id }}" {% if filters.cari_id == (c.id|string) %}selected{% endif %}>{{ c.unvan }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bas">Başlangıç</label>
+      <input id="f_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_bit">Bitiş</label>
+      <input id="f_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('finans.hareketler_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">Tahsilat &amp; Ödeme Hareketleri <span class="fiori-count-badge">{{ hareketler|length }}</span></h2>
+  </div>
+
+  {% if hareketler %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Tarih / Belge</th>
+            <th>İşlem</th>
+            <th>Kasa / Banka</th>
+            <th>Cari Hesap</th>
+            <th class="num">Hesap Tutarı</th>
+            <th class="num">Cari Karşılığı</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for h in hareketler %}
+            <tr>
+              <td>
+                <div class="primary-cell">{{ h.tarih|tr_date }}</div>
+                <div class="cell-sub cell-sub--code">{{ h.belge_no or ('KBH-' ~ h.id) }}</div>
+              </td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if h.islem_turu == 'TAHSILAT' else 'fiori-status--critical' }}">
+                  {{ 'Tahsilat' if h.islem_turu == 'TAHSILAT' else 'Ödeme' }}
+                </span>
+              </td>
+              <td>
+                <div class="primary-cell">{{ h.kasa_banka.hesap_adi if h.kasa_banka else '-' }}</div>
+                <div class="cell-sub">{{ h.kasa_banka.hesap_tipi if h.kasa_banka else '' }}</div>
+              </td>
+              <td>
+                {% if h.cari %}
+                  <a href="{{ url_for('cari.cari_ekstre', cari_id=h.cari.id) }}" class="primary-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ h.cari.unvan }}</a>
+                  <div class="cell-sub">{{ h.aciklama }}</div>
+                {% else %}
+                  <div class="muted-cell">-</div>
+                {% endif %}
+              </td>
+              <td class="num primary-cell">{{ h.tutar|tr_money(h.para_birimi) }}</td>
+              <td class="num">
+                <div>{{ h.cari_tutar|tr_money(h.cari_para_birimi) }}</div>
+                {% if h.para_birimi != h.cari_para_birimi %}
+                  <div class="cell-sub">Kur: {{ h.kur_degeri|tr_rate }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--positive' if h.aktif else 'fiori-status--negative' }}">
+                  {{ h.durum }}
+                </span>
+              </td>
+              <td class="actions-col">
+                {% if h.aktif and can_write('finans') %}
+                  <form method="post" action="{{ url_for('finans.hareket_cancel', hareket_id=h.id) }}" style="display:inline;" onsubmit="const r=prompt('İptal gerekçesi (en az 5 karakter):'); if(!r || r.trim().length<5){ return false; } this.querySelector('[name=gerekce]').value=r; return true;">
+                    <input type="hidden" name="gerekce" value="">
+                    <button type="submit" class="fiori-btn fiori-btn--sm" style="color:var(--fiori-neg-text); border-color:var(--fiori-neg-border);">İptal Et</button>
+                  </form>
+                {% else %}
+                  <span class="muted-cell">-</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Tahsilat veya ödeme kaydı bulunamadı</p>
+      <p class="fiori-empty-desc">İlk müşteri tahsilatını veya tedarikçi ödemesini kaydedebilirsiniz.</p>
+      {% if can_write('finans') %}
+        <a href="{{ url_for('finans.hareket_create') }}" class="fiori-btn fiori-btn--emphasized">+ Tahsilat / Ödeme Kaydet</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

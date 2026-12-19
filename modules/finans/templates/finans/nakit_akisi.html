@@ -1,0 +1,649 @@
+{% extends 'base.html' %}
+
+{% block title %}Nakit Akışı &amp; Vade Projeksiyonu{% endblock %}
+{% block current_app_label %}Nakit Akışı &amp; Vade Projeksiyonu{% endblock %}
+
+{% block extra_css %}
+<style>
+  .cf-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  @media (max-width: 1080px) {
+    .cf-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .cf-kpi-grid { grid-template-columns: 1fr; }
+  }
+  .cf-kpi-card {
+    background: #fff;
+    border: 1px solid #d9e2ec;
+    border-radius: 10px;
+    padding: 0.75rem 0.9rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .cf-kpi-card--danger {
+    border-color: #ef4444;
+    background: #fef2f2;
+  }
+  .cf-kpi-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #556b82;
+  }
+  .cf-kpi-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .cf-kpi-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .cf-kpi-pb {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #475569;
+  }
+  .cf-kpi-amt {
+    font-size: 15px;
+    font-weight: 700;
+    color: #1d2d3e;
+    text-align: right;
+  }
+  .cf-kpi-amt--pos { color: #166534; }
+  .cf-kpi-amt--neg { color: #b91c1c; }
+  .cf-kpi-sub {
+    font-size: 11px;
+    color: #64748b;
+    margin-top: 0.15rem;
+  }
+  .cf-segmented {
+    display: inline-flex;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #f8fafc;
+  }
+  .cf-seg-btn {
+    border: 0;
+    background: transparent;
+    padding: 0.35rem 0.7rem;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #334155;
+    cursor: pointer;
+    height: 32px;
+    white-space: nowrap;
+  }
+  .cf-seg-btn:hover { background: #e2e8f0; }
+  .cf-seg-btn.is-active {
+    background: #0057d2;
+    color: #fff;
+  }
+  .cf-filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.7rem;
+  }
+  .cf-check-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 32px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #1d2d3e;
+    cursor: pointer;
+  }
+  .cf-day-header-row td {
+    background: #eef4fb !important;
+    font-weight: 700;
+    color: #1d2d3e;
+    border-top: 1px solid #cbd5e1;
+  }
+  .cf-day-header-row--danger td {
+    background: #fee2e2 !important;
+    color: #991b1b;
+    border-top: 1px solid #f87171;
+  }
+  .cf-row-clickable { cursor: pointer; }
+  .cf-row-danger td { background: #fff5f5 !important; }
+  .cf-cal-month { margin-bottom: 1.1rem; }
+  .cf-cal-month-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #1d2d3e;
+    margin: 0 0 0.45rem 0;
+  }
+  .cf-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .cf-cal-head {
+    text-align: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: #556b82;
+    padding: 4px 0;
+    background: #f1f5f9;
+    border-radius: 4px;
+  }
+  .cf-cal-cell {
+    min-height: 86px;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 5px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+  .cf-cal-cell--out {
+    background: #f8fafc;
+    color: #94a3b8;
+    border-color: #f1f5f9;
+  }
+  .cf-cal-cell--today {
+    border-color: #0057d2;
+    box-shadow: inset 0 0 0 1px #0057d2;
+  }
+  .cf-cal-cell--danger {
+    border-color: #ef4444;
+    background: #fef2f2;
+  }
+  .cf-cal-daynum {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 700;
+    font-size: 12px;
+    color: #1d2d3e;
+  }
+  .cf-cal-pill {
+    display: block;
+    padding: 2px 5px;
+    border-radius: 4px;
+    text-decoration: none;
+    font-size: 11px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  .cf-cal-pill--in {
+    background: #dcfce7;
+    color: #166534;
+  }
+  .cf-cal-pill--out {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+  .cf-cal-bal {
+    margin-top: auto;
+    padding-top: 2px;
+    border-top: 1px dashed #e2e8f0;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .cf-cal-bal--neg { color: #b91c1c; }
+  .cf-cal-bal--pos { color: #334155; }
+</style>
+{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Nakit Akışı &amp; Vade Projeksiyonu</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Nakit Akışı &amp; Vade Projeksiyonu</h1>
+    <p class="fiori-page-subtitle">
+      Açık satış faturaları, gelen faturalar, portföy/verilen çek-senetler ve Kasa/Banka bakiyeleriyle dinamik vade projeksiyonu
+      ({{ proj.baslangic|tr_date }} – {{ proj.bitis|tr_date }}).
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('finans.nakit_akisi_export', ufuk=proj.ufuk, baslangic=proj.baslangic.isoformat(), bitis=proj.bitis.isoformat(), para_birimi=proj.para_birimi or None, siparis_dahil='1' if proj.siparis_dahil else None) }}"
+       class="fiori-btn fiori-btn--export fiori-btn--excel">Excel (.xlsx) İndir</a>
+  </div>
+</div>
+
+{% if proj.has_negative_warning %}
+  <div class="fiori-msg-strip fiori-msg-strip--negative" role="alert" style="margin-bottom:0.85rem;">
+    <strong>Eksi Nakit Uyarısı:</strong>
+    Seçili dönemde projeksiyon bakiyesi
+    {% for cs in proj.currency_summary if cs.eksi_uyari %}
+      <strong>{{ cs.para_birimi }}</strong>
+      {% if cs.ilk_eksi_tarih %}(ilk eksi gün: {{ cs.ilk_eksi_tarih|tr_date }}, en düşük: {{ cs.min_bakiye|tr_money(cs.para_birimi) }}){% else %}(net: {{ cs.projeksiyon|tr_money(cs.para_birimi) }}){% endif %}{% if not loop.last %}, {% endif %}
+    {% endfor %}
+    dövizinde sıfırın altına düşüyor.
+  </div>
+{% endif %}
+
+<section class="cf-kpi-grid" aria-label="Nakit Akışı Özeti">
+  <div class="cf-kpi-card">
+    <span class="cf-kpi-title">Mevcut Toplam Nakit</span>
+    <div class="cf-kpi-rows">
+      {% for cs in proj.currency_summary %}
+        <div class="cf-kpi-row">
+          <span class="cf-kpi-pb">{{ cs.para_birimi }}</span>
+          <span class="cf-kpi-amt {% if cs.baslangic < 0 %}cf-kpi-amt--neg{% endif %}">{{ cs.baslangic|tr_money(cs.para_birimi) }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    <span class="cf-kpi-sub">{{ proj.accounts|length }} aktif Kasa/Banka hesabı</span>
+  </div>
+
+  <div class="cf-kpi-card">
+    <span class="cf-kpi-title">Dönem İçi Beklenen Giriş</span>
+    <div class="cf-kpi-rows">
+      {% for cs in proj.currency_summary %}
+        <div class="cf-kpi-row">
+          <span class="cf-kpi-pb">{{ cs.para_birimi }}</span>
+          <span class="cf-kpi-amt cf-kpi-amt--pos">+{{ cs.giris|tr_money(cs.para_birimi) }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    <span class="cf-kpi-sub">Açık satış faturası &amp; alınan çek/senet{% if proj.siparis_dahil %} + sipariş{% endif %}</span>
+  </div>
+
+  <div class="cf-kpi-card">
+    <span class="cf-kpi-title">Dönem İçi Beklenen Çıkış</span>
+    <div class="cf-kpi-rows">
+      {% for cs in proj.currency_summary %}
+        <div class="cf-kpi-row">
+          <span class="cf-kpi-pb">{{ cs.para_birimi }}</span>
+          <span class="cf-kpi-amt cf-kpi-amt--neg">-{{ cs.cikis|tr_money(cs.para_birimi) }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    <span class="cf-kpi-sub">Açık gelen fatura &amp; verilen çek/senet</span>
+  </div>
+
+  <div class="cf-kpi-card {% if proj.has_negative_warning %}cf-kpi-card--danger{% endif %}">
+    <span class="cf-kpi-title">Net Projeksiyon Bakiyesi</span>
+    <div class="cf-kpi-rows">
+      {% for cs in proj.currency_summary %}
+        <div class="cf-kpi-row">
+          <span class="cf-kpi-pb">{{ cs.para_birimi }}</span>
+          <span class="cf-kpi-amt {% if cs.eksi_uyari %}cf-kpi-amt--neg{% elif cs.projeksiyon > 0 %}cf-kpi-amt--pos{% endif %}">
+            {{ cs.projeksiyon|tr_money(cs.para_birimi) }}
+          </span>
+        </div>
+      {% endfor %}
+    </div>
+    <span class="cf-kpi-sub">
+      {% if proj.negative_days %}
+        {{ proj.negative_days|length }} günde eksi bakiye uyarısı
+      {% else %}
+        Tüm günlerde pozitif nakit dengesi
+      {% endif %}
+    </span>
+  </div>
+</section>
+
+<section class="fiori-card fiori-filterbar" style="margin-bottom:0.9rem;">
+  <form id="cashflowFilterForm" method="get" action="{{ url_for('finans.nakit_akisi') }}" class="cf-filter-row">
+    <input type="hidden" id="cfUfukInput" name="ufuk" value="{{ proj.ufuk }}">
+    <input type="hidden" id="cfGorunumInput" name="gorunum" value="{{ proj.gorunum }}">
+
+    <div class="fiori-field">
+      <label class="fiori-label">Zaman Ufku</label>
+      <div class="cf-segmented" role="group" aria-label="Zaman Ufku">
+        {% for kod, lbl, _ in horizon_options %}
+          <button type="button"
+                  class="cf-seg-btn {% if proj.ufuk == kod %}is-active{% endif %}"
+                  data-horizon-btn="{{ kod }}">{{ lbl }}</button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="fiori-field" data-custom-date-field {% if proj.ufuk != 'ozel' %}hidden{% endif %}>
+      <label class="fiori-label" for="cf_bas">Başlangıç</label>
+      <input id="cf_bas" name="baslangic" type="date" class="fiori-input"
+             value="{{ proj.baslangic.isoformat() }}" {% if proj.ufuk != 'ozel' %}disabled{% endif %}>
+    </div>
+    <div class="fiori-field" data-custom-date-field {% if proj.ufuk != 'ozel' %}hidden{% endif %}>
+      <label class="fiori-label" for="cf_bit">Bitiş</label>
+      <input id="cf_bit" name="bitis" type="date" class="fiori-input"
+             value="{{ proj.bitis.isoformat() }}" {% if proj.ufuk != 'ozel' %}disabled{% endif %}>
+    </div>
+    <div class="fiori-field" data-custom-date-field {% if proj.ufuk != 'ozel' %}hidden{% endif %}>
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Uygula</button>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label" for="cf_pb">Para Birimi</label>
+      <select id="cf_pb" name="para_birimi" class="fiori-select" data-cf-autosubmit="1">
+        <option value="">Tümü (TRY / USD / EUR)</option>
+        {% for pb in para_birimleri %}
+          <option value="{{ pb }}" {% if proj.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-field">
+      <label class="fiori-label">Görünüm</label>
+      <div class="cf-segmented" role="group" aria-label="Görünüm">
+        <button type="button" class="cf-seg-btn {% if proj.gorunum == 'gunluk' %}is-active{% endif %}" data-view-btn="gunluk">Günlük</button>
+        <button type="button" class="cf-seg-btn {% if proj.gorunum == 'haftalik' %}is-active{% endif %}" data-view-btn="haftalik">Haftalık</button>
+        <button type="button" class="cf-seg-btn {% if proj.gorunum == 'takvim' %}is-active{% endif %}" data-view-btn="takvim">Takvim</button>
+      </div>
+    </div>
+
+    <div class="fiori-field">
+      <label class="cf-check-wrap" for="cf_siparis">
+        <input id="cf_siparis" type="checkbox" name="siparis_dahil" value="1"
+               {% if proj.siparis_dahil %}checked{% endif %} data-cf-autosubmit="1">
+        <span>Kesinleşmiş Siparişleri Dahil Et</span>
+      </label>
+    </div>
+  </form>
+</section>
+
+{% if proj.gorunum == 'gunluk' %}
+  <section class="fiori-card">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">
+        Günlük Vade Projeksiyonu
+        <span class="fiori-count-badge">{{ proj.period_items|length }}</span>
+      </h2>
+      <span class="cell-sub">Belge detayına gitmek için satıra tıklayabilirsiniz.</span>
+    </div>
+
+    {% if proj.daily_rows %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Vade Tarihi</th>
+              <th>Yön</th>
+              <th>Belge Türü &amp; No</th>
+              <th>Cari Hesap</th>
+              <th>Döviz</th>
+              <th class="num">Beklenen Giriş</th>
+              <th class="num">Beklenen Çıkış</th>
+              <th class="num">Gün Sonu Kümülatif</th>
+              <th>Durum</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for drow in proj.daily_rows %}
+              <tr class="cf-day-header-row {% if drow.eksi_uyari %}cf-day-header-row--danger{% endif %}">
+                <td colspan="5">
+                  {{ drow.tarih_str }} ({{ drow.gun_adi }}) — {{ drow.kalemler|length }} belge
+                  {% if drow.eksi_uyari %}
+                    <span class="fiori-status fiori-status--negative" style="margin-left:0.4rem;">EKSİ UYARI ({{ drow.eksi_pbs|join(', ') }})</span>
+                  {% endif %}
+                </td>
+                <td class="num">
+                  {% for pb in proj.active_currencies if drow.giris[pb] > 0 %}
+                    <div>+{{ drow.giris[pb]|tr_money(pb) }}</div>
+                  {% endfor %}
+                </td>
+                <td class="num">
+                  {% for pb in proj.active_currencies if drow.cikis[pb] > 0 %}
+                    <div>-{{ drow.cikis[pb]|tr_money(pb) }}</div>
+                  {% endfor %}
+                </td>
+                <td class="num">
+                  {% for pb in proj.active_currencies %}
+                    {% if drow.giris[pb] > 0 or drow.cikis[pb] > 0 or drow.kumulatif[pb] < 0 %}
+                      <div class="{% if drow.kumulatif[pb] < 0 %}cf-kpi-amt--neg{% endif %}">{{ drow.kumulatif[pb]|tr_money(pb) }}</div>
+                    {% endif %}
+                  {% endfor %}
+                </td>
+                <td></td>
+              </tr>
+              {% for it in drow.kalemler %}
+                <tr class="cf-row-clickable {% if drow.eksi_uyari and it.para_birimi in drow.eksi_pbs %}cf-row-danger{% endif %}"
+                    data-href="{{ it.detay_url }}">
+                  <td>{{ it.vade_tarihi|tr_date }}</td>
+                  <td>
+                    {% if it.yon == 'GIRIS' %}
+                      <span class="fiori-status fiori-status--positive">Giriş</span>
+                    {% else %}
+                      <span class="fiori-status fiori-status--negative">Çıkış</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    <a href="{{ it.detay_url }}" style="font-weight:600;color:var(--fiori-brand,#0057d2);text-decoration:none;">{{ it.belge_no }}</a>
+                    <div class="cell-sub">{{ it.kaynak_etiketi }}{% if it.aciklama %} • {{ it.aciklama }}{% endif %}</div>
+                  </td>
+                  <td>{{ it.cari_unvan }}</td>
+                  <td><strong>{{ it.para_birimi }}</strong></td>
+                  <td class="num">
+                    {% if it.yon == 'GIRIS' %}
+                      <span class="cf-kpi-amt--pos">+{{ it.tutar|tr_money(it.para_birimi) }}</span>
+                    {% else %}—{% endif %}
+                  </td>
+                  <td class="num">
+                    {% if it.yon == 'CIKIS' %}
+                      <span class="cf-kpi-amt--neg">-{{ it.tutar|tr_money(it.para_birimi) }}</span>
+                    {% else %}—{% endif %}
+                  </td>
+                  <td class="num">
+                    <span class="{% if drow.kumulatif[it.para_birimi] < 0 %}cf-kpi-amt--neg{% endif %}">
+                      {{ drow.kumulatif[it.para_birimi]|tr_money(it.para_birimi) }}
+                    </span>
+                  </td>
+                  <td><span class="fiori-status fiori-status--info">{{ it.durum }}</span></td>
+                </tr>
+              {% endfor %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">
+        <p>Seçili tarih aralığında ({{ proj.baslangic|tr_date }} – {{ proj.bitis|tr_date }}) vadesi gelen açık tahsilat veya ödeme bulunamadı.</p>
+      </div>
+    {% endif %}
+  </section>
+
+{% elif proj.gorunum == 'haftalik' %}
+  <section class="fiori-card">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">
+        Haftalık Vade Özeti
+        <span class="fiori-count-badge">{{ proj.weekly_rows|length }}</span>
+      </h2>
+    </div>
+
+    {% if proj.weekly_rows %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Hafta</th>
+              <th>Tarih Aralığı</th>
+              <th>Belgeler</th>
+              <th class="num">Beklenen Giriş</th>
+              <th class="num">Beklenen Çıkış</th>
+              <th class="num">Haftalık Net</th>
+              <th class="num">Hafta Sonu Kümülatif</th>
+              <th>Durum</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for w in proj.weekly_rows %}
+              <tr class="{% if w.eksi_uyari %}cf-row-danger{% endif %}">
+                <td><strong>{{ w.hafta_no }}</strong></td>
+                <td>{{ w.aralik_str }}</td>
+                <td>
+                  <div><strong>{{ w.item_count }} belge</strong></div>
+                  <div class="cell-sub">
+                    {% for it in w.kalemler[:4] %}
+                      <a href="{{ it.detay_url }}" style="color:#0057d2;text-decoration:none;">{{ it.belge_no }}</a>{% if not loop.last %}, {% endif %}
+                    {% endfor %}
+                    {% if w.item_count > 4 %} +{{ w.item_count - 4 }} diğer{% endif %}
+                  </div>
+                </td>
+                <td class="num">
+                  {% for pb in proj.active_currencies if w.giris[pb] > 0 %}
+                    <div class="cf-kpi-amt--pos">+{{ w.giris[pb]|tr_money(pb) }}</div>
+                  {% endfor %}
+                </td>
+                <td class="num">
+                  {% for pb in proj.active_currencies if w.cikis[pb] > 0 %}
+                    <div class="cf-kpi-amt--neg">-{{ w.cikis[pb]|tr_money(pb) }}</div>
+                  {% endfor %}
+                </td>
+                <td class="num">
+                  {% for pb in proj.active_currencies if w.giris[pb] > 0 or w.cikis[pb] > 0 %}
+                    <div class="{% if w.net[pb] < 0 %}cf-kpi-amt--neg{% else %}cf-kpi-amt--pos{% endif %}">{{ w.net[pb]|tr_money(pb) }}</div>
+                  {% endfor %}
+                </td>
+                <td class="num">
+                  {% for pb in proj.active_currencies %}
+                    <div class="{% if w.kumulatif[pb] < 0 %}cf-kpi-amt--neg{% endif %}">{{ w.kumulatif[pb]|tr_money(pb) }}</div>
+                  {% endfor %}
+                </td>
+                <td>
+                  {% if w.eksi_uyari %}
+                    <span class="fiori-status fiori-status--negative">Eksi Risk ({{ w.eksi_pbs|join(', ') }})</span>
+                  {% else %}
+                    <span class="fiori-status fiori-status--positive">Dengeli</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty">
+        <p>Seçili dönemde haftalık vade hareketi bulunamadı.</p>
+      </div>
+    {% endif %}
+  </section>
+
+{% else %}
+  <section class="fiori-card" style="padding:0.9rem;">
+    <div class="fiori-toolbar" style="padding:0 0 0.65rem 0;">
+      <h2 class="fiori-toolbar-title">
+        Vade Takvimi
+        <span class="fiori-count-badge">{{ proj.period_items|length }}</span>
+      </h2>
+      <span class="cell-sub">Yeşil: Beklenen Giriş • Kırmızı: Beklenen Çıkış • Kırmızı Çerçeve: Eksi Bakiye Günü</span>
+    </div>
+
+    {% for m in proj.calendar_months %}
+      <div class="cf-cal-month">
+        <h3 class="cf-cal-month-title">{{ m.label }}</h3>
+        <div class="cf-cal-grid">
+          {% for wd in proj.weekdays_short %}
+            <div class="cf-cal-head">{{ wd }}</div>
+          {% endfor %}
+          {% for week in m.weeks %}
+            {% for cell in week %}
+              <div class="cf-cal-cell {% if not cell.in_month %}cf-cal-cell--out{% endif %} {% if cell.is_today %}cf-cal-cell--today{% endif %} {% if cell.eksi_uyari %}cf-cal-cell--danger{% endif %}">
+                <div class="cf-cal-daynum">
+                  <span>{{ cell.day }}</span>
+                  {% if cell.eksi_uyari %}
+                    <span class="fiori-status fiori-status--negative" style="font-size:10px;padding:0 4px;height:16px;">EKSİ</span>
+                  {% endif %}
+                </div>
+                {% for it in cell.kalemler[:3] %}
+                  <a href="{{ it.detay_url }}"
+                     class="cf-cal-pill {% if it.yon == 'GIRIS' %}cf-cal-pill--in{% else %}cf-cal-pill--out{% endif %}"
+                     title="{{ it.kaynak_etiketi }} • {{ it.belge_no }} • {{ it.cari_unvan }} • {{ it.tutar|tr_money(it.para_birimi) }}">
+                    {% if it.yon == 'GIRIS' %}+{% else %}-{% endif %}{{ it.tutar|tr_num }} {{ it.para_birimi }} · {{ it.belge_no }}
+                  </a>
+                {% endfor %}
+                {% if cell.kalemler|length > 3 %}
+                  <div class="cell-sub">+{{ cell.kalemler|length - 3 }} belge daha</div>
+                {% endif %}
+                {% if cell.has_items %}
+                  <div class="cf-cal-bal {% if cell.eksi_uyari %}cf-cal-bal--neg{% else %}cf-cal-bal--pos{% endif %}">
+                    {% for pb in proj.active_currencies if cell.giris[pb] > 0 or cell.cikis[pb] > 0 or cell.kumulatif[pb] < 0 %}
+                      <div>{{ cell.kumulatif[pb]|tr_money(pb) }}</div>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+              </div>
+            {% endfor %}
+          {% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  </section>
+{% endif %}
+
+{% if proj.overdue_items %}
+  <section class="fiori-card" style="margin-top:0.9rem;">
+    <div class="fiori-toolbar">
+      <h2 class="fiori-toolbar-title">
+        Dönem Öncesi Vadesi Geçmiş Açık Kalemler
+        <span class="fiori-count-badge">{{ proj.overdue_items|length }}</span>
+      </h2>
+      <span class="cell-sub">{{ proj.baslangic|tr_date }} tarihinden önce vadesi dolmuş, henüz kapanmamış belgeler</span>
+    </div>
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>Vade Tarihi</th>
+            <th>Yön</th>
+            <th>Belge Türü &amp; No</th>
+            <th>Cari Hesap</th>
+            <th>Döviz</th>
+            <th class="num">Açık Tutar</th>
+            <th>Durum</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for it in proj.overdue_items %}
+            <tr class="cf-row-clickable" data-href="{{ it.detay_url }}">
+              <td><span class="cf-kpi-amt--neg">{{ it.vade_tarihi|tr_date }}</span></td>
+              <td>
+                {% if it.yon == 'GIRIS' %}
+                  <span class="fiori-status fiori-status--positive">Giriş</span>
+                {% else %}
+                  <span class="fiori-status fiori-status--negative">Çıkış</span>
+                {% endif %}
+              </td>
+              <td>
+                <a href="{{ it.detay_url }}" style="font-weight:600;color:#0057d2;text-decoration:none;">{{ it.belge_no }}</a>
+                <div class="cell-sub">{{ it.kaynak_etiketi }}</div>
+              </td>
+              <td>{{ it.cari_unvan }}</td>
+              <td><strong>{{ it.para_birimi }}</strong></td>
+              <td class="num">{{ it.tutar|tr_money(it.para_birimi) }}</td>
+              <td><span class="fiori-status fiori-status--negative">Vadesi Geçmiş</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/nakit_akisi.js') }}"></script>
+{% endblock %}

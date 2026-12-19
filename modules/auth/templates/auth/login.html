@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Giriş Yap — MermerERP</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/fiori.css') }}">
+</head>
+<body class="fiori-login-body">
+  <main class="fiori-login-wrap">
+    <section class="fiori-card fiori-login-card">
+      <div class="fiori-login-header">
+        <span class="shellbar-logo" style="width:42px; height:42px; font-size:1.1rem; border-radius:11px;">M</span>
+        <div>
+          <h1 class="fiori-login-title">MermerERP</h1>
+          <p class="fiori-login-subtitle">Kurumsal Kaynak Planlama &bull; Oturum Açma</p>
+        </div>
+      </div>
+
+      {% include 'partials/_flash_messages.html' %}
+
+      <form method="post" action="{{ url_for('auth.login', next=request.args.get('next', '')) }}" class="fiori-login-form" novalidate>
+        <div class="fiori-field">
+          <label class="fiori-label" for="kullanici_adi">Kullanıcı Adı veya E-posta <span class="req">*</span></label>
+          <input
+            id="kullanici_adi"
+            name="kullanici_adi"
+            type="text"
+            data-no-uppercase="true"
+            class="fiori-input"
+            value="{{ kullanici_adi }}"
+            placeholder="ADMIN veya e-posta"
+            autocomplete="username"
+            autofocus
+            required
+          >
+        </div>
+
+        <div class="fiori-field">
+          <label class="fiori-label" for="sifre">Şifre <span class="req">*</span></label>
+          <input
+            id="sifre"
+            name="sifre"
+            type="password"
+            data-no-uppercase="true"
+            class="fiori-input"
+            placeholder="••••••••"
+            autocomplete="current-password"
+            required
+          >
+        </div>
+
+        <button type="submit" class="fiori-btn fiori-btn--emphasized" style="width:100%; height:40px; margin-top:0.35rem;">
+          Giriş Yap
+        </button>
+      </form>
+    </section>
+
+    <p class="fiori-login-foot">MermerERP &bull; Çok Firmalı Kurumsal Kaynak Planlama</p>
+  </main>
+  <script src="{{ url_for('static', filename='js/fiori.js') }}"></script>
+</body>
+</html>

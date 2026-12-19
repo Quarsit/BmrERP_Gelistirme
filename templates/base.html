@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}{{ app_name }}{% endblock %} — {{ app_name }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/fiori.css') }}">
+  {% block extra_css %}{% endblock %}
+</head>
+<body>
+  <!-- SAP Fiori Morning Horizon Shell Bar -->
+  <header class="fiori-shellbar">
+    <div class="fiori-shellbar-inner">
+    <div class="shellbar-left">
+      <a href="{{ url_for('launchpad.index') }}" class="shellbar-brand" title="Ana Sayfa">
+        <span class="shellbar-logo">M</span>
+        <span>{{ app_name }}</span>
+      </a>
+
+      <a
+        id="shellBackBtn"
+        href="{{ nav_back_url or url_for('launchpad.index') }}"
+        data-fallback-url="{{ nav_back_url or url_for('launchpad.index') }}"
+        class="shellbar-back-btn"
+        title="Geri Dön (Esc)"
+        aria-label="Geri Dön (Esc)"
+      >&larr; Geri <kbd class="shellbar-kbd" aria-hidden="true">Esc</kbd></a>
+
+      <span class="shellbar-divider" aria-hidden="true"></span>
+
+      <div class="module-switcher">
+        <button
+          type="button"
+          id="moduleSwitcherBtn"
+          class="module-switcher-btn"
+          aria-haspopup="true"
+          aria-expanded="false"
+        >
+          <span>{% if active_nav_group %}{{ active_nav_group.name }}{% else %}{% block current_app_label %}Ana Sayfa{% endblock %}{% endif %}</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+
+        <nav id="moduleSwitcherMenu" class="module-popover" aria-label="Modül Geçiş Menüsü">
+          {% if active_nav_group %}
+            <a
+              href="{{ url_for('launchpad.index') }}"
+              class="module-popover-link"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+              </svg>
+              <span>Ana Sayfa</span>
+            </a>
+
+            <div class="module-popover-sep"></div>
+            <a
+              href="{{ active_nav_group.url }}"
+              class="module-popover-group"
+              style="display:block; text-decoration:none; color:var(--fiori-brand-hover);"
+            >{{ active_nav_group.name }}</a>
+            {% for tile in active_nav_group.tiles %}
+              <a
+                href="{{ tile.url }}"
+                class="module-popover-link {% if request.endpoint == tile.endpoint %}is-active{% endif %}"
+              >
+                <span>{{ tile.title }}</span>
+              </a>
+            {% endfor %}
+          {% else %}
+            {% if request.endpoint != 'launchpad.index' %}
+              <a
+                href="{{ url_for('launchpad.index') }}"
+                class="module-popover-link"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+                </svg>
+                <span>Ana Sayfa</span>
+              </a>
+              {% if nav_groups %}
+                <div class="module-popover-sep"></div>
+              {% endif %}
+            {% endif %}
+
+            {% for group in nav_groups %}
+              <a
+                href="{{ group.url }}"
+                class="module-popover-link"
+              >
+                <span>{{ group.name }}</span>
+              </a>
+            {% endfor %}
+          {% endif %}
+        </nav>
+      </div>
+
+      {% if nav_groups %}
+        <button
+          type="button"
+          id="allActionsBtn"
+          class="all-actions-btn"
+          aria-haspopup="true"
+          aria-expanded="false"
+          aria-controls="allActionsMenu"
+          title="Tüm Yetkili İşlemler"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.2"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1.2"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1.2"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1.2"></rect>
+          </svg>
+          <span>Tüm İşlemler</span>
+        </button>
+      {% endif %}
+    </div>
+
+    <!-- Global Arama Çubuğu -->
+    <form class="shellbar-search" action="{{ url_for('launchpad.search') }}" method="get" role="search">
+      <span class="shellbar-search-icon" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+      </span>
+      <input
+        id="globalSearchInput"
+        type="search"
+        name="q"
+        value="{{ request.args.get('q', '') if request.endpoint == 'launchpad.search' else '' }}"
+        class="shellbar-search-input"
+        placeholder="Cari, sipariş/proforma veya kasa/banka ara..."
+        autocomplete="off"
+      >
+      <span class="shellbar-search-kbd" aria-hidden="true">/</span>
+    </form>
+
+    <div class="shellbar-right">
+      <!-- Aktif Firma Rozeti: Tıklandığında Firma Seçim Ekranına (/auth/firma-sec) Döner -->
+      {% if active_firma %}
+        <a
+          href="{{ url_for('auth.firma_sec') }}"
+          class="shellbar-company-pill"
+          title="Aktif Firma: {{ active_firma.kod }} - {{ active_firma.unvan }} (Değiştirmek için tıklayın)"
+        >
+          <span class="status-dot {% if not db_online %}is-offline{% endif %}"></span>
+          <span class="shellbar-company-name">{{ active_firma.unvan }}</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polyline points="17 1 21 5 17 9"></polyline>
+            <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+            <polyline points="7 23 3 19 7 15"></polyline>
+            <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+          </svg>
+        </a>
+      {% endif %}
+
+      <!-- Aktif Kullanıcı ve Çıkış -->
+      {% if current_user %}
+        <a
+          href="{{ url_for('auth.sifre_degistir') }}"
+          class="shellbar-avatar"
+          title="{{ current_user.ad_soyad }} ({{ current_user.kullanici_adi }}) — Şifre Değiştir"
+        >{{ current_user.initials }}</a>
+        <a href="{{ url_for('auth.logout') }}" class="fiori-btn fiori-btn--sm" title="Oturumu Kapat">Çıkış Yap</a>
+      {% endif %}
+    </div>
+    </div>
+  </header>
+
+  {% if nav_groups %}
+  <div id="allActionsBackdrop" class="all-actions-backdrop" hidden></div>
+  <nav
+    id="allActionsMenu"
+    class="all-actions-panel"
+    aria-label="Tüm İşlemler Menüsü"
+    data-dropdown-menu
+  >
+    <div class="all-actions-header">
+      <div class="all-actions-search-wrap">
+        <span class="all-actions-search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </span>
+        <input
+          id="allActionsSearch"
+          type="search"
+          class="all-actions-search-input"
+          placeholder="İşlem veya modül ara (ör. konsinye, çek, fatura)..."
+          autocomplete="off"
+          data-no-uppercase="true"
+        >
+      </div>
+      <button type="button" id="allActionsCloseBtn" class="all-actions-close" aria-label="Kapat" title="Kapat (Esc)">&times;</button>
+    </div>
+
+    <div class="all-actions-grid" id="allActionsGrid">
+      {% for group in nav_groups %}
+        <div class="all-actions-col" data-group-name="{{ group.name }}">
+          <a href="{{ group.url }}" class="all-actions-group-title">{{ group.name }}</a>
+          <ul class="all-actions-list">
+            {% for tile in group.tiles %}
+              <li class="all-actions-item" data-search-text="{{ tile.title }} {{ group.name }}">
+                <a
+                  href="{{ tile.url }}"
+                  class="all-actions-link {% if request.endpoint == tile.endpoint %}is-active{% endif %}"
+                >{{ tile.title }}</a>
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endfor %}
+    </div>
+
+    <div id="allActionsEmpty" class="all-actions-empty" hidden>
+      Aramanızla eşleşen yetkili işlem bulunamadı.
+    </div>
+  </nav>
+  {% endif %}
+
+  {% if context_subnav %}
+  <nav class="fiori-subnav" aria-label="{{ context_subnav.group_label }} Hızlı Geçiş">
+    <div class="fiori-subnav-inner">
+      <span class="fiori-subnav-group">{{ context_subnav.group_label }}</span>
+      <span class="fiori-subnav-sep" aria-hidden="true"></span>
+      <div class="fiori-subnav-tabs">
+        {% for tab in context_subnav.tabs %}
+          <a
+            href="{{ tab.url }}"
+            class="fiori-subnav-tab {% if tab.active %}is-active active{% endif %}"
+            {% if tab.active %}aria-current="page"{% endif %}
+          >{{ tab.label }}</a>
+        {% endfor %}
+      </div>
+    </div>
+  </nav>
+  {% endif %}
+
+  <main class="fiori-main">
+    <div class="fiori-top-nav-row">
+      <div class="fiori-top-nav-breadcrumb">
+        {% block breadcrumb %}{% endblock %}
+      </div>
+      {% if parent_hub %}
+        <div class="fiori-top-nav-actions" aria-label="Üst Menü Navigasyonu">
+          <a href="{{ parent_hub.url }}" class="fiori-btn fiori-btn--sm">&larr; {{ parent_hub.title }}</a>
+          <a href="{{ url_for('launchpad.index') }}" class="fiori-btn fiori-btn--sm">Ana Sayfa</a>
+        </div>
+      {% endif %}
+    </div>
+    {% include 'partials/_flash_messages.html' %}
+    {% block content %}{% endblock %}
+
+    <footer class="fiori-footer-note">
+      <span><strong>{{ app_name }}</strong> &bull; {{ app_subtitle }} (v{{ app_version }})</span>
+    </footer>
+  </main>
+
+  <script src="{{ url_for('static', filename='js/fiori.js') }}"></script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

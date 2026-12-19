@@ -1,0 +1,234 @@
+{% extends 'base.html' %}
+
+{% block title %}Yeni Stok Hareketi / Transfer{% endblock %}
+{% block current_app_label %}Stok Hareketleri &amp; Transfer{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('stok.hareketler_list') }}">Stok Hareketleri</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Yeni Hareket / Transfer</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Yeni Stok Hareketi &amp; Depolar Arası Transfer</h1>
+    <p class="fiori-page-subtitle">
+      Tek sevkiyat belgesi altında farklı kategorilerden (PLAKA, BLOK, EBATLI) birden fazla stok lotunu seçip atomik olarak taşıyın veya çıkış/giriş yapın.
+    </p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('stok.hareketler_list') }}" class="fiori-btn">&larr; Hareket Geçmişine Dön</a>
+  </div>
+</div>
+
+<script id="movementLotPoolJson" type="application/json">{{ lot_pool_json|safe }}</script>
+<script id="movementInitialBasketJson" type="application/json">{{ initial_basket_json|safe }}</script>
+
+<form id="bulkMovementForm" method="post" class="fiori-compact" data-can-see-cost="{{ 'true' if can_see_cost else 'false' }}" novalidate>
+  <input type="hidden" name="bulk_mode" value="1">
+  <input type="hidden" name="items_json" id="bulkItemsJsonInput" value="[]">
+
+  <!-- 1. Üst Ortak Sevkiyat Bilgileri -->
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">1. Ortak Sevkiyat &amp; Hareket Bilgileri</h2>
+    <div class="fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="hareket_tipi">Hareket Tipi <span class="req">*</span></label>
+        <select id="hareket_tipi" name="hareket_tipi" class="fiori-select" required>
+          {% for tip in hareket_tipleri %}
+            <option value="{{ tip }}" {% if form_data.get('hareket_tipi') == tip %}selected{% endif %}>{{ tip }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="tarih">İşlem Tarihi <span class="req">*</span></label>
+        <input
+          id="tarih"
+          name="tarih"
+          type="date"
+          class="fiori-input"
+          value="{{ form_data.get('tarih', '') }}"
+          required
+        >
+      </div>
+
+      <div class="fiori-field" id="kaynakDepoWrapper">
+        <label class="fiori-label" for="kaynak_depo_id">Kaynak Depo</label>
+        <select id="kaynak_depo_id" name="kaynak_depo_id" class="fiori-select">
+          <option value="">Tüm Depolar</option>
+          {% for d in depolar %}
+            <option value="{{ d.id }}" {% if form_data.get('kaynak_depo_id')|string == d.id|string %}selected{% endif %}>
+              {{ d.depo_kodu }} — {{ d.depo_adi }} ({{ d.depo_tipi }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field" id="hedefDepoWrapper">
+        <label class="fiori-label" for="hedef_depo_id">Hedef Depo / Fason Atölye <span class="req">*</span></label>
+        <select id="hedef_depo_id" name="hedef_depo_id" class="fiori-select">
+          <option value="">Hedef depo seçiniz...</option>
+          {% for d in depolar %}
+            <option value="{{ d.id }}" {% if form_data.get('hedef_depo_id')|string == d.id|string %}selected{% endif %}>
+              {{ d.depo_kodu }} — {{ d.depo_adi }} ({{ d.depo_tipi }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="belge_no">Sevkiyat / İrsaliye Ref. No</label>
+        <input
+          id="belge_no"
+          name="belge_no"
+          type="text"
+          class="fiori-input fiori-input--code"
+          value="{{ form_data.get('belge_no', '') }}"
+          placeholder="Otomatik: {{ suggested_belge_no }}"
+          maxlength="60"
+        >
+        <span class="fiori-help">Boş bırakılırsa otomatik sevkiyat kodu atanır.</span>
+      </div>
+
+      <div class="fiori-field fiori-field--span3">
+        <label class="fiori-label" for="aciklama">Açıklama / Araç Plaka Notu</label>
+        <input
+          id="aciklama"
+          name="aciklama"
+          type="text"
+          class="fiori-input"
+          value="{{ form_data.get('aciklama', '') }}"
+          placeholder="Örn: 20 ABC 123 plakalı tır ile merkez depodan liman sahasına sevk edildi"
+        >
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Çoklu Ürün Seçici (Kategori & Lot Filtreli) -->
+  <section class="fiori-card fiori-object-section">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.6rem;">
+      <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">
+        2. Çoklu Stok Seçici <span class="fiori-count-badge" id="pickerVisibleCount">0</span>
+      </h2>
+      <div style="display:flex; align-items:center; gap:0.65rem;">
+        <span class="muted-cell" id="pickerCheckedInfo" style="font-size:0.8rem;">0 kayıt seçili</span>
+        <button type="button" id="addSelectedToBasketBtn" class="fiori-btn fiori-btn--emphasized fiori-btn--sm" disabled>
+          + Seçilenleri Sevkiyat Listesine Ekle
+        </button>
+      </div>
+    </div>
+
+    <div class="fiori-form-grid--4" style="margin-bottom:0.65rem;">
+      <div class="fiori-field">
+        <label class="fiori-label" for="pickerKategori">Kategori</label>
+        <select id="pickerKategori" class="fiori-select">
+          <option value="">Tümü (PLAKA / BLOK / EBATLI)</option>
+          {% for kat in stok_kategorileri %}
+            <option value="{{ kat }}">{{ kat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field">
+        <label class="fiori-label" for="pickerTasCinsi">Taş Cinsi</label>
+        <select id="pickerTasCinsi" class="fiori-select">
+          <option value="">Tümü</option>
+          {% for tc in tas_cinsleri %}
+            <option value="{{ tc.id }}">{{ tc.ad }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fiori-field fiori-field--span2">
+        <label class="fiori-label" for="pickerSearch">Blok / Lot / Kasa Arama</label>
+        <input
+          id="pickerSearch"
+          type="text"
+          class="fiori-input"
+          placeholder="Lot no, blok no, kasa no, taş cinsi veya depo ara..."
+          autocomplete="off"
+        >
+      </div>
+    </div>
+
+    <div class="fiori-table-wrap" style="max-height:270px; overflow-y:auto; border:1px solid var(--fiori-border); border-radius:8px;">
+      <table class="fiori-table" id="pickerLotsTable">
+        <thead>
+          <tr>
+            <th style="width:36px; text-align:center;">
+              <input type="checkbox" id="pickerSelectAll" title="Görünür tüm satırları seç">
+            </th>
+            <th>Stok Kodu</th>
+            <th>Kategori</th>
+            <th>Taş Cinsi &amp; Özellik</th>
+            <th>Depo</th>
+            <th>Ölçü (cm)</th>
+            <th class="num">Adet</th>
+            <th class="num">Mevcut Miktar</th>
+            <th>Durum</th>
+          </tr>
+        </thead>
+        <tbody id="pickerLotsBody"></tbody>
+      </table>
+    </div>
+    <p class="fiori-help" style="margin-top:0.4rem;">
+      Farklı kategorilerden (ör. önce <strong>PLAKA</strong>, ardından <strong>BLOK</strong>) seçim yapıp art arda <strong>Seçilenleri Sevkiyat Listesine Ekle</strong> diyerek aynı sevkiyatta birleştirebilirsiniz.
+    </p>
+  </section>
+
+  <!-- 3. Sevkiyat Kalemleri Listesi (Sepet) -->
+  <section class="fiori-card fiori-object-section">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.6rem;">
+      <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">
+        3. Sevkiyat Kalemleri Listesi <span class="fiori-count-badge" id="basketCountBadge">0</span>
+      </h2>
+      <div id="basketSummaryStrip" style="display:flex; flex-wrap:wrap; gap:0.45rem; font-size:0.8rem;"></div>
+    </div>
+
+    <div id="basketValidationAlert" class="fiori-messagestrip fiori-messagestrip--negative" style="display:none; margin-bottom:0.65rem;">
+      <div class="fiori-messagestrip-body">
+        <span id="basketValidationText"></span>
+      </div>
+    </div>
+
+    <div class="fiori-table-wrap" style="border:1px solid var(--fiori-border); border-radius:8px;">
+      <table class="fiori-table" id="basketTable">
+        <thead>
+          <tr>
+            <th style="width:40px;">#</th>
+            <th>Stok Kodu</th>
+            <th>Kategori</th>
+            <th>Taş Cinsi &amp; Özellik</th>
+            <th>Kaynak Depo</th>
+            <th class="num">Mevcut</th>
+            <th class="num" style="min-width:140px;">Hareket Miktarı</th>
+            <th class="num" id="basketAdetColHead" style="width:105px;">Kısmi Adet</th>
+            {% if can_see_cost %}
+              <th class="num" style="width:125px;">Birim Fiyat</th>
+            {% endif %}
+            <th class="actions-col" style="width:82px;">İşlem</th>
+          </tr>
+        </thead>
+        <tbody id="basketRowsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="fiori-object-footer">
+    <a href="{{ url_for('stok.hareketler_list') }}" class="fiori-btn">İptal</a>
+    <button type="submit" id="submitBulkMovementBtn" class="fiori-btn fiori-btn--emphasized">
+      Sevkiyatı / Hareketi Kaydet
+    </button>
+  </div>
+</form>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('stok.static', filename='stok/stok.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,329 @@
+{# 4 Adımlı Akıllı Excel'den Toplu Stok İçe Aktarma Modalı (BLOK / PLAKA / EBATLI) #}
+{% if can_write('stok') %}
+  <div
+    id="stokExcelImportModal"
+    class="fiori-modal-backdrop"
+    style="display:none;"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="stokExcelModalTitle"
+    data-excel-wizard="true"
+    data-mode="stok"
+    data-open-btn="btnOpenExcelImportModal"
+    data-inspect-url="{{ url_for('stok.api_excel_inspect') }}"
+    data-preview-url="{{ url_for('stok.api_excel_preview') }}"
+    data-commit-url="{{ url_for('stok.lotlar_excel_import') }}"
+  >
+    <div class="fiori-modal-dialog" style="max-width:860px;">
+      <div class="fiori-modal-header">
+        <div>
+          <h3 id="stokExcelModalTitle" class="fiori-modal-title">Excel'den Toplu Stok İçe Aktar</h3>
+          <p class="fiori-modal-subtitle">Tedarikçi veya üreticiden gelen .xlsx / .xls dosyalarını 4 adımda BLOK, PLAKA veya EBATLI stok olarak içeri alın.</p>
+        </div>
+        <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm" data-excel-close aria-label="Kapat">&times;</button>
+      </div>
+
+      <form
+        method="post"
+        action="{{ url_for('stok.lotlar_excel_import') }}"
+        enctype="multipart/form-data"
+        class="fiori-compact"
+        data-excel-form
+      >
+        <input type="hidden" name="mapping_json" value="{}" data-excel-mapping-json>
+
+        <div class="fiori-modal-body">
+          <!-- 4 Adımlı İlerleme Şeridi -->
+          <div class="excel-wizard-stepper" role="tablist">
+            <button type="button" class="excel-step-pill is-active" data-excel-step-btn="1">
+              <span class="excel-step-num">1</span>
+              <span>Dosya Seçimi</span>
+            </button>
+            <button type="button" class="excel-step-pill" data-excel-step-btn="2" disabled>
+              <span class="excel-step-num">2</span>
+              <span>Sayfa &amp; Ürün Tipi</span>
+            </button>
+            <button type="button" class="excel-step-pill" data-excel-step-btn="3" disabled>
+              <span class="excel-step-num">3</span>
+              <span>Sütun Eşleştirme</span>
+            </button>
+            <button type="button" class="excel-step-pill" data-excel-step-btn="4" disabled>
+              <span class="excel-step-num">4</span>
+              <span>Ortak Bilgiler</span>
+            </button>
+          </div>
+
+          <!-- Dosya Özet Bandı -->
+          <div class="excel-file-summary" style="display:none;" data-excel-file-summary>
+            <span data-excel-file-summary-text></span>
+            <button type="button" class="fiori-btn fiori-btn--transparent fiori-btn--sm" data-excel-change-file>Farklı Dosya Seç</button>
+          </div>
+
+          <!-- Hata Kutusu -->
+          <div class="excel-error-box" style="display:none;" data-excel-errors></div>
+
+          <!-- ADIM 1: Dosya Seçimi -->
+          <div class="excel-step-pane is-active" data-excel-step-pane="1">
+            <input
+              type="file"
+              name="excel_file"
+              accept=".xlsx,.xls,.xlsm"
+              style="display:none;"
+              data-excel-file
+            >
+            <div class="excel-dropzone" data-excel-dropzone>
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--fiori-brand)" stroke-width="1.8" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <line x1="12" y1="18" x2="12" y2="12"/>
+                <polyline points="9 15 12 12 15 15"/>
+              </svg>
+              <div style="font-weight:700; color:var(--fiori-text); font-size:0.92rem;">
+                Excel dosyasını buraya sürükleyin veya seçmek için tıklayın
+              </div>
+              <div class="fiori-help" style="margin:0;">
+                Desteklenen biçimler: <strong>.xlsx</strong>, <strong>.xlsm</strong>, <strong>.xls</strong> (Türkçe &amp; İngilizce sütun başlıkları otomatik tanınır)
+              </div>
+            </div>
+          </div>
+
+          <!-- ADIM 2: Sayfa (Sheet) & Ürün Tipi -->
+          <div class="excel-step-pane" data-excel-step-pane="2">
+            <div class="fiori-callout cost-modal-info" style="margin-top:0; margin-bottom:0.75rem;">
+              Excel'deki hangi çalışma sayfasının içe aktarılacağını ve satırların stok türünü seçiniz. Adım 3'teki sütun eşleştirme alanları seçilen ürün tipine göre otomatik güncellenir.
+            </div>
+            <div class="fiori-form-grid fiori-form-grid--2">
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_sheet">Çalışma Sayfası (Sheet) <span class="req">*</span></label>
+                <select id="ex_sheet" name="sheet_name" class="fiori-select" data-excel-sheet></select>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_kategori">Ürün Tipi <span class="req">*</span></label>
+                <select id="ex_kategori" name="kategori" class="fiori-select" data-excel-kategori>
+                  <option value="PLAKA" selected>PLAKA (Tekil plaka serisi — m²)</option>
+                  <option value="BLOK">BLOK (Blok bazlı — m³ / ton)</option>
+                  <option value="EBATLI">EBATLI (Kasa / parti bazlı — m² / adet)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- ADIM 3: Otomatik Sütun Eşleştirme & Canlı Önizleme -->
+          <div class="excel-step-pane" data-excel-step-pane="3">
+            <p class="fiori-help" style="margin:0 0 0.55rem;">
+              Başlıklardan otomatik tahmin edilen eşleştirmeleri kontrol edin. Excel'de bulunmayan opsiyonel alanlar Adım 4'teki ortak bilgilerden tamamlanır.
+            </p>
+            <div class="excel-mapping-grid" data-excel-mapping-grid></div>
+
+            <div class="excel-preview-summary" data-excel-preview-summary>
+              Önizleme hesaplanıyor...
+            </div>
+            <div class="excel-error-box" style="display:none;" data-excel-preview-errors></div>
+
+            <div class="fiori-table-wrap" style="padding:0; background:transparent;">
+              <table class="fiori-table fiori-table--compact">
+                <thead>
+                  <tr>
+                    <th class="num" style="width:52px;">Satır</th>
+                    <th>Kod / Blok</th>
+                    <th>Ölçü</th>
+                    <th class="num">Adet</th>
+                    <th class="num">Hesaplanan Miktar</th>
+                    <th>Cins</th>
+                    <th class="num">Birim Fiyat</th>
+                  </tr>
+                </thead>
+                <tbody data-excel-preview-tbody>
+                  <tr>
+                    <td colspan="7" class="muted-cell" style="text-align:center; padding:0.75rem;">Dosya seçildiğinde ilk 5 satır burada önizlenir.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- ADIM 4: Tüm Satırlar İçin Ortak Bilgiler -->
+          <div class="excel-step-pane" data-excel-step-pane="4">
+            <div class="fiori-callout cost-modal-info" style="margin-top:0; margin-bottom:0.7rem;">
+              Bu alandaki ortak değerler Excel satırında eksik olan sütunlar için devreye girer. <strong>Fiyatlar KDV dahil</strong> işaretliyse stoğun birim maliyetine yalnızca KDV hariç net tutar, tedarikçi carisine ise KDV dahil toplam fatura tutarı işlenir.
+            </div>
+
+            <!-- Satır 1: Kaynak + Hedef Depo + Konum + Ortak Blok/Parti No -->
+            <div class="fiori-form-grid fiori-form-grid--4">
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_kaynak">Kaynak <span class="req">*</span></label>
+                <select id="ex_kaynak" name="kaynak" class="fiori-select">
+                  <option value="SATIN ALMA" selected>Satın alma — tedarikçiden alındı</option>
+                  <option value="ÜRETİM">Kendi Üretim / Stok Girişi</option>
+                </select>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_depo">Hedef Depo <span class="req">*</span></label>
+                <select id="ex_depo" name="depo_id" class="fiori-select" required>
+                  <option value="">— Depo seçiniz —</option>
+                  {% for d in depolar %}
+                    {% if d.aktif %}
+                      <option value="{{ d.id }}">{{ d.depo_kodu }} - {{ d.depo_adi }}</option>
+                    {% endif %}
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_konum">Konum (opsiyonel)</label>
+                <input id="ex_konum" name="konum" type="text" class="fiori-input" placeholder="Örn: A-12 / SAHA 2" maxlength="60">
+              </div>
+              <div class="fiori-field" data-excel-only-kat="PLAKA,EBATLI">
+                <label class="fiori-label" for="ex_ortak_blok">Ortak Blok / Parti No</label>
+                <input id="ex_ortak_blok" name="ortak_blok_no" type="text" class="fiori-input fiori-input--code" placeholder="Örn: K6572" maxlength="60" data-excel-ortak-blok>
+              </div>
+            </div>
+
+            <!-- Satır 2: Cins (ortak) + Özellik/Yüzey (ortak) + Ortak Kalınlık + Tedarikçi -->
+            <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.6rem;">
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_tas">Cins (ortak)</label>
+                <select id="ex_tas" name="tas_cinsi_id" class="fiori-select" data-excel-tas-cinsi>
+                  <option value="">— Excel'den al / Seç —</option>
+                  {% for tc in tas_cinsleri %}
+                    <option value="{{ tc.id }}">{{ tc.ad }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="fiori-field" data-excel-only-kat="PLAKA,EBATLI">
+                <label class="fiori-label" for="ex_yuzey">Özellik / Yüzey (ortak)</label>
+                <select id="ex_yuzey" name="yuzey_islemi_id" class="fiori-select">
+                  <option value="">— Excel'den al / Seç —</option>
+                  {% for yz in yuzey_islemleri %}
+                    <option value="{{ yz.id }}">{{ yz.ad }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="fiori-field" data-excel-only-kat="PLAKA,EBATLI">
+                <label class="fiori-label" for="ex_kal">Ortak Kalınlık (cm)</label>
+                <input id="ex_kal" name="kalinlik_cm" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="2,00" data-excel-default-kal>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_tedarikci">Tedarikçi / Üretici (cari)</label>
+                <select id="ex_tedarikci" name="tedarikci_id" class="fiori-select">
+                  <option value="">— yok —</option>
+                  {% for c in maliyet_cariler %}
+                    <option value="{{ c.id }}">{{ c.unvan }} ({{ c.cari_kodu }})</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+
+            <!-- Satır 3: Döviz + Alış Fiyatı (ortak) + Fiyat Birimi + Alış Tipi -->
+            <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.6rem;">
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_pb">Döviz</label>
+                <select id="ex_pb" name="para_birimi" class="fiori-select">
+                  <option value="USD" selected>USD</option>
+                  <option value="EUR">EUR</option>
+                  <option value="TRY">TRY</option>
+                </select>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_fiyat">Alış Fiyatı (ortak)</label>
+                <input id="ex_fiyat" name="alis_fiyati" type="text" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="0,00">
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_fiyat_birim">Fiyat Birimi</label>
+                <select id="ex_fiyat_birim" name="fiyatlandirma_birimi" class="fiori-select" data-excel-fiyat-birimi>
+                  <option value="M2" selected>m²</option>
+                  <option value="TON">ton</option>
+                  <option value="ADET">adet</option>
+                </select>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_alis_tipi">Alış Tipi</label>
+                <select id="ex_alis_tipi" name="alis_tipi" class="fiori-select" data-excel-alis-tipi>
+                  <option value="YURT_ICI_KDVLI" selected>Yurt içi — KDV'li</option>
+                  <option value="YURT_ICI_KDVSIZ">Yurt içi — KDV'siz</option>
+                  <option value="ITHALAT">İthalat</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Satır 4: Fatura Durumu + Fatura No + KDV Oranı + KDV Dahil -->
+            <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.6rem;">
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_fatura_durum">Fatura Durumu</label>
+                <select id="ex_fatura_durum" name="fatura_durumu" class="fiori-select" data-excel-fatura-durumu>
+                  <option value="FATURALI" selected>Faturalı — mal + fatura birlikte</option>
+                  <option value="FATURA_BEKLENIYOR">Fatura Bekleniyor</option>
+                </select>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_fatura_no">Fatura No</label>
+                <input id="ex_fatura_no" name="fatura_no" type="text" class="fiori-input fiori-input--code" placeholder="FTR-2026-001" maxlength="60">
+              </div>
+              <div class="fiori-field" data-excel-kdv-field>
+                <label class="fiori-label" for="ex_kdv">KDV Oranı (%)</label>
+                <select id="ex_kdv" name="kdv_orani" class="fiori-select">
+                  {% if kdv_oranlari %}
+                    {% for ko in kdv_oranlari %}
+                      <option value="{{ ko.oran_str }}" {% if ko.oran == 20 %}selected{% endif %}>%{{ ko.oran_str }}</option>
+                    {% endfor %}
+                  {% else %}
+                    <option value="0">%0</option>
+                    <option value="10">%10</option>
+                    <option value="20" selected>%20</option>
+                  {% endif %}
+                </select>
+              </div>
+              <div class="fiori-field" style="justify-content:flex-end;" data-excel-kdv-field>
+                <label class="fiori-switch-wrap" for="ex_kdv_dahil" style="height:33px;">
+                  <input id="ex_kdv_dahil" name="kdv_dahil" type="checkbox" value="on">
+                  <span class="fiori-label" style="margin:0; cursor:pointer;">Fiyatlar KDV dahil</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="fiori-help" style="display:none; color:var(--fiori-crit-text); font-weight:600; margin-top:0.3rem;" data-excel-fatura-hint>
+              Fatura Bekleniyor seçildiğinde tedarikçi carisine hareket oluşturulmaz; fatura geldiğinde işlenebilir.
+            </div>
+
+            <!-- Satır 5: Giriş Tarihi + Alış/Fatura Tarihi + Başlangıç Plaka No + Hariç Plaka No'ları -->
+            <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.6rem;">
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_giris_tarih">Giriş Tarihi <span class="req">*</span></label>
+                <input id="ex_giris_tarih" name="giris_tarihi" type="date" class="fiori-input" value="{{ today_iso }}" required>
+              </div>
+              <div class="fiori-field">
+                <label class="fiori-label" for="ex_fatura_tarih">Alış / Fatura Tarihi</label>
+                <input id="ex_fatura_tarih" name="fatura_tarihi" type="date" class="fiori-input" value="{{ today_iso }}">
+              </div>
+              <div class="fiori-field" data-excel-only-kat="PLAKA">
+                <label class="fiori-label" for="ex_baslangic_no">Başlangıç Plaka No</label>
+                <input id="ex_baslangic_no" name="baslangic_plaka_no" type="number" min="0" step="1" class="fiori-input fiori-input--num" placeholder="Oto (1 veya devam)" data-excel-start-no>
+              </div>
+              <div class="fiori-field" data-excel-only-kat="PLAKA">
+                <label class="fiori-label" for="ex_haric_no">Hariç Tutulacak No'lar</label>
+                <input id="ex_haric_no" name="haric_plaka_nolari" type="text" class="fiori-input fiori-input--code" data-no-uppercase="true" placeholder="Örn: 5, 7, 8" data-excel-excl-no>
+              </div>
+            </div>
+
+            <div class="quick-lot-alloc-preview" style="margin-top:0.55rem;" data-excel-only-kat="PLAKA" data-excel-slab-range>
+              Excel'den okunacak plaka adedine göre numara aralığı burada gösterilir.
+            </div>
+
+            <!-- Satır 6: Açıklama (ortak) -->
+            <div class="fiori-field" style="margin-top:0.6rem;">
+              <label class="fiori-label" for="ex_aciklama">Açıklama (ortak)</label>
+              <input id="ex_aciklama" name="aciklama" type="text" class="fiori-input" placeholder="Opsiyonel parti / sevkiyat / kalite notu">
+            </div>
+          </div>
+        </div>
+
+        <div class="excel-modal-footer">
+          <button type="button" class="fiori-btn" style="display:none;" data-excel-prev>&larr; Geri</button>
+          <div style="display:flex; gap:0.5rem; margin-left:auto;">
+            <button type="button" class="fiori-btn fiori-btn--emphasized" data-excel-next disabled>İleri &rarr;</button>
+            <button type="submit" class="fiori-btn fiori-btn--emphasized" style="display:none;" data-excel-submit>Stokları İçe Aktar</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
