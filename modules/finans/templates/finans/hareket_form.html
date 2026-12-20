@@ -24,7 +24,7 @@
   </div>
 </div>
 
-<form method="post" action="{{ url_for('finans.hareket_create') }}" class="fiori-compact">
+<form method="post" action="{{ url_for('finans.hareket_create') }}" class="fiori-compact" data-idempotent="true">
   <section class="fiori-card fiori-object-section">
     <h2 class="fiori-section-heading">1. İşlem &amp; Hesap Bilgileri</h2>
     <div class="fiori-form-grid fiori-form-grid--4">

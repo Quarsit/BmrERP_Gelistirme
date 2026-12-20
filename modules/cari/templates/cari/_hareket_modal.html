@@ -33,7 +33,7 @@
       <button type="button" class="fiori-btn fiori-btn--sm js-close-cari-modal" aria-label="Kapat">&times;</button>
     </div>
 
-    <form id="cariHareketForm" method="post" action="{{ url_for('cari.hareket_create') }}" class="fiori-compact" novalidate>
+    <form id="cariHareketForm" method="post" data-idempotent="true" action="{{ url_for('cari.hareket_create') }}" class="fiori-compact" novalidate>
       <input type="hidden" name="next_url" value="{{ modal_next_url }}">
       {% if modal_fixed_cari %}
         <input type="hidden" id="cm_cari_id" name="cari_id" value="{{ modal_fixed_cari.id }}">

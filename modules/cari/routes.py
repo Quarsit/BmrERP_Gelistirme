@@ -24,6 +24,7 @@ from core.auth import (
 )
 from core.database import get_db
 from core.i18n_docs import format_doc_date, format_doc_number, resolve_doc_lang
+from core.idempotency import idempotent_post
 from core.inventory import list_orders_for_cari
 from core.models import (
     PARA_BIRIMLERI,
@@ -268,6 +269,7 @@ def hareketler_export():
 
 @cari_bp.route("/hareket/kaydet", methods=["POST"])
 @require_permission("finans", "yazma")
+@idempotent_post
 def hareket_create():
     """Kapsamlı modal üzerinden yeni cari hareketi atomik kaydeder."""
     db = get_db()

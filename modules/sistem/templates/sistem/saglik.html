@@ -1,0 +1,99 @@
+{% extends 'base.html' %}
+
+{% block title %}Sistem Sağlığı{% endblock %}
+{% block current_app_label %}Sistem Sağlığı{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('sistem.denetim_kayitlari') }}">Sistem Yönetimi</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>Sistem Sağlığı</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Sistem Sağlığı &amp; Veri Tutarlılığı</h1>
+    <p class="fiori-page-subtitle">Salt-okunur tarama: cari/kasa-banka bakiye mutabakatı, onaylı fatura bağlantıları ve yedek yaşı. Hiçbir kayıt değiştirilmez.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a href="{{ url_for('sistem.sistem_sagligi') }}" class="fiori-btn fiori-btn--emphasized">Yeniden Tara</a>
+  </div>
+</div>
+
+<section class="fiori-kpi-strip" aria-label="Sağlık Özeti">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Sorun</span>
+    <span class="fiori-kpi-value" style="color: var(--fiori-neg-text);">{{ rapor.sorun_sayisi }}</span>
+    <span class="fiori-kpi-sub">Kritik tutarsızlık</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Uyarı</span>
+    <span class="fiori-kpi-value">{{ rapor.uyari_sayisi }}</span>
+    <span class="fiori-kpi-sub">İncelenmesi gereken</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Kontrol</span>
+    <span class="fiori-kpi-value">{{ rapor.kontroller|length }}</span>
+    <span class="fiori-kpi-sub">Çalıştırılan tarama</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Durum</span>
+    <span class="fiori-kpi-value">
+      {% if rapor.saglikli %}<span class="fiori-status fiori-status--positive">Sağlıklı</span>
+      {% elif rapor.sorun_sayisi %}<span class="fiori-status fiori-status--negative">Sorun Var</span>
+      {% else %}<span class="fiori-status fiori-status--info">Uyarı Var</span>{% endif %}
+    </span>
+    <span class="fiori-kpi-sub">{{ rapor.uretim_zamani|tr_date }} {{ rapor.uretim_zamani.strftime('%H:%M') }}</span>
+  </div>
+</section>
+
+<section class="fiori-card" style="margin-bottom:1rem;">
+  <div class="fiori-toolbar">
+    <strong>Yapılan Kontroller</strong>
+  </div>
+  <ul style="margin:0.5rem 1rem 1rem 1.5rem;">
+    {% for kod, ad in rapor.kontroller %}<li>{{ ad }}</li>{% endfor %}
+  </ul>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <strong>Bulgular</strong>
+    <span class="fiori-count-badge">{{ rapor.bulgular|length }}</span>
+  </div>
+  {% if rapor.bulgular %}
+  <div class="fiori-table-wrap">
+    <table class="fiori-table">
+      <thead>
+        <tr>
+          <th>Seviye</th>
+          <th>Kontrol</th>
+          <th>Kayıt</th>
+          <th>Açıklama</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in rapor.bulgular %}
+        <tr>
+          <td>
+            <span class="fiori-status {{ 'fiori-status--negative' if b.seviye == 'KRITIK' else ('fiori-status--info' if b.seviye == 'UYARI' else 'fiori-status--neutral') }}">{{ b.seviye_etiketi }}</span>
+          </td>
+          <td>{{ b.baslik }}</td>
+          <td>{{ b.kayit or '-' }}</td>
+          <td>{{ b.mesaj }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="fiori-empty">
+    <p>Tutarsızlık bulunamadı. Sistem sağlıklı görünüyor.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

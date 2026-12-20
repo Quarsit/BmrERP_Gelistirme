@@ -311,6 +311,10 @@ def _resolve_card_metrics(db: Session, card: HubCardSpec, firma_id: int | None) 
             ), card.footer
         if key == "sistem-denetim":
             return count_audit_today(db), card.footer
+        if key == "sistem-sagligi":
+            from core.sistem_sagligi import rozet_sayisi
+
+            return rozet_sayisi(db, firma_id), card.footer
         if key == "veritabani-yedekleme":
             return len(list_backups()), card.footer
     except Exception:  # noqa: BLE001

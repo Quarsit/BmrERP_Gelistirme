@@ -29,7 +29,7 @@
 <script id="movementLotPoolJson" type="application/json">{{ lot_pool_json|tojson }}</script>
 <script id="movementInitialBasketJson" type="application/json">{{ initial_basket_json|tojson }}</script>
 
-<form id="bulkMovementForm" method="post" class="fiori-compact" data-can-see-cost="{{ 'true' if can_see_cost else 'false' }}" novalidate>
+<form id="bulkMovementForm" method="post" data-idempotent="true" class="fiori-compact" data-can-see-cost="{{ 'true' if can_see_cost else 'false' }}" novalidate>
   <input type="hidden" name="bulk_mode" value="1">
   <input type="hidden" name="items_json" id="bulkItemsJsonInput" value="[]">
 

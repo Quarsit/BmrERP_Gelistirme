@@ -51,6 +51,7 @@
       </form>
     {% endif %}
     <a href="{{ url_for('sevkiyat.sevkiyat_packing_list', sevkiyat_id=sevkiyat.id) }}" target="_blank" class="fiori-btn">Packing List</a>
+        <a href="{{ url_for('fatura.sevkiyat_commercial_invoice', sevkiyat_id=sevkiyat.id) }}" target="_blank" class="fiori-btn">Commercial Invoice</a>
     <a href="{{ url_for('sevkiyat.sevkiyat_packing_list', sevkiyat_id=sevkiyat.id, format='pdf', download='1') }}" class="fiori-btn">Packing List PDF</a>
     <button type="button" class="fiori-btn js-open-shipment-email-modal">Evrakları E-Posta Gönder</button>
     <a href="{{ url_for('sevkiyat.sevkiyat_print', sevkiyat_id=sevkiyat.id, lang='tr') }}" target="_blank" class="fiori-btn">İrsaliye (TR)</a>

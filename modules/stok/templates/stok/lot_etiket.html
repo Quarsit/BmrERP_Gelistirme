@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ 'STONE LABEL' if lang == 'en' else 'KASA / PLAKA ETİKETİ' }} — {{ etiket.kod }}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2d3e; margin: 16px 22px; font-size: 12px; background: #f0f2f5; }
+    .no-print { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 12px; background: #fff; border: 1px solid #dce3ea; border-radius: 8px; }
+    .btn { display: inline-block; padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; color: #1d2d3e; text-decoration: none; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn--primary { background: #0057d2; border-color: #0057d2; color: #fff; }
+    .doc-lang-toggle { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #f1f5f9; }
+    .doc-lang-btn { padding: 5px 11px; font-size: 12px; text-decoration: none; }
+    .doc-lang-btn--active { background: #0a6ed1; color: #fff; font-weight: 600; }
+    .doc-lang-btn--inactive { background: #f1f5f9; color: #94a3b8; }
+    .labels { display: flex; flex-wrap: wrap; gap: 10px; }
+    .label { width: 100mm; min-height: 150mm; background: #fff; border: 2px solid #1d2d3e; border-radius: 4px; padding: 6mm; display: flex; flex-direction: column; gap: 3mm; page-break-inside: avoid; break-inside: avoid; }
+    .label-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1d2d3e; padding-bottom: 2mm; }
+    .label-firm { font-weight: 800; font-size: 13px; }
+    .label-cat { background: #1d2d3e; color: #fff; padding: 1mm 3mm; font-weight: 700; font-size: 11px; border-radius: 3px; }
+    .label-code { font-size: 26px; font-weight: 800; letter-spacing: 0.5px; text-align: center; padding: 3mm 0; border: 1px dashed #556b82; border-radius: 4px; font-variant-numeric: tabular-nums; word-break: break-all; }
+    .label-stone { font-size: 18px; font-weight: 700; text-align: center; }
+    .label-sub { text-align: center; color: #556b82; font-size: 12px; }
+    table.kv { width: 100%; border-collapse: collapse; }
+    table.kv th, table.kv td { border: 1px solid #cbd5e1; padding: 2mm 2.5mm; text-align: left; font-size: 12px; }
+    table.kv th { background: #f1f5f9; width: 40%; font-size: 10.5px; text-transform: uppercase; color: #556b82; }
+    table.kv td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+    .label-foot { margin-top: auto; display: flex; justify-content: space-between; font-size: 10px; color: #556b82; border-top: 1px solid #cbd5e1; padding-top: 2mm; }
+    @page { size: 100mm 150mm; margin: 0; }
+    @media print {
+      body { margin: 0; background: #fff; }
+      .no-print { display: none !important; }
+      .labels { display: block; }
+      .label { border-radius: 0; margin: 0; page-break-after: always; break-after: page; height: 150mm; }
+    }
+  </style>
+</head>
+<body>
+  {% set is_en = (lang == 'en') %}
+  <div class="no-print">
+    <a class="btn" href="{{ url_for('stok.lot_detail', lot_id=lot.id) }}">&larr; Stok Detayı</a>
+    <div class="doc-lang-toggle" role="group" aria-label="Etiket Dili">
+      <a class="doc-lang-btn {{ 'doc-lang-btn--active' if not is_en else 'doc-lang-btn--inactive' }}" href="{{ url_for('stok.lot_etiket', lot_id=lot.id, lang='tr', kopya=kopya, dara_kg=dara_giris or None) }}">TR</a>
+      <a class="doc-lang-btn {{ 'doc-lang-btn--active' if is_en else 'doc-lang-btn--inactive' }}" href="{{ url_for('stok.lot_etiket', lot_id=lot.id, lang='en', kopya=kopya, dara_kg=dara_giris or None) }}">EN</a>
+    </div>
+    <form method="get" action="{{ url_for('stok.lot_etiket', lot_id=lot.id) }}" style="display:inline-flex; gap:6px; align-items:center;">
+      <input type="hidden" name="lang" value="{{ lang }}">
+      <label>{{ 'Copies' if is_en else 'Kopya' }} <input type="number" name="kopya" min="1" max="50" value="{{ kopya }}" style="width:60px;"></label>
+      <label>{{ 'Tare (kg)' if is_en else 'Dara (kg)' }} <input type="text" name="dara_kg" inputmode="decimal" value="{{ dara_giris }}" style="width:70px;"></label>
+      <button type="submit" class="btn">{{ 'Update' if is_en else 'Güncelle' }}</button>
+    </form>
+    <button type="button" class="btn btn--primary" onclick="window.print()">Yazdır</button>
+  </div>
+
+  <div class="labels">
+    {% for i in range(kopya) %}
+    <section class="label">
+      <div class="label-head">
+        <div>
+          <div class="label-firm">{{ firma_unvan or 'MERMER ERP' }}</div>
+          <div style="color:#556b82; font-size:10.5px;">{{ etiket.mensei or ('Türkiye' if not is_en else 'Turkey') }}</div>
+        </div>
+        <div class="label-cat">{{ etiket.kategori_etiket }}</div>
+      </div>
+
+      <div class="label-code">{{ etiket.kod }}</div>
+      <div class="label-stone">{{ etiket.cinsi or '-' }}</div>
+      <div class="label-sub">{{ etiket.yuzey or '-' }}{% if etiket.seleksiyon %} • {{ etiket.seleksiyon }}{% endif %}</div>
+
+      <table class="kv">
+        <tr><th>{{ 'Lot / Bundle No' if is_en else 'Lot / Bandıl No' }}</th><td>{{ etiket.lot_no }}{% if etiket.bundle_no %} / {{ etiket.bundle_no }}{% endif %}</td></tr>
+        {% if etiket.blok_no %}<tr><th>{{ 'Block No' if is_en else 'Blok No' }}</th><td>{{ etiket.blok_no }}</td></tr>{% endif %}
+        {% if etiket.kasa_no %}<tr><th>{{ 'Crate No' if is_en else 'Kasa No' }}</th><td>{{ etiket.kasa_no }}</td></tr>{% endif %}
+        <tr><th>{{ 'Dimensions (cm)' if is_en else 'Ebat (cm)' }}</th><td>{{ etiket.ebat }}</td></tr>
+        <tr><th>{{ 'Pieces' if is_en else 'Adet' }}</th><td class="num">{{ etiket.adet }}</td></tr>
+        <tr><th>{{ 'Area (m²)' if is_en else 'Metraj (m²)' }}</th><td class="num">{{ etiket.m2|doc_num(lang, 3) }}</td></tr>
+        <tr><th>{{ 'Net Weight (kg)' if is_en else 'Net Ağırlık (kg)' }}</th><td class="num">{{ etiket.net_kg|doc_num(lang, 2) }}</td></tr>
+        <tr><th>{{ 'Gross Weight (kg)' if is_en else 'Brüt Ağırlık (kg)' }}</th><td class="num">{{ etiket.brut_kg|doc_num(lang, 2) }}</td></tr>
+      </table>
+
+      <div class="label-foot">
+        <span>{{ today|doc_date(lang) }}</span>
+        <span>{{ loop.index }} / {{ kopya }}</span>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+</body>
+</html>

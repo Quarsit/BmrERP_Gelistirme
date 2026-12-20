@@ -2500,3 +2500,38 @@ class KdvIadeDosyalari(TimestampMixin, Base):
             f"<KdvIadeDosyalari #{self.id} {self.donem} {self.tur} "
             f"{self.tutar} ({self.durum})>"
         )
+
+
+class IstekIzi(Base):
+    """Kritik finansal POST işlemleri için yinelenen istek (çift tıklama / ağ tekrarı) izi."""
+
+    __tablename__ = "istek_izleri"
+    __table_args__ = (
+        UniqueConstraint(
+            "firma_id", "kullanici_id", "anahtar", "uc_nokta", name="uq_istek_izi_anahtar"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    firma_id: Mapped[int | None] = mapped_column(
+        ForeignKey("firmalar.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    kullanici_id: Mapped[int | None] = mapped_column(
+        ForeignKey("kullanicilar.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    anahtar: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    uc_nokta: Mapped[str] = mapped_column(String(120), nullable=False)
+    durum_kodu: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    olusturma_zamani: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        return f"<IstekIzi {self.uc_nokta} {self.anahtar[:8]} durum={self.durum_kodu}>"

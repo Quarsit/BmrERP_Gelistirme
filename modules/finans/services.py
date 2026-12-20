@@ -15,6 +15,7 @@ from core.auth import get_active_firma_id
 from core.database import safe_commit
 from core.inventory import get_sales_invoice_snapshot, list_open_sales_invoices_for_payment
 from core.kdv import parse_donem
+from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
     KDV_IADE_DURUM_KODLARI,
     KDV_IADE_TUR_KODLARI,
@@ -204,6 +205,7 @@ def record_cari_payment(
         if islem_turu == "TAHSILAT":
             hesap.apply_balance_change(tutar)
         else:
+            validate_gecmis_tarihli_cikis(session, hesap, tarih=tarih, tutar=tutar)
             hesap.check_and_withdraw(tutar)
 
         # 2) Cari hareket oluştur (TAHSILAT -> cari alacak, ODEME -> cari borç)

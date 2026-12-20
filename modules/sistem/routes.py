@@ -15,7 +15,7 @@ from core.audit import (
     log_audit,
     summarize_audit_records,
 )
-from core.auth import require_admin
+from core.auth import get_active_firma_id, require_admin
 from core.backup import (
     apply_retention_policy,
     create_data_backup,
@@ -37,6 +37,7 @@ from core.backup import (
 from core.database import get_db, safe_commit
 from core.models import DENETIM_ISLEM_TURLERI, DENETIM_MODULLERI
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
+from core.sistem_sagligi import tara as saglik_tara
 from core.utils import flash_error, flash_info, flash_success, flash_warning
 
 sistem_bp = Blueprint(
@@ -184,6 +185,14 @@ def denetim_kayitlari_export():
         filter_summary=filter_summary,
         orientation="landscape",
     )
+
+
+@sistem_bp.route("/sistem/saglik")
+@require_admin
+def sistem_sagligi():
+    """Salt-okunur Sistem Sağlığı & Veri Tutarlılığı ekranı (yalnızca YÖNETİCİ / Sistem Yöneticisi)."""
+    rapor = saglik_tara(get_db(), get_active_firma_id())
+    return render_template("sistem/saglik.html", rapor=rapor)
 
 
 @sistem_bp.route("/admin/yedekleme", methods=["GET"])

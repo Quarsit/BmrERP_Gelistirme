@@ -14,6 +14,7 @@ from core.auth import (
     can_delete_stock,
     can_edit_stock_cost,
     can_view_stock_cost,
+    get_active_firma,
     get_active_firma_id,
     get_current_user,
     has_permission,
@@ -22,6 +23,7 @@ from core.auth import (
 )
 from core.database import get_db
 from core.excel_import import auto_map_columns, inspect_excel_workbook, parse_mapped_excel_rows
+from core.idempotency import idempotent_post
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
@@ -42,6 +44,7 @@ from core.utils import (
     format_tr_date,
     format_tr_number,
     generate_next_code,
+    parse_decimal,
     tr_upper,
 )
 from modules.stok import services
@@ -1180,6 +1183,38 @@ def lot_detail(lot_id: int):
     )
 
 
+@stok_bp.route("/lot/<int:lot_id>/etiket")
+@require_permission("stok", "okuma")
+def lot_etiket(lot_id: int):
+    """Kasa / Plaka / Bandıl etiketi (yazıcı dostu, TR/EN)."""
+    db = get_db()
+    lot = services.get_lot_detail_by_id(db, lot_id)
+    if lot is None or not verify_record_company(lot):
+        abort(404)
+    lang = "en" if (request.args.get("lang") or "tr").strip().lower() == "en" else "tr"
+    kopya = request.args.get("kopya", default=1, type=int) or 1
+    kopya = max(1, min(kopya, 50))
+    dara_giris = (request.args.get("dara_kg") or "").strip()
+    dara_kg = None
+    if dara_giris:
+        try:
+            dara_kg = parse_decimal(dara_giris, decimals=2, allow_negative=False)
+        except ValueError:
+            flash_warning("Dara değeri geçersiz; brüt ağırlık net ağırlığa eşit alındı.")
+            dara_giris = ""
+    firma = get_active_firma()
+    return render_template(
+        "stok/lot_etiket.html",
+        lot=lot,
+        etiket=services.build_lot_label_data(lot, dara_kg=dara_kg),
+        lang=lang,
+        kopya=kopya,
+        dara_giris=dara_giris,
+        firma_unvan=firma.unvan if firma is not None else "",
+        today=date.today(),
+    )
+
+
 @stok_bp.route("/lot/<int:lot_id>/fire", methods=["POST"])
 @require_permission("stok", "yazma")
 def lot_fire_deduct(lot_id: int):
@@ -1699,6 +1734,7 @@ def _build_movement_lot_pool(
 
 @stok_bp.route("/hareketler/yeni", methods=["GET", "POST"])
 @require_permission("stok", "yazma")
+@idempotent_post
 def hareket_create():
     db = get_db()
     firma_id = get_active_firma_id()

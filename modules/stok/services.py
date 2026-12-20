@@ -5089,3 +5089,69 @@ def deduct_stock_fire(
     if not ok:
         return None, [err or "Fire düşümü kaydedilemedi."]
     return hareket, []
+
+
+
+def build_lot_label_data(lot: StokLotlari, *, dara_kg: Decimal | None = None) -> dict[str, Any]:
+    """Kasa / Plaka / Bandıl etiketi için lot verilerini Decimal hassasiyetiyle hazırlar.
+
+    Net ağırlık: lot ağırlığı (kg) -> tonaj -> hacim × yoğunluk sırasıyla türetilir.
+    Brüt ağırlık = net + dara (dara girilmezse net'e eşittir).
+    """
+    zero2 = Decimal("0.00")
+    kategori = (lot.kategori or (lot.urun.kategori if lot.urun else "") or "").upper()
+    kat_etiket = {
+        "BLOK": "BLOK",
+        "PLAKA": "PLAKA",
+        "EBATLI": "EBATLI",
+    }.get(kategori, kategori or "STOK")
+
+    adet = int(lot.adet or 0)
+    en = Decimal(lot.en_cm) if lot.en_cm is not None else None
+    boy = Decimal(lot.boy_cm) if lot.boy_cm is not None else None
+    kalinlik = Decimal(lot.kalinlik_cm) if lot.kalinlik_cm is not None else None
+    yukseklik = Decimal(lot.yukseklik_cm) if lot.yukseklik_cm is not None else None
+
+    birim = (lot.urun.birim if lot.urun else "") or ""
+    if birim.lower() in ("m2", "m²"):
+        m2 = Decimal(lot.mevcut_miktar or Decimal("0.000"))
+    elif en and boy and adet:
+        m2 = (en * boy * Decimal(adet) / Decimal("10000"))
+    else:
+        m2 = Decimal("0.000")
+    m2 = m2.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+    parcalar = [x for x in (en, boy, yukseklik if kategori == "BLOK" else kalinlik) if x]
+    ebat = " x ".join(format_tr_number(x, 0 if x == x.to_integral() else 2) for x in parcalar) or "-"
+
+    if lot.agirlik_kg:
+        net = Decimal(lot.agirlik_kg)
+    elif lot.tonaj:
+        net = Decimal(lot.tonaj) * Decimal("1000")
+    elif lot.hacim_m3:
+        yogunluk = Decimal(lot.tas_cinsi_ref.ozgul_agirlik) if lot.tas_cinsi_ref and lot.tas_cinsi_ref.ozgul_agirlik else Decimal("2.70")
+        net = Decimal(lot.hacim_m3) * yogunluk * Decimal("1000")
+    else:
+        net = zero2
+    net = net.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    dara = (dara_kg if dara_kg is not None else zero2).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    brut = (net + dara).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+    return {
+        "kod": lot.display_code,
+        "lot_no": lot.lot_no,
+        "blok_no": lot.blok_no,
+        "kasa_no": lot.kasa_no,
+        "bundle_no": lot.bundle_no,
+        "kategori": kategori,
+        "kategori_etiket": kat_etiket,
+        "cinsi": lot.cinsi or (lot.urun.urun_adi if lot.urun else ""),
+        "yuzey": lot.yuzey_islemi or "",
+        "seleksiyon": lot.seleksiyon or "",
+        "mensei": lot.effective_mensei or "",
+        "ebat": ebat,
+        "adet": adet,
+        "m2": m2,
+        "net_kg": net,
+        "brut_kg": brut,
+    }

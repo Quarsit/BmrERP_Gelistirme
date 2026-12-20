@@ -6,6 +6,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
+from sqlalchemy import select
 
 from core.accounting import get_invoice_paid_amount, list_active_bank_accounts
 from core.auth import (
@@ -16,6 +17,7 @@ from core.auth import (
 )
 from core.database import get_db
 from core.i18n_docs import get_active_countries, resolve_doc_lang
+from core.idempotency import idempotent_post
 from core.models import MONEY_QUANT, PARA_BIRIMLERI
 from core.params import list_active_gtip_kodlari, list_active_limanlar
 from core.reklamasyon import (
@@ -555,6 +557,7 @@ def fatura_detail(fatura_id: int):
 
 @fatura_bp.route("/<int:fatura_id>/onayla", methods=["POST"])
 @require_permission("finans", "yazma")
+@idempotent_post
 def fatura_approve(fatura_id: int):
     db = get_db()
     fatura = db.get(Faturalar, fatura_id)
@@ -617,6 +620,51 @@ def fatura_print(fatura_id: int):
         lang=lang,
         reklamasyon_indirim_satirlari=reklamasyon_indirim_satirlari,
         **detail,
+    )
+
+
+@fatura_bp.route("/<int:fatura_id>/commercial-invoice")
+@require_permission("finans", "okuma")
+def fatura_commercial_invoice(fatura_id: int):
+    """Commercial Invoice (ihracat ticari faturası) yazdırma görünümü — varsayılan EN, TR seçilebilir."""
+    db = get_db()
+    detail = services.get_fatura_detail(db, fatura_id)
+    if detail is None or not verify_record_company(detail["fatura"]):
+        abort(404)
+    lang = "tr" if (request.args.get("lang") or "en").strip().lower() == "tr" else "en"
+    reklamasyon_indirim_satirlari = (
+        detail["reklamasyon_indirim_satirlari_en"]
+        if lang == "en"
+        else detail["reklamasyon_indirim_satirlari_tr"]
+    )
+    return render_template(
+        "fatura/commercial_invoice.html",
+        lang=lang,
+        reklamasyon_indirim_satirlari=reklamasyon_indirim_satirlari,
+        **detail,
+    )
+
+
+@fatura_bp.route("/sevkiyattan-commercial-invoice/<int:sevkiyat_id>")
+@require_permission("finans", "okuma")
+def sevkiyat_commercial_invoice(sevkiyat_id: int):
+    """Sevkiyat detayından tek tıkla bağlı (iptal olmayan) faturanın Commercial Invoice çıktısını açar."""
+    db = get_db()
+    fatura = db.scalar(
+        select(Faturalar)
+        .where(
+            Faturalar.sevkiyat_id == sevkiyat_id,
+            Faturalar.firma_id == get_active_firma_id(),
+            Faturalar.durum != "İPTAL",
+        )
+        .order_by(Faturalar.id.desc())
+        .limit(1)
+    )
+    if fatura is None:
+        flash_error("Bu sevkiyata bağlı fatura bulunamadı. Önce sevkiyattan fatura oluşturunuz.")
+        return redirect(url_for("sevkiyat.sevkiyat_detail", sevkiyat_id=sevkiyat_id))
+    return redirect(
+        url_for("fatura.fatura_commercial_invoice", fatura_id=fatura.id, lang=request.args.get("lang") or "en")
     )
 
 

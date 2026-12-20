@@ -64,6 +64,7 @@ SYSADMIN_PRE_COMPANY_ENDPOINTS: frozenset[str] = frozenset(
         "auth.kullanici_yetki_sil",
         "sistem.denetim_kayitlari",
         "sistem.denetim_kayitlari_export",
+        "sistem.sistem_sagligi",
         "sistem.admin_yedekleme",
         "sistem.admin_yedekleme_olustur",
     }

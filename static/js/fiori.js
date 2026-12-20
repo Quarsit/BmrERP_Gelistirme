@@ -39,10 +39,6 @@
     input.value = token;
   }
 
-  function syncAllFormsCsrf() {
-    document.querySelectorAll("form").forEach(ensureFormCsrfInput);
-  }
-
   if (typeof window.fetch === "function") {
     const nativeFetch = window.fetch.bind(window);
     window.fetch = function csrfAwareFetch(input, init) {
@@ -102,9 +98,58 @@
     };
   }
 
+  // 00b. Yinelenen İstek Kalkanı: data-idempotent formlara tekil _idem anahtarı + çift gönderim engeli
+  function newIdempotencyKey() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return window.crypto.randomUUID();
+    }
+    return "k" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  }
+
+  function isIdempotentForm(form) {
+    if (!form || form.tagName !== "FORM" || !form.hasAttribute("data-idempotent")) return false;
+    const method = (form.getAttribute("method") || form.method || "get").trim().toUpperCase();
+    return method === "POST";
+  }
+
+  function ensureFormIdempotencyKey(form) {
+    if (!isIdempotentForm(form)) return;
+    let input = form.querySelector('input[name="_idem"]');
+    if (!input) {
+      input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "_idem";
+      form.appendChild(input);
+    }
+    if (!input.value) input.value = newIdempotencyKey();
+  }
+
+  function unlockIdempotentForm(form) {
+    delete form.dataset.submitting;
+    form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((btn) => {
+      btn.disabled = false;
+    });
+  }
+
+  function lockIdempotentForm(form) {
+    form.dataset.submitting = "1";
+    window.setTimeout(() => {
+      form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((btn) => {
+        btn.disabled = true;
+      });
+    }, 0);
+    // Ağ hatası / bfcache dönüşü için kilidi süre sonunda aç (anahtar aynı kalır -> sunucu çiftlemeyi engeller)
+    window.setTimeout(() => unlockIdempotentForm(form), 15000);
+  }
+
   const nativeFormSubmit = HTMLFormElement.prototype.submit;
   HTMLFormElement.prototype.submit = function csrfAwareSubmit() {
     ensureFormCsrfInput(this);
+    ensureFormIdempotencyKey(this);
+    if (isIdempotentForm(this)) {
+      if (this.dataset.submitting === "1") return undefined;
+      lockIdempotentForm(this);
+    }
     return nativeFormSubmit.apply(this, arguments);
   };
 
@@ -112,9 +157,32 @@
     "submit",
     (event) => {
       ensureFormCsrfInput(event.target);
+      ensureFormIdempotencyKey(event.target);
     },
     true
   );
+
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!isIdempotentForm(form)) return;
+    if (form.dataset.submitting === "1") {
+      event.preventDefault();
+      return;
+    }
+    if (event.defaultPrevented) return; // doğrulama / confirm iptali -> kilitleme
+    lockIdempotentForm(form);
+  });
+
+  window.addEventListener("pageshow", () => {
+    document.querySelectorAll("form[data-idempotent]").forEach(unlockIdempotentForm);
+  });
+
+  function syncAllFormsCsrf() {
+    document.querySelectorAll("form").forEach((f) => {
+      ensureFormCsrfInput(f);
+      ensureFormIdempotencyKey(f);
+    });
+  }
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", syncAllFormsCsrf);

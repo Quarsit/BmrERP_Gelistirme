@@ -17,6 +17,7 @@ from core.accounting import (
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
+from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
@@ -1048,6 +1049,7 @@ def settle_cek_senet(
         if is_alinan:
             kb.apply_balance_change(kb_tutar)
         else:
+            validate_gecmis_tarihli_cikis(session, kb, tarih=tarih, tutar=kb_tutar)
             kb.check_and_withdraw(kb_tutar)
 
         kb_hrk = KasaBankaHareketleri(

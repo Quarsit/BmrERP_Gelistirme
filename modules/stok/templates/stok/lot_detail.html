@@ -47,6 +47,7 @@
     {% endif %}
     {% if can_write('stok') %}
       <a href="{{ url_for('stok.hareket_create', lot_id=lot.id) }}" class="fiori-btn">Transfer / Hareket</a>
+      <a href="{{ url_for('stok.lot_etiket', lot_id=lot.id) }}" target="_blank" class="fiori-btn">Etiket Yazdır</a>
       {% if lot.mevcut_miktar and lot.mevcut_miktar > 0 %}
         <button type="button" id="btnOpenFireModal" class="fiori-btn fiori-btn--danger-ghost">Fire / Kırık / Sayım Farkı Düş</button>
       {% endif %}

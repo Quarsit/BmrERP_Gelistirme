@@ -38,7 +38,7 @@
   <div class="fiori-page-actions" style="flex-wrap:wrap;">
     {% if fatura.durum == 'TASLAK' and can_write('finans') %}
       <a href="{{ url_for('fatura.fatura_edit', fatura_id=fatura.id) }}" class="fiori-btn">Düzenle</a>
-      <form method="post" action="{{ url_for('fatura.fatura_approve', fatura_id=fatura.id) }}" style="display:inline;" onsubmit="return confirm('Faturayı onaylamak istediğinizden emin misiniz? Müşteri cari hesabına borç kaydı işlenecektir.');">
+      <form method="post" action="{{ url_for('fatura.fatura_approve', fatura_id=fatura.id) }}" data-idempotent="true" style="display:inline;" onsubmit="return confirm('Faturayı onaylamak istediğinizden emin misiniz? Müşteri cari hesabına borç kaydı işlenecektir.');">
         <button type="submit" class="fiori-btn fiori-btn--emphasized">Faturayı Onayla (Cariye İşle)</button>
       </form>
     {% endif %}
@@ -46,7 +46,8 @@
       <a href="{{ url_for('finans.hareket_create', islem_turu='TAHSILAT', cari_id=fatura.cari_id, fatura_id=fatura.id) }}" class="fiori-btn fiori-btn--emphasized">+ Tahsilat Kaydet</a>
     {% endif %}
     <a href="{{ url_for('fatura.fatura_print', fatura_id=fatura.id, lang='tr') }}" target="_blank" class="fiori-btn">Yazdır (TR)</a>
-    <a href="{{ url_for('fatura.fatura_print', fatura_id=fatura.id, lang='en') }}" target="_blank" class="fiori-btn">Commercial Invoice (EN)</a>
+    <a href="{{ url_for('fatura.fatura_print', fatura_id=fatura.id, lang='en') }}" target="_blank" class="fiori-btn">Fatura (EN)</a>
+      <a href="{{ url_for('fatura.fatura_commercial_invoice', fatura_id=fatura.id) }}" target="_blank" class="fiori-btn">Commercial Invoice</a>
     {% set _fatura_mail = build_doc_email_template('fatura', cari=fatura.cari, doc_no=fatura.fatura_no, firma_unvan=active_firma.unvan if active_firma else 'MermerERP') %}
     <button
       type="button"

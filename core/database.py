@@ -392,6 +392,21 @@ def _upgrade_existing_postgres_schema() -> None:
         "CREATE INDEX IF NOT EXISTS ix_kdv_iade_dosyalari_donem ON kdv_iade_dosyalari (donem)",
         "CREATE INDEX IF NOT EXISTS ix_kdv_iade_dosyalari_tur ON kdv_iade_dosyalari (tur)",
         "CREATE INDEX IF NOT EXISTS ix_kdv_iade_dosyalari_durum ON kdv_iade_dosyalari (durum)",
+        # Paket 2B: Yinelenen istek kalkanı (idempotency) tablosu
+        """CREATE TABLE IF NOT EXISTS istek_izleri (
+            id SERIAL PRIMARY KEY,
+            firma_id INTEGER REFERENCES firmalar(id) ON DELETE RESTRICT,
+            kullanici_id INTEGER REFERENCES kullanicilar(id) ON DELETE SET NULL,
+            anahtar VARCHAR(64) NOT NULL,
+            uc_nokta VARCHAR(120) NOT NULL,
+            durum_kodu INTEGER,
+            olusturma_zamani TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_istek_izi_anahtar UNIQUE (firma_id, kullanici_id, anahtar, uc_nokta)
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_istek_izleri_firma_id ON istek_izleri (firma_id)",
+        "CREATE INDEX IF NOT EXISTS ix_istek_izleri_kullanici_id ON istek_izleri (kullanici_id)",
+        "CREATE INDEX IF NOT EXISTS ix_istek_izleri_anahtar ON istek_izleri (anahtar)",
+        "CREATE INDEX IF NOT EXISTS ix_istek_izleri_olusturma_zamani ON istek_izleri (olusturma_zamani)",
     ]
     with engine.begin() as conn:
         for stmt in ddl_statements:

@@ -16,6 +16,7 @@ from core.auth import (
 )
 from core.cashflow import HORIZON_OPTIONS, build_cashflow_projection
 from core.database import get_db
+from core.idempotency import idempotent_post
 from core.inventory import get_sales_invoice_snapshot
 from core.kdv import calculate_monthly_kdv_summary, parse_donem, serialize_kdv_summary_json
 from core.models import (
@@ -137,6 +138,7 @@ def hareketler_export():
 
 @finans_bp.route("/yeni", methods=["GET", "POST"])
 @require_permission("finans", "yazma")
+@idempotent_post
 def hareket_create():
     db = get_db()
     firma_id = get_active_firma_id()

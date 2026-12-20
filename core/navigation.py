@@ -581,6 +581,18 @@ CARD_CATALOG: dict[str, HubCardSpec] = {
         footer="SMTP / IMAP Yönetimi",
         permission_key="sistem_yonetimi",
     ),
+    "sistem-sagligi": HubCardSpec(
+        key="sistem-sagligi",
+        title="Sistem Sağlığı",
+        subtitle="Cari/kasa-banka bakiye mutabakatı, fatura bağlantıları ve yedek yaşı (salt-okunur)",
+        endpoint="sistem.sistem_sagligi",
+        fallback_url="/sistem/saglik",
+        icon="shield",
+        accent="amber",
+        unit="Sorun / Uyarı",
+        footer="Veri Tutarlılığı Tarayıcısı",
+        permission_key="sistem_yonetimi",
+    ),
     "veritabani-yedekleme": HubCardSpec(
         key="veritabani-yedekleme",
         title="Yedekleme & Kurtarma",
@@ -973,6 +985,7 @@ HUB_SPECS: tuple[HubSpec, ...] = (
             "firma-tanimlari",
             "eposta-ayarlari",
             "sistem-denetim",
+            "sistem-sagligi",
             "veritabani-yedekleme",
         ),
         yonetim_cards=(
@@ -1048,6 +1061,7 @@ CARD_TO_MODULE_PERMS: dict[str, tuple[str, ...]] = {
     "eposta-ayarlari": ("sistem_yonetimi",),
     "sistem-denetim": ("denetim", "sistem_yonetimi"),
     "veritabani-yedekleme": ("sistem_yonetimi",),
+    "sistem-sagligi": ("sistem_yonetimi",),
 }
 
 
@@ -1192,6 +1206,8 @@ def resolve_endpoint_card_key(endpoint: str | None, args: dict[str, Any] | None 
         return "kullanici-yetki"
     if ep.startswith("auth.firma"):
         return "firma-tanimlari"
+    if ep == "sistem.sistem_sagligi":
+        return "sistem-sagligi"
     if ep.startswith("sistem.admin_yedekleme"):
         return "veritabani-yedekleme"
     if ep.startswith("sistem."):

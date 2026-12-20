@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from core.audit import count_audit_today
+from core.auth import get_active_firma_id
 from core.registry import ModuleSpec, TileSpec
+from core.sistem_sagligi import rozet_sayisi
 from modules.sistem.routes import sistem_bp
+
+
+def _saglik_rozeti(session) -> int:
+    return rozet_sayisi(session, get_active_firma_id())
 
 
 def get_module_spec() -> ModuleSpec:
@@ -26,6 +32,18 @@ def get_module_spec() -> ModuleSpec:
                 unit="Bugünkü İşlem",
                 accent="indigo",
                 count_fn=count_audit_today,
+                permission_key="sistem_yonetimi",
+            ),
+            TileSpec(
+                key="sistem-sagligi",
+                title="Sistem Sağlığı",
+                subtitle="Cari/kasa-banka bakiye mutabakatı, fatura bağlantıları ve yedek yaşı (salt-okunur)",
+                endpoint="sistem.sistem_sagligi",
+                icon="shield",
+                footer="Veri Tutarlılığı Tarayıcısı",
+                unit="Sorun / Uyarı",
+                accent="amber",
+                count_fn=_saglik_rozeti,
                 permission_key="sistem_yonetimi",
             ),
             TileSpec(

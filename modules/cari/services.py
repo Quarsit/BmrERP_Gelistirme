@@ -34,6 +34,7 @@ from core.inventory import (
     list_sales_invoices_for_kur_farki,
     mark_sales_invoices_kur_farki_islendi,
 )
+from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
@@ -671,6 +672,9 @@ def create_cari_hareket_full(
             if kb_turu == "TAHSILAT":
                 hesap.apply_balance_change(kb_tutar)
             else:
+                validate_gecmis_tarihli_cikis(
+                    session, hesap, tarih=parsed["tarih"], tutar=kb_tutar
+                )
                 hesap.check_and_withdraw(kb_tutar)
 
             kb_hrk = KasaBankaHareketleri(
@@ -885,6 +889,18 @@ def update_cari_hareket_full(
                     net_delta = (new_signed_delta - old_signed_delta).quantize(
                         MONEY_QUANT, rounding=ROUND_HALF_UP
                     )
+                    if new_kb_turu != "TAHSILAT" and not (
+                        old_kb_hrk.islem_turu == new_kb_turu
+                        and old_kb_hrk.tarih == parsed["tarih"]
+                        and old_kb_tutar == new_kb_tutar
+                    ):
+                        validate_gecmis_tarihli_cikis(
+                            session,
+                            new_hesap,
+                            tarih=parsed["tarih"],
+                            tutar=new_kb_tutar,
+                            haric_hareket_id=old_kb_hrk.id,
+                        )
                     if net_delta != Decimal("0.00"):
                         new_hesap.apply_balance_change(net_delta)
                 else:
@@ -893,6 +909,9 @@ def update_cari_hareket_full(
                     if new_kb_turu == "TAHSILAT":
                         new_hesap.apply_balance_change(new_kb_tutar)
                     else:
+                        validate_gecmis_tarihli_cikis(
+                            session, new_hesap, tarih=parsed["tarih"], tutar=new_kb_tutar
+                        )
                         new_hesap.check_and_withdraw(new_kb_tutar)
 
                 old_kb_hrk.kasa_banka_id = new_hesap.id
@@ -916,6 +935,9 @@ def update_cari_hareket_full(
                 if new_kb_turu == "TAHSILAT":
                     new_hesap.apply_balance_change(new_kb_tutar)
                 else:
+                    validate_gecmis_tarihli_cikis(
+                        session, new_hesap, tarih=parsed["tarih"], tutar=new_kb_tutar
+                    )
                     new_hesap.check_and_withdraw(new_kb_tutar)
                 created_kb = KasaBankaHareketleri(
                     firma_id=resolved_firma,

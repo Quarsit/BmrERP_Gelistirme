@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ 'COMMERCIAL INVOICE' if lang == 'en' else 'TİCARİ FATURA (COMMERCIAL INVOICE)' }} — {{ fatura.fatura_no }}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px; background: #f0f2f5; color: #1d2d3e; font-family: "Segoe UI", -apple-system, Roboto, Arial, sans-serif; font-size: 12.5px; line-height: 1.45; }
+    .print-toolbar { max-width: 920px; margin: 0 auto 14px auto; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #fff; padding: 10px 14px; border-radius: 8px; border: 1px solid #dce3ea; }
+    .toolbar-btn { display: inline-block; padding: 6px 12px; border-radius: 6px; border: 1px solid #bcc8d6; background: #fff; color: #1d2d3e; text-decoration: none; font-weight: 600; font-size: 12.5px; cursor: pointer; }
+    .toolbar-btn--primary { background: #0070f2; border-color: #0070f2; color: #fff; }
+    .doc-lang-control { display: inline-flex; align-items: center; gap: 6px; }
+    .doc-lang-label { font-size: 12px; font-weight: 600; color: #475569; white-space: nowrap; }
+    .doc-lang-toggle { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #f1f5f9; }
+    .doc-lang-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 11px; font-size: 12px; line-height: 1.2; text-decoration: none; }
+    .doc-lang-btn--active { background: #0a6ed1; color: #fff; font-weight: 600; }
+    .doc-lang-btn--inactive { background: #f1f5f9; color: #94a3b8; font-weight: 500; }
+    .sheet { max-width: 920px; margin: 0 auto; background: #fff; border: 1px solid #dce3ea; border-radius: 8px; padding: 28px 34px; box-shadow: 0 4px 16px rgba(29, 45, 62, 0.08); }
+    .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; border-bottom: 2px solid #1d2d3e; padding-bottom: 12px; margin-bottom: 16px; }
+    .head h1 { margin: 0 0 4px 0; font-size: 20px; color: #0057d2; letter-spacing: 0.03em; }
+    .meta-table { border-collapse: collapse; margin-left: auto; font-size: 12px; }
+    .meta-table td { padding: 2px 6px; }
+    .meta-table td:first-child { color: #556b82; text-align: right; }
+    .meta-table td:last-child { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+    .info-box { border: 1px solid #dce3ea; border-radius: 6px; padding: 10px 12px; background: #f8fafc; }
+    .info-box h3 { margin: 0 0 6px 0; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: #556b82; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    .info-line { margin: 2px 0; font-size: 12px; }
+    table.items { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    table.items th, table.items td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    table.items th { background: #1d2d3e; color: #fff; font-size: 11px; text-transform: uppercase; }
+    .num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    table.items tfoot td { background: #ebf5ff; font-weight: 700; }
+    .pack-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+    .pack-box { border: 1px solid #dce3ea; border-radius: 6px; padding: 7px 10px; }
+    .pack-box span { display: block; font-size: 10px; color: #556b82; text-transform: uppercase; }
+    .pack-box strong { font-variant-numeric: tabular-nums; }
+    .bank-box { margin-top: 16px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; background: #f8fafc; }
+    .declaration { margin-top: 16px; font-size: 11.5px; color: #334155; border-top: 1px dashed #cbd5e1; padding-top: 8px; }
+    .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 44px; margin-top: 34px; padding-top: 12px; }
+    .sig-box { border-top: 1px solid #9aa9ba; padding-top: 6px; text-align: center; font-size: 11.5px; color: #556b82; }
+    @page { size: A4 portrait; margin: 12mm; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .print-toolbar, .no-print { display: none !important; }
+      .sheet { max-width: none; border: none; border-radius: 0; box-shadow: none; padding: 0; }
+      .info-box, .bank-box, .signatures, .pack-bar, tr { break-inside: avoid; page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  {% set is_en = (lang == 'en') %}
+  <div class="print-toolbar no-print">
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <a href="{{ url_for('fatura.fatura_detail', fatura_id=fatura.id) }}" class="toolbar-btn">&larr; Detaya Dön</a>
+      <div class="doc-lang-control" role="group" aria-label="Belge Dili">
+        <span class="doc-lang-label">Belge Dili:</span>
+        <div class="doc-lang-toggle">
+          <a href="{{ url_for('fatura.fatura_commercial_invoice', fatura_id=fatura.id, lang='tr') }}" class="doc-lang-btn {{ 'doc-lang-btn--active' if not is_en else 'doc-lang-btn--inactive' }}">TR</a>
+          <a href="{{ url_for('fatura.fatura_commercial_invoice', fatura_id=fatura.id, lang='en') }}" class="doc-lang-btn {{ 'doc-lang-btn--active' if is_en else 'doc-lang-btn--inactive' }}">EN</a>
+        </div>
+      </div>
+    </div>
+    <button type="button" onclick="window.print()" class="toolbar-btn toolbar-btn--primary">Yazdır / PDF Kaydet</button>
+  </div>
+
+  <article class="sheet">
+    <header class="head">
+      <div>
+        <div style="font-weight:800; font-size:18px;">{{ fatura.firma.unvan if fatura.firma else 'MERMER ERP A.Ş.' }}</div>
+        {% if fatura.firma and fatura.firma.adres %}<div style="color:#556b82; margin-top:2px;">{{ fatura.firma.adres }}</div>{% endif %}
+        {% if fatura.firma and (fatura.firma.vergi_dairesi or fatura.firma.vergi_no) %}
+          <div style="color:#556b82;">{{ 'Tax Office / Tax ID:' if is_en else 'Vergi Dairesi / No:' }} {{ fatura.firma.vergi_dairesi or '-' }} / {{ fatura.firma.vergi_no or '-' }}</div>
+        {% endif %}
+      </div>
+      <div style="text-align:right;">
+        <h1>{{ 'COMMERCIAL INVOICE' if is_en else 'TİCARİ FATURA (COMMERCIAL INVOICE)' }}</h1>
+        <table class="meta-table">
+          <tr><td>{{ 'Invoice No:' if is_en else 'Fatura No:' }}</td><td>{{ fatura.fatura_no }}</td></tr>
+          <tr><td>{{ 'Date:' if is_en else 'Tarih:' }}</td><td>{{ fatura.fatura_tarihi|doc_date(lang) }}</td></tr>
+          {% if fatura.vade_tarihi %}<tr><td>{{ 'Due Date:' if is_en else 'Vade Tarihi:' }}</td><td>{{ fatura.vade_tarihi|doc_date(lang) }}</td></tr>{% endif %}
+          <tr><td>{{ 'Currency:' if is_en else 'Döviz:' }}</td><td>{{ fatura.para_birimi }}</td></tr>
+          {% if siparis %}<tr><td>{{ 'Order Ref:' if is_en else 'Sipariş Ref:' }}</td><td>{{ siparis.siparis_no }}</td></tr>{% endif %}
+        </table>
+      </div>
+    </header>
+
+    <section class="info-grid">
+      <div class="info-box">
+        <h3>{{ 'Consignee / Buyer' if is_en else 'Alıcı / Müşteri' }}</h3>
+        <div class="info-line"><strong>{{ fatura.cari.unvan if fatura.cari else '-' }}</strong></div>
+        {% if fatura.cari %}
+          {% if fatura.cari.sehir or fatura.cari.ulke %}<div class="info-line">{{ fatura.cari.sehir or '' }}{% if fatura.cari.sehir and fatura.cari.ulke %}, {% endif %}{{ fatura.cari.ulke or '' }}</div>{% endif %}
+          {% if fatura.cari.vergi_dairesi or fatura.cari.vergi_no %}<div class="info-line">{{ 'Tax Office / Tax ID:' if is_en else 'Vergi Dairesi / No:' }} {{ fatura.cari.vergi_dairesi or '-' }} / {{ fatura.cari.vergi_no or '-' }}</div>{% endif %}
+        {% endif %}
+      </div>
+      <div class="info-box">
+        <h3>{{ 'Shipment Details' if is_en else 'Sevkiyat Bilgileri' }}</h3>
+        <div class="info-line"><strong>{{ 'Country of Origin:' if is_en else 'Menşei:' }}</strong> {{ 'TURKEY' if is_en else 'TÜRKİYE' }}</div>
+        {% set _hs = fatura.gtip_kodu or (sevkiyat.gtip_kodu if sevkiyat else None) or (siparis.gtip_kodu if siparis else None) %}
+        <div class="info-line"><strong>{{ 'HS Code:' if is_en else 'GTİP:' }}</strong> {{ _hs or '6802.21 / 2515.12' }}</div>
+        {% set _pol = fatura.yukleme_limani or (sevkiyat.yukleme_limani if sevkiyat else None) or (siparis.yukleme_limani if siparis else None) %}
+        {% set _pod = fatura.varis_limani or (sevkiyat.varis_limani if sevkiyat else None) or (siparis.varis_limani if siparis else None) %}
+        {% if _pol %}<div class="info-line"><strong>{{ 'Port of Loading:' if is_en else 'Yükleme Limanı:' }}</strong> {{ _pol }}</div>{% endif %}
+        {% if _pod %}<div class="info-line"><strong>{{ 'Port of Discharge:' if is_en else 'Boşaltma Limanı:' }}</strong> {{ _pod }}</div>{% endif %}
+        {% if sevkiyat %}
+          <div class="info-line"><strong>{{ 'Container / Seal No:' if is_en else 'Konteyner / Mühür No:' }}</strong> {{ sevkiyat.konteyner_no or sevkiyat.sevkiyat_no }}{% if sevkiyat.muhur_no %} / {{ sevkiyat.muhur_no }}{% endif %}</div>
+          {% if sevkiyat.bl_no %}<div class="info-line"><strong>B/L:</strong> {{ sevkiyat.bl_no }}</div>{% endif %}
+          {% if sevkiyat.gemi_adi %}<div class="info-line"><strong>{{ 'Vessel / Voyage:' if is_en else 'Gemi / Sefer:' }}</strong> {{ sevkiyat.gemi_adi }}{% if sevkiyat.sefer_no %} / {{ sevkiyat.sefer_no }}{% endif %}</div>{% endif %}
+        {% endif %}
+        {% if siparis and siparis.teslim_sekli %}<div class="info-line"><strong>{{ 'Incoterms:' if is_en else 'Teslim Şekli:' }}</strong> {{ siparis.teslim_sekli }}</div>{% endif %}
+      </div>
+    </section>
+
+    <table class="items">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>{{ 'Code' if is_en else 'Stok Kodu' }}</th>
+          <th>{{ 'Description of Goods' if is_en else 'Mal Cinsi / Açıklaması' }}</th>
+          <th class="num">{{ 'Qty' if is_en else 'Miktar' }}</th>
+          <th>{{ 'Unit' if is_en else 'Birim' }}</th>
+          <th class="num">{{ 'Unit Price' if is_en else 'Birim Fiyat' }}</th>
+          <th class="num">{{ 'Amount' if is_en else 'Tutar' }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for k in fatura.kalemler %}
+        <tr>
+          <td>{{ k.sira_no }}</td>
+          <td>{{ k.stok_kodu or '-' }}</td>
+          <td>{{ k.aciklama }}</td>
+          <td class="num">{{ k.miktar|doc_num(lang, 3) }}</td>
+          <td>{{ k.birim }}</td>
+          <td class="num">{{ k.birim_fiyat|doc_num(lang, 2) }}</td>
+          <td class="num">{{ k.satir_tutari|doc_money(fatura.para_birimi, lang) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><td colspan="6" class="num">{{ 'Subtotal' if is_en else 'Ara Toplam' }}</td><td class="num">{{ fatura.ara_toplam|doc_money(fatura.para_birimi, lang) }}</td></tr>
+        {% if fatura.kdv_tutari and fatura.kdv_tutari > 0 %}
+        <tr><td colspan="6" class="num">{{ 'VAT' if is_en else 'KDV' }} (%{{ fatura.kdv_orani|doc_num(lang, 0) }})</td><td class="num">{{ fatura.kdv_tutari|doc_money(fatura.para_birimi, lang) }}</td></tr>
+        {% endif %}
+        {% for dr in reklamasyon_indirim_satirlari %}
+        <tr style="color:#b42318;"><td colspan="6" class="num">{{ dr.label }}</td><td class="num">-{{ dr.tutar|doc_money(fatura.para_birimi, lang) }}</td></tr>
+        {% endfor %}
+        <tr><td colspan="6" class="num">{{ 'TOTAL AMOUNT' if is_en else 'GENEL TOPLAM' }}</td><td class="num">{{ fatura.genel_toplam|doc_money(fatura.para_birimi, lang) }}</td></tr>
+      </tfoot>
+    </table>
+
+    {% if sevkiyat and (sevkiyat.toplam_m2 or sevkiyat.toplam_brut_kg) %}
+    <div class="pack-bar">
+      <div class="pack-box"><span>{{ 'Packages / Pieces' if is_en else 'Kasa / Parça' }}</span><strong>{{ sevkiyat.toplam_adet }}</strong></div>
+      <div class="pack-box"><span>{{ 'Total Area (m²)' if is_en else 'Toplam Alan (m²)' }}</span><strong>{{ sevkiyat.toplam_m2|doc_num(lang, 3) }}</strong></div>
+      <div class="pack-box"><span>{{ 'Gross Weight (kg)' if is_en else 'Brüt Ağırlık (kg)' }}</span><strong>{{ sevkiyat.toplam_brut_kg|doc_num(lang, 2) }}</strong></div>
+      <div class="pack-box"><span>{{ 'Shipment No' if is_en else 'Sevkiyat No' }}</span><strong>{{ sevkiyat.sevkiyat_no }}</strong></div>
+    </div>
+    {% endif %}
+
+    {% if fatura.banka_hesabi %}
+      {% set bk = fatura.banka_hesabi %}
+      <div class="bank-box">
+        <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:#556b82; border-bottom:1px solid #dce3ea; padding-bottom:4px; margin-bottom:8px;">
+          {{ 'BANK DETAILS / WIRE TRANSFER INFORMATION' if is_en else 'BANKA BİLGİLERİ / HAVALE-EFT HESABI' }}
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px 18px; font-size:12px;">
+          <div><strong>{{ 'Beneficiary:' if is_en else 'Lehtar:' }}</strong> {{ bk.hesap_sahibi or (fatura.firma.unvan if fatura.firma else '-') }}</div>
+          <div><strong>{{ 'Bank Name:' if is_en else 'Banka Adı:' }}</strong> {{ bk.banka_adi or bk.hesap_adi }}</div>
+          {% if bk.iban %}<div><strong>IBAN:</strong> <span style="font-family:monospace; font-weight:700;">{{ bk.iban }}</span></div>{% endif %}
+          {% if bk.swift_kodu %}<div><strong>SWIFT / BIC:</strong> <span style="font-family:monospace; font-weight:700;">{{ bk.swift_kodu }}</span></div>{% endif %}
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="declaration">
+      {{ 'We hereby certify that this invoice shows the actual price of the goods described and that all particulars are true and correct. Goods are of Turkish origin.' if is_en else 'Bu faturanın belirtilen malların gerçek bedelini gösterdiğini ve tüm bilgilerin doğru olduğunu beyan ederiz. Mallar Türk menşeilidir.' }}
+    </div>
+
+    <div class="signatures">
+      <div class="sig-box"><strong>{{ 'Seller Authorized Signature' if is_en else 'Satıcı Yetkili İmza / Kaşe' }}</strong><br>{{ fatura.firma.unvan if fatura.firma else '' }}</div>
+      <div class="sig-box"><strong>{{ 'Buyer / Receiver Confirmation' if is_en else 'Alıcı Teslim / Onay' }}</strong><br>{{ fatura.cari.unvan if fatura.cari else '' }}</div>
+    </div>
+  </article>
+</body>
+</html>
