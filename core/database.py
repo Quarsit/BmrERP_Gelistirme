@@ -375,6 +375,10 @@ def _upgrade_existing_postgres_schema() -> None:
         "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_tarih ON nakit_plan_kalemleri (tarih)",
         "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_yon ON nakit_plan_kalemleri (yon)",
         "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_gerceklesti ON nakit_plan_kalemleri (gerceklesti)",
+        "ALTER TABLE nakit_plan_kalemleri ADD COLUMN IF NOT EXISTS kasa_banka_id INTEGER REFERENCES kasa_banka(id) ON DELETE SET NULL",
+        "ALTER TABLE nakit_plan_kalemleri ADD COLUMN IF NOT EXISTS kasa_hareket_id INTEGER REFERENCES kasa_banka_hareketleri(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_kasa_banka_id ON nakit_plan_kalemleri (kasa_banka_id)",
+        "CREATE INDEX IF NOT EXISTS ix_nakit_plan_kalemleri_kasa_hareket_id ON nakit_plan_kalemleri (kasa_hareket_id)",
         """CREATE TABLE IF NOT EXISTS kdv_iade_dosyalari (
             id SERIAL PRIMARY KEY,
             firma_id INTEGER NOT NULL REFERENCES firmalar(id) ON DELETE RESTRICT,

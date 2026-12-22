@@ -2438,6 +2438,16 @@ class NakitPlanKalemleri(TimestampMixin, Base):
         index=True,
     )
     gerceklesti: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    kasa_banka_id: Mapped[int | None] = mapped_column(
+        ForeignKey("kasa_banka.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    kasa_hareket_id: Mapped[int | None] = mapped_column(
+        ForeignKey("kasa_banka_hareketleri.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     firma: Mapped[Firmalar] = relationship(Firmalar)
 

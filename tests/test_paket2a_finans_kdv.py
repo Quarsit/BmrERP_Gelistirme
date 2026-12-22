@@ -18,6 +18,8 @@ from core.kdv import calculate_monthly_kdv_summary
 from core.models import (
     Cariler,
     Firmalar,
+    KasaBanka,
+    KasaBankaHareketleri,
     KdvIadeDosyalari,
     Kullanicilar,
     NakitPlanKalemleri,
@@ -147,7 +149,7 @@ def test_nakit_plan_and_kdv_iade_service_crud(p2a_env) -> None:
         assert errs
 
         ok, _ = services.toggle_nakit_plan_gerceklesti(s, kalem)
-        assert ok and kalem.gerceklesti is True
+        assert not ok and kalem.gerceklesti is False  # kasa/banka seçmeden gerçekleşemez
 
         dosya, errors = services.save_kdv_iade_dosyasi(
             s,
@@ -465,3 +467,139 @@ def test_kdv_api_and_rbac_csrf(p2a_env) -> None:
     app.config["CSRF_ENABLED"] = False
     with Session() as s:
         assert s.scalar(select(SabitGiderler).where(SabitGiderler.ad == "CSRF")) is None
+
+# ---------------------------------------------------------------------------
+# Nakit plan "Gerçekleşti" <-> Kasa/Banka entegrasyonu
+# ---------------------------------------------------------------------------
+
+
+def _np_seed(Session, ids, *, yon="CIKIS", tutar="250.00", pb="TRY", firma_key="firma_id",
+             hesaplar=True):
+    with Session() as s:
+        kalem = NakitPlanKalemleri(firma_id=ids[firma_key], tarih=date(2026, 12, 30), yon=yon,
+                                   aciklama="PLAN-KALEM", tutar=Decimal(tutar), para_birimi=pb)
+        s.add(kalem)
+        out = {}
+        if hesaplar:
+            kasa = KasaBanka(firma_id=ids["firma_id"], hesap_kodu="KSA-NP1", hesap_adi="ANA KASA",
+                             hesap_tipi="Kasa", para_birimi="TRY", guncel_bakiye=Decimal("1000.00"),
+                             aktif=True)
+            diger = KasaBanka(firma_id=ids["firma2_id"], hesap_kodu="KSA-NP2", hesap_adi="DIGER KASA",
+                              hesap_tipi="Kasa", para_birimi="TRY", guncel_bakiye=Decimal("500.00"),
+                              aktif=True)
+            s.add_all([kasa, diger])
+            s.flush()
+            out.update(kasa_id=kasa.id, diger_kasa_id=diger.id)
+        s.commit()
+        out["kalem_id"] = kalem.id
+        return out
+
+
+def test_nakit_plan_gerceklesti_requires_kasa_banka(p2a_env) -> None:
+    app, Session, ids = p2a_env
+    seed = _np_seed(Session, ids, hesaplar=False)
+    client = app.test_client()
+    _login(client, ids["firma_id"])
+
+    # Hesap tanımı yok -> reddedilir, /finans yönlendirmesi içerir
+    r = client.post(f"/finans/nakit-plan/{seed['kalem_id']}/gerceklesti", data={})
+    assert r.status_code == 302
+    page = client.get("/finans/nakit-plan")
+    assert "/finans" in page.text and "Kasa/Banka hesabı bulunmuyor" in page.text
+
+    with Session() as s:
+        assert s.get(NakitPlanKalemleri, seed["kalem_id"]).gerceklesti is False
+        assert s.scalar(select(KasaBankaHareketleri.id)) is None
+
+    # Hesap var ama seçilmedi -> reddedilir
+    seed2 = _np_seed(Session, ids)
+    r = client.post(f"/finans/nakit-plan/{seed2['kalem_id']}/gerceklesti", data={})
+    assert r.status_code == 302
+    with Session() as s:
+        assert s.get(NakitPlanKalemleri, seed2["kalem_id"]).gerceklesti is False
+        assert s.scalar(select(KasaBankaHareketleri.id)) is None
+
+    # Düzenleme formu üzerinden gerceklesti=1 gönderilerek bypass edilemez
+    client.post(f"/finans/nakit-plan/{seed2['kalem_id']}/guncelle", data={
+        "tarih": "2026-12-30", "yon": "CIKIS", "aciklama": "X", "tutar": "250,00",
+        "para_birimi": "TRY", "gerceklesti": "1"})
+    with Session() as s:
+        assert s.get(NakitPlanKalemleri, seed2["kalem_id"]).gerceklesti is False
+
+
+def test_nakit_plan_gerceklesti_updates_balance_and_ledger(p2a_env) -> None:
+    app, Session, ids = p2a_env
+    cikis = _np_seed(Session, ids, yon="CIKIS", tutar="250.00")
+    client = app.test_client()
+    _login(client, ids["firma_id"])
+
+    r = client.post(f"/finans/nakit-plan/{cikis['kalem_id']}/gerceklesti", data={
+        "kasa_banka_id": str(cikis["kasa_id"]), "tarih": "2026-12-30", "aciklama": "Kira ödemesi"})
+    assert r.status_code == 302
+    with Session() as s:
+        kalem = s.get(NakitPlanKalemleri, cikis["kalem_id"])
+        kasa = s.get(KasaBanka, cikis["kasa_id"])
+        hrk = s.get(KasaBankaHareketleri, kalem.kasa_hareket_id)
+        assert kalem.gerceklesti is True and kalem.kasa_banka_id == kasa.id
+        assert kasa.guncel_bakiye == Decimal("750.00")
+        assert hrk.islem_turu == "ODEME" and hrk.tutar == Decimal("250.00")
+        assert hrk.firma_id == ids["firma_id"] and hrk.aciklama == "Kira ödemesi"
+
+    # Tekrar gönderim (çift tıklama) bakiyeyi ikinci kez düşürmez
+    client.post(f"/finans/nakit-plan/{cikis['kalem_id']}/gerceklesti", data={
+        "kasa_banka_id": str(cikis["kasa_id"])})
+    with Session() as s:
+        assert s.get(KasaBanka, cikis["kasa_id"]).guncel_bakiye == Decimal("750.00")
+        assert len(s.scalars(select(KasaBankaHareketleri)).all()) == 1
+
+    # Bekliyor Yap -> hareket iptal, bakiye geri yüklenir
+    client.post(f"/finans/nakit-plan/{cikis['kalem_id']}/bekliyor")
+    with Session() as s:
+        kalem = s.get(NakitPlanKalemleri, cikis["kalem_id"])
+        assert kalem.gerceklesti is False and kalem.kasa_hareket_id is None
+        assert s.get(KasaBanka, cikis["kasa_id"]).guncel_bakiye == Decimal("1000.00")
+
+    # GIRIS -> TAHSILAT
+    giris = _np_seed(Session, ids, yon="GIRIS", tutar="100.50", hesaplar=False)
+    with Session() as s:
+        kasa_id = s.scalar(select(KasaBanka.id).where(KasaBanka.hesap_kodu == "KSA-NP1"))
+    client.post(f"/finans/nakit-plan/{giris['kalem_id']}/gerceklesti", data={
+        "kasa_banka_id": str(kasa_id)})
+    with Session() as s:
+        assert s.get(KasaBanka, kasa_id).guncel_bakiye == Decimal("1100.50")
+
+    # Yetersiz bakiye -> rollback, kalem bekliyor kalır
+    buyuk = _np_seed(Session, ids, yon="CIKIS", tutar="99999.00", hesaplar=False)
+    client.post(f"/finans/nakit-plan/{buyuk['kalem_id']}/gerceklesti", data={
+        "kasa_banka_id": str(kasa_id)})
+    with Session() as s:
+        assert s.get(NakitPlanKalemleri, buyuk["kalem_id"]).gerceklesti is False
+        assert s.get(KasaBanka, kasa_id).guncel_bakiye == Decimal("1100.50")
+
+
+def test_nakit_plan_gerceklesti_company_isolation(p2a_env) -> None:
+    app, Session, ids = p2a_env
+    seed = _np_seed(Session, ids)
+    diger = _np_seed(Session, ids, firma_key="firma2_id", hesaplar=False)
+    client = app.test_client()
+    _login(client, ids["firma_id"])
+
+    # Başka firmanın kasası seçilemez
+    client.post(f"/finans/nakit-plan/{seed['kalem_id']}/gerceklesti", data={
+        "kasa_banka_id": str(seed["diger_kasa_id"])})
+    with Session() as s:
+        assert s.get(NakitPlanKalemleri, seed["kalem_id"]).gerceklesti is False
+        assert s.get(KasaBanka, seed["diger_kasa_id"]).guncel_bakiye == Decimal("500.00")
+
+    # Başka firmanın kalemi -> 404
+    r = client.post(f"/finans/nakit-plan/{diger['kalem_id']}/gerceklesti", data={
+        "kasa_banka_id": str(seed["kasa_id"])})
+    assert r.status_code == 404
+
+    # Para birimi uyuşmayan hesap reddedilir
+    usd = _np_seed(Session, ids, pb="USD", hesaplar=False)
+    client.post(f"/finans/nakit-plan/{usd['kalem_id']}/gerceklesti", data={
+        "kasa_banka_id": str(seed["kasa_id"])})
+    with Session() as s:
+        assert s.get(NakitPlanKalemleri, usd["kalem_id"]).gerceklesti is False
+        assert s.get(KasaBanka, seed["kasa_id"]).guncel_bakiye == Decimal("1000.00")

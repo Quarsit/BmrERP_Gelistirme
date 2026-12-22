@@ -101,13 +101,7 @@
         <label class="fiori-label" for="aciklama">Açıklama <span class="req">*</span></label>
         <input id="aciklama" name="aciklama" class="fiori-input" required maxlength="250" value="{{ edit_item.aciklama if edit_item else '' }}">
       </div>
-      <div class="fiori-field">
-        <label class="fiori-label" for="gerceklesti">Durum</label>
-        <select id="gerceklesti" name="gerceklesti" class="fiori-select">
-          <option value="0" {% if not edit_item or not edit_item.gerceklesti %}selected{% endif %}>Bekliyor</option>
-          <option value="1" {% if edit_item and edit_item.gerceklesti %}selected{% endif %}>Gerçekleşti</option>
-        </select>
-      </div>
+    </div>
     </div>
     <div style="margin-top:0.7rem; display:flex; gap:0.5rem;">
       <button type="submit" class="fiori-btn fiori-btn--emphasized">{% if edit_item %}Güncelle{% else %}Kaydet{% endif %}</button>
@@ -152,10 +146,17 @@
             {% if can_write('finans') %}
             <div style="display:flex; gap:0.3rem;">
               <a href="{{ url_for('finans.nakit_plan_list', duzenle=k.id) }}" class="fiori-btn fiori-btn--sm">Düzenle</a>
-              <form method="post" action="{{ url_for('finans.nakit_plan_toggle', kalem_id=k.id) }}" style="display:inline;">
+              {% if k.gerceklesti %}
+              <form method="post" action="{{ url_for('finans.nakit_plan_bekliyor', kalem_id=k.id) }}" style="display:inline;" data-idempotent="true">
                 <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-                <button type="submit" class="fiori-btn fiori-btn--sm">{% if k.gerceklesti %}Bekliyor Yap{% else %}Gerçekleşti{% endif %}</button>
+                <button type="submit" class="fiori-btn fiori-btn--sm">Bekliyor Yap</button>
               </form>
+              {% else %}
+              <button type="button" class="fiori-btn fiori-btn--sm js-np-gerceklesti"
+                data-action="{{ url_for('finans.nakit_plan_toggle', kalem_id=k.id) }}"
+                data-pb="{{ k.para_birimi }}" data-tarih="{{ k.tarih.isoformat() }}"
+                data-aciklama="{{ k.aciklama }}" data-yon="{{ k.yon }}">Gerçekleşti</button>
+              {% endif %}
               <form method="post" action="{{ url_for('finans.nakit_plan_delete', kalem_id=k.id) }}" style="display:inline;" onsubmit="return confirm({{ 'Kalem silinsin mi?'|tojson }});">
                 <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
                 <button type="submit" class="fiori-btn fiori-btn--sm">Sil</button>
@@ -172,4 +173,71 @@
   <div class="fiori-empty">Kayıtlı nakit plan kalemi bulunamadı.</div>
   {% endif %}
 </section>
-{% endblock %}
+
+<div id="npGerceklestiModal" class="fiori-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="npGerceklestiTitle" style="display:none;">
+  <div class="fiori-modal-dialog fiori-modal-dialog--sm">
+    <div class="fiori-modal-header">
+      <h2 id="npGerceklestiTitle" class="fiori-modal-title">Kalemi Gerçekleştir</h2>
+      <button type="button" class="fiori-btn fiori-btn--sm js-np-close" aria-label="Kapat">&times;</button>
+    </div>
+    <form method="post" id="npGerceklestiForm" class="fiori-compact" data-idempotent="true">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="fiori-modal-body">
+        {% if not kasa_hesaplari %}
+        <div class="fiori-message-strip fiori-message-strip--critical">
+          Aktif kasa/banka hesabı bulunmuyor. Önce <a href="{{ url_for('finans.hareketler_list') }}">Finans</a> ekranından bir kasa veya banka hesabı tanımlayınız.
+        </div>
+        {% endif %}
+        <div class="fiori-form-grid">
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="npKasaBanka">Kasa / Banka Hesabı <span class="req">*</span></label>
+            <select id="npKasaBanka" name="kasa_banka_id" class="fiori-select" required>
+              <option value="">Seçiniz…</option>
+              {% for h in kasa_hesaplari %}
+              <option value="{{ h.id }}" data-pb="{{ h.para_birimi }}">{{ h.hesap_kodu }} — {{ h.hesap_adi }} ({{ h.hesap_tipi }}, {{ h.para_birimi }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="fiori-field">
+            <label class="fiori-label" for="npTarih">İşlem Tarihi <span class="req">*</span></label>
+            <input id="npTarih" name="tarih" type="date" class="fiori-input" required>
+          </div>
+          <div class="fiori-field fiori-field--full">
+            <label class="fiori-label" for="npAciklama">Açıklama</label>
+            <input id="npAciklama" name="aciklama" class="fiori-input" maxlength="300">
+          </div>
+        </div>
+      </div>
+      <div class="fiori-modal-footer">
+        <button type="button" class="fiori-btn js-np-close">Vazgeç</button>
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">Gerçekleştir</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+(function () {
+  var modal = document.getElementById('npGerceklestiModal');
+  var form = document.getElementById('npGerceklestiForm');
+  var sel = document.getElementById('npKasaBanka');
+  function close() { modal.style.display = 'none'; }
+  document.querySelectorAll('.js-np-gerceklesti').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      form.action = btn.dataset.action;
+      document.getElementById('npTarih').value = btn.dataset.tarih;
+      document.getElementById('npAciklama').value = btn.dataset.aciklama;
+      var pb = btn.dataset.pb, n = 0;
+      sel.value = '';
+      Array.prototype.forEach.call(sel.options, function (o) {
+        if (!o.value) return;
+        var ok = o.dataset.pb === pb;
+        o.hidden = !ok; o.disabled = !ok;
+        if (ok) n++;
+      });
+      modal.style.display = 'flex';
+    });
+  });
+  document.querySelectorAll('.js-np-close').forEach(function (b) { b.addEventListener('click', close); });
+  modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+})();
+</script>{% endblock %}

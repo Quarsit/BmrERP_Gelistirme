@@ -803,7 +803,10 @@ def save_nakit_plan_kalemi(
         tutar = Decimal("0.00")
         errors.append("Tutar geçerli bir sayı olmalıdır.")
 
-    gerceklesti = _parse_bool_flag(form.get("gerceklesti"), default=False)
+    if kalem is not None and kalem.kasa_hareket_id is not None and (
+        kalem.tarih != tarih_val or kalem.yon != yon or kalem.tutar != tutar or kalem.para_birimi != para_birimi
+    ):
+        errors.append("Kasa/Banka hareketine bağlı gerçekleşmiş kalemin tarih, yön, tutar ve para birimi değiştirilemez; önce 'Bekliyor Yap' ile geri alınız.")
 
     if errors:
         return None, errors
@@ -817,7 +820,7 @@ def save_nakit_plan_kalemi(
             aciklama=aciklama,
             tutar=tutar,
             para_birimi=para_birimi,
-            gerceklesti=gerceklesti,
+            gerceklesti=False,
         )
         session.add(rec)
     else:
@@ -827,7 +830,6 @@ def save_nakit_plan_kalemi(
         rec.aciklama = aciklama
         rec.tutar = tutar
         rec.para_birimi = para_birimi
-        rec.gerceklesti = gerceklesti
 
     session.flush()
     log_audit(
@@ -844,25 +846,152 @@ def save_nakit_plan_kalemi(
     return rec, []
 
 
+def list_nakit_plan_kasa_secenekleri(
+    session: Session,
+    kalem: NakitPlanKalemleri,
+) -> list[KasaBanka]:
+    """Kalemin firmasına ve para birimine uygun aktif Kasa/Banka hesapları."""
+    stmt = (
+        select(KasaBanka)
+        .where(
+            KasaBanka.aktif.is_(True),
+            KasaBanka.firma_id == kalem.firma_id,
+            KasaBanka.para_birimi == kalem.para_birimi,
+        )
+        .order_by(KasaBanka.hesap_kodu.asc())
+    )
+    return list(session.scalars(stmt).all())
+
+
+def gerceklestir_nakit_plan_kalemi(
+    session: Session,
+    kalem: NakitPlanKalemleri,
+    form: dict[str, Any],
+    *,
+    user_id: int | None = None,
+) -> tuple[bool, list[str]]:
+    """Nakit plan kalemini tek atomik transaction'da Kasa/Banka hareketine dönüştürerek gerçekleştirir."""
+    if kalem.gerceklesti:
+        return False, ["Bu nakit plan kalemi zaten gerçekleşti olarak işaretlenmiş."]
+
+    uygun = list_nakit_plan_kasa_secenekleri(session, kalem)
+    if not uygun:
+        return False, [
+            f"Firmanızda {kalem.para_birimi} para birimli aktif bir Kasa/Banka hesabı bulunmuyor. "
+            "Kalemi gerçekleştirmek için önce Finans ekranından (/finans) bir kasa veya banka hesabı tanımlayınız."
+        ]
+
+    raw_kb = str(form.get("kasa_banka_id") or "").strip()
+    hesap = session.get(KasaBanka, int(raw_kb)) if raw_kb.isdigit() else None
+    if hesap is None:
+        return False, ["Gerçekleştirmek için bir Kasa/Banka hesabı seçiniz."]
+    if (
+        not hesap.aktif
+        or hesap.firma_id != kalem.firma_id
+        or hesap.para_birimi != kalem.para_birimi
+    ):
+        return False, [
+            f"Seçilen hesap aktif firmaya ait, aktif ve {kalem.para_birimi} para birimli olmalıdır."
+        ]
+
+    tarih = kalem.tarih
+    raw_tarih = str(form.get("tarih") or "").strip()
+    if raw_tarih:
+        try:
+            tarih = date.fromisoformat(raw_tarih)
+        except ValueError:
+            return False, ["Geçersiz işlem tarihi formatı."]
+
+    aciklama = (str(form.get("aciklama") or "").strip() or kalem.aciklama)[:300]
+    tutar = Decimal(kalem.tutar).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    islem_turu = "TAHSILAT" if kalem.yon == "GIRIS" else "ODEME"
+
+    try:
+        if islem_turu == "TAHSILAT":
+            hesap.apply_balance_change(tutar)
+        else:
+            validate_gecmis_tarihli_cikis(session, hesap, tarih=tarih, tutar=tutar)
+            hesap.check_and_withdraw(tutar)
+
+        hareket = KasaBankaHareketleri(
+            firma_id=kalem.firma_id,
+            kasa_banka_id=hesap.id,
+            tarih=tarih,
+            islem_turu=islem_turu,
+            belge_no=f"NP-{kalem.id}",
+            aciklama=aciklama,
+            tutar=tutar,
+            para_birimi=hesap.para_birimi,
+            cari_tutar=Decimal("0.00"),
+            cari_para_birimi=hesap.para_birimi,
+            kur_degeri=Decimal("1.0000"),
+            durum="AKTİF",
+            aktif=True,
+            olusturan_id=user_id,
+        )
+        session.add(hareket)
+        session.flush()
+
+        kalem.gerceklesti = True
+        kalem.kasa_banka_id = hesap.id
+        kalem.kasa_hareket_id = hareket.id
+        log_audit(
+            session,
+            modul="KASA_BANKA",
+            islem_turu="GUNCELLEME",
+            belge_kodu=f"NP-{kalem.id}",
+            firma_id=kalem.firma_id,
+            sonraki=(
+                f"{kalem.aciklama} -> Gerçekleşti • {hesap.hesap_kodu} • {islem_turu} {tutar} "
+                f"{hesap.para_birimi} • yeni bakiye {hesap.guncel_bakiye}"
+            ),
+        )
+        session.flush()
+    except (ValueError, TypeError) as exc:
+        session.rollback()
+        return False, [str(exc)]
+
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Nakit plan gerçekleşmesi işlenemedi."]
+    return True, []
+
+
 def toggle_nakit_plan_gerceklesti(
     session: Session,
     kalem: NakitPlanKalemleri,
 ) -> tuple[bool, list[str]]:
-    """Nakit plan kaleminin gerçekleşti durumunu değiştirir."""
-    kalem.gerceklesti = not bool(kalem.gerceklesti)
+    """Gerçekleşmiş kalemi 'Bekliyor'a döndürür; bağlı kasa/banka hareketini atomik olarak iptal eder.
+
+    Bekleyen bir kalemi doğrudan gerçekleşti yapmak için ``gerceklestir_nakit_plan_kalemi`` kullanılır.
+    """
+    if not kalem.gerceklesti:
+        return False, ["Bekleyen kalem yalnızca Kasa/Banka seçilerek gerçekleştirilebilir."]
+
+    if kalem.kasa_hareket_id is not None:
+        hareket = session.get(KasaBankaHareketleri, kalem.kasa_hareket_id)
+        if hareket is not None and hareket.aktif:
+            ok, errs = cancel_cari_payment(
+                session, hareket, gerekce="Nakit plan gerçekleşmesi geri alındı"
+            )
+            if not ok:
+                session.rollback()
+                return False, errs
+    kalem.gerceklesti = False
+    kalem.kasa_banka_id = None
+    kalem.kasa_hareket_id = None
     log_audit(
         session,
         modul="KASA_BANKA",
         islem_turu="GUNCELLEME",
         belge_kodu=f"NP-{kalem.id}",
         firma_id=kalem.firma_id,
-        sonraki=f"{kalem.aciklama} -> {'Gerçekleşti' if kalem.gerceklesti else 'Bekliyor'}",
+        sonraki=f"{kalem.aciklama} -> Bekliyor",
     )
     ok, err = safe_commit(session)
     if not ok:
         return False, [err or "Nakit plan durumu güncellenemedi."]
     return True, []
-
 
 def delete_nakit_plan_kalemi(
     session: Session,

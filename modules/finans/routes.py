@@ -512,9 +512,11 @@ def nakit_plan_list():
         if cand is not None and verify_record_company(cand):
             edit_item = cand
 
+    kasa_hesaplari = [h for h in services.list_form_options(db, firma_id=firma_id)[0]]
     return render_template(
         "finans/nakit_plan.html",
         items=items,
+        kasa_hesaplari=kasa_hesaplari,
         summary=summary,
         filters=filters,
         edit_item=edit_item,
@@ -556,22 +558,46 @@ def nakit_plan_update(kalem_id: int):
     return redirect(url_for("finans.nakit_plan_list"))
 
 
-@finans_bp.route("/nakit-plan/<int:kalem_id>/gerceklesti", methods=["POST"])
-@require_permission("finans", "yazma")
-def nakit_plan_toggle(kalem_id: int):
-    db = get_db()
-    rec = db.get(NakitPlanKalemleri, kalem_id)
-    if rec is None or not verify_record_company(rec):
-        abort(404)
-    ok, errors = services.toggle_nakit_plan_gerceklesti(db, rec)
+def _nakit_plan_sonuc(ok: bool, errors: list[str], okmsg: str):
     if ok:
-        durum_lbl = "Gerçekleşti" if rec.gerceklesti else "Bekliyor"
-        flash_success(f"Nakit plan kalemi '{durum_lbl}' olarak işaretlendi.")
+        flash_success(okmsg)
     else:
         for err in errors:
             flash_error(err)
     return redirect(url_for("finans.nakit_plan_list"))
 
+
+@finans_bp.route("/nakit-plan/<int:kalem_id>/gerceklesti", methods=["POST"])
+@require_permission("finans", "yazma")
+@idempotent_post
+def nakit_plan_toggle(kalem_id: int):
+    """Bekleyen kalemi seçilen Kasa/Banka hesabında atomik olarak gerçekleştirir."""
+    db = get_db()
+    rec = db.get(NakitPlanKalemleri, kalem_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    user = get_current_user()
+    ok, errors = services.gerceklestir_nakit_plan_kalemi(
+        db, rec, request.form.to_dict(), user_id=getattr(user, "id", None)
+    )
+    return _nakit_plan_sonuc(
+        ok, errors, "Nakit plan kalemi gerçekleşti; kasa/banka hareketi oluşturuldu ve bakiye güncellendi."
+    )
+
+
+@finans_bp.route("/nakit-plan/<int:kalem_id>/bekliyor", methods=["POST"])
+@require_permission("finans", "yazma")
+@idempotent_post
+def nakit_plan_bekliyor(kalem_id: int):
+    """Gerçekleşmiş kalemi geri alır; bağlı kasa/banka hareketini iptal eder."""
+    db = get_db()
+    rec = db.get(NakitPlanKalemleri, kalem_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    ok, errors = services.toggle_nakit_plan_gerceklesti(db, rec)
+    return _nakit_plan_sonuc(
+        ok, errors, "Nakit plan kalemi 'Bekliyor' durumuna alındı; bağlı kasa/banka hareketi iptal edildi."
+    )
 
 @finans_bp.route("/nakit-plan/<int:kalem_id>/sil", methods=["POST"])
 @require_permission("finans", "yazma")
