@@ -53,6 +53,19 @@ class ReportColumn:
     max_excel_width: int = 42
 
 
+@dataclass(frozen=True, slots=True)
+class ReportSection:
+    """Çok sayfalı (Excel sekmesi) / çok tablolu (PDF alt bölümü) ek rapor tablosu tanımı."""
+
+    title: str
+    columns: Sequence[ReportColumn]
+    rows: Sequence[Sequence[Any]]
+    totals_row: Sequence[Any] | None = None
+    totals_rows: Sequence[Sequence[Any]] | None = None
+    sheet_name: str | None = None
+    filter_summary: str | None = None
+
+
 def build_filter_summary(pairs: Sequence[tuple[str, str | None]]) -> str:
     """Aktif filtre çiftlerini okunabilir özet metnine dönüştürür."""
     parts = [
@@ -121,30 +134,20 @@ def _display_width_estimate(value: Any, col: ReportColumn) -> int:
 # ============================================================================
 
 
-def export_table_to_excel(
+def _populate_excel_worksheet(
+    ws: Any,
     *,
     title: str,
     columns: Sequence[ReportColumn],
     rows: Sequence[Sequence[Any]],
-    totals_row: Sequence[Any] | None = None,
-    totals_rows: Sequence[Sequence[Any]] | None = None,
-    company_name: str | None = None,
-    report_date: datetime | date | str | None = None,
-    filter_summary: str | None = None,
-    sheet_name: str | None = None,
-) -> BytesIO:
-    """Tablo verilerini kurumsal başlık, Türkçe sayı formatları ve alt toplamlarla .xlsx üretir."""
-    wb = Workbook()
-    ws = wb.active
-    assert ws is not None
-    ws.title = _sanitize_sheet_name(sheet_name or title)
-
+    totals_row: Sequence[Any] | None,
+    totals_rows: Sequence[Sequence[Any]] | None,
+    resolved_company: str,
+    date_text: str,
+    filter_text: str,
+) -> None:
     col_count = max(len(columns), 1)
     last_col_letter = get_column_letter(col_count)
-
-    resolved_company = resolve_company_name(company_name)
-    date_text = _format_report_timestamp(report_date)
-    filter_text = (filter_summary or "").strip() or "Filtre Uygulanmadı (Tüm Kayıtlar)"
 
     # Stil tanımları (SAP Fiori Morning Horizon kurumsal palet)
     font_company = Font(name="Calibri", size=13, bold=True, color="1D2D3E")
@@ -299,6 +302,57 @@ def export_table_to_excel(
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
 
+
+def export_table_to_excel(
+    *,
+    title: str,
+    columns: Sequence[ReportColumn],
+    rows: Sequence[Sequence[Any]],
+    totals_row: Sequence[Any] | None = None,
+    totals_rows: Sequence[Sequence[Any]] | None = None,
+    company_name: str | None = None,
+    report_date: datetime | date | str | None = None,
+    filter_summary: str | None = None,
+    sheet_name: str | None = None,
+    extra_sections: Sequence[ReportSection] | None = None,
+) -> BytesIO:
+    """Tablo verilerini kurumsal başlık, Türkçe sayı formatları ve alt toplamlarla .xlsx üretir."""
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = _sanitize_sheet_name(sheet_name or title)
+
+    resolved_company = resolve_company_name(company_name)
+    date_text = _format_report_timestamp(report_date)
+    filter_text = (filter_summary or "").strip() or "Filtre Uygulanmadı (Tüm Kayıtlar)"
+
+    _populate_excel_worksheet(
+        ws,
+        title=title,
+        columns=columns,
+        rows=rows,
+        totals_row=totals_row,
+        totals_rows=totals_rows,
+        resolved_company=resolved_company,
+        date_text=date_text,
+        filter_text=filter_text,
+    )
+
+    for sec in extra_sections or ():
+        sec_ws = wb.create_sheet(title=_sanitize_sheet_name(sec.sheet_name or sec.title))
+        sec_filter = (sec.filter_summary or filter_text).strip() or filter_text
+        _populate_excel_worksheet(
+            sec_ws,
+            title=sec.title,
+            columns=sec.columns,
+            rows=sec.rows,
+            totals_row=sec.totals_row,
+            totals_rows=sec.totals_rows,
+            resolved_company=resolved_company,
+            date_text=date_text,
+            filter_text=sec_filter,
+        )
+
     output = BytesIO()
     wb.save(output)
     output.seek(0)
@@ -412,6 +466,94 @@ def _format_pdf_cell_text(value: Any, col: ReportColumn) -> str:
     return str(value)
 
 
+def _build_pdf_table(
+    *,
+    doc_width: float,
+    columns: Sequence[ReportColumn],
+    rows: Sequence[Sequence[Any]],
+    totals_row: Sequence[Any] | None,
+    totals_rows: Sequence[Sequence[Any]] | None,
+    header_styles: dict[str, ParagraphStyle],
+    cell_styles: dict[str, ParagraphStyle],
+    total_styles: dict[str, ParagraphStyle],
+) -> Table:
+    total_weight = sum(max(1, col.weight) for col in columns) or 1
+    col_widths = [(doc_width * max(1, col.weight)) / total_weight for col in columns]
+
+    header_cells = [
+        Paragraph(xml_escape(col.label), header_styles.get(col.align, header_styles["left"]))
+        for col in columns
+    ]
+    table_rows: list[list[Any]] = [header_cells]
+
+    if not rows:
+        empty_row = [
+            Paragraph(
+                "Seçili filtre kriterlerine uygun kayıt bulunamadı.",
+                cell_styles["center"],
+            )
+        ] + ["" for _ in range(max(len(columns) - 1, 0))]
+        table_rows.append(empty_row)
+    else:
+        for row_values in rows:
+            pdf_row: list[Any] = []
+            for col_idx, col in enumerate(columns):
+                raw_val = row_values[col_idx] if col_idx < len(row_values) else ""
+                text = _format_pdf_cell_text(raw_val, col)
+                escaped = xml_escape(text).replace("\n", "<br/>")
+                pdf_row.append(
+                    Paragraph(escaped, cell_styles.get(col.align, cell_styles["left"]))
+                )
+            table_rows.append(pdf_row)
+
+    all_totals = _normalize_totals_rows(totals_row=totals_row, totals_rows=totals_rows)
+    totals_start_idx = len(table_rows)
+    for tot_row in all_totals:
+        pdf_tot: list[Any] = []
+        for col_idx, col in enumerate(columns):
+            raw_val = tot_row[col_idx] if col_idx < len(tot_row) else ""
+            text = _format_pdf_cell_text(raw_val, col)
+            escaped = xml_escape(text).replace("\n", "<br/>")
+            pdf_tot.append(
+                Paragraph(escaped, total_styles.get(col.align, total_styles["left"]))
+            )
+        table_rows.append(pdf_tot)
+
+    table = Table(table_rows, colWidths=col_widths, repeatRows=1)
+    style_cmds: list[tuple[Any, ...]] = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1D2D3E")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, 0), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 1), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 1), (-1, -1), 3.5),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#DCE3EA")),
+    ]
+
+    if not rows:
+        style_cmds.append(("SPAN", (0, 1), (-1, 1)))
+    else:
+        for r_idx in range(1, totals_start_idx):
+            if r_idx % 2 == 0:
+                style_cmds.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor("#F7F9FB")))
+
+    if all_totals:
+        style_cmds.extend(
+            [
+                ("BACKGROUND", (0, totals_start_idx), (-1, -1), colors.HexColor("#EBF5FF")),
+                ("LINEABOVE", (0, totals_start_idx), (-1, totals_start_idx), 1.1, colors.HexColor("#0057D2")),
+                ("LINEBELOW", (0, -1), (-1, -1), 0.9, colors.HexColor("#0057D2")),
+                ("TOPPADDING", (0, totals_start_idx), (-1, -1), 4.5),
+                ("BOTTOMPADDING", (0, totals_start_idx), (-1, -1), 4.5),
+            ]
+        )
+
+    table.setStyle(TableStyle(style_cmds))
+    return table
+
+
 def export_table_to_pdf(
     *,
     title: str,
@@ -423,6 +565,7 @@ def export_table_to_pdf(
     report_date: datetime | date | str | None = None,
     filter_summary: str | None = None,
     orientation: str = "landscape",
+    extra_sections: Sequence[ReportSection] | None = None,
 ) -> BytesIO:
     """Tablo verilerini Türkçe UTF-8 destekli, kurumsal başlıklı, sayfa numaralı PDF'e dönüştürür."""
     regular_font, bold_font = _register_turkish_fonts()
@@ -512,85 +655,42 @@ def export_table_to_pdf(
             style_meta,
         ),
         Spacer(1, 3.5 * mm),
+        _build_pdf_table(
+            doc_width=doc.width,
+            columns=columns,
+            rows=rows,
+            totals_row=totals_row,
+            totals_rows=totals_rows,
+            header_styles=header_styles,
+            cell_styles=cell_styles,
+            total_styles=total_styles,
+        ),
     ]
 
-    # Sütun genişliklerini oransal hesapla
-    total_weight = sum(max(1, col.weight) for col in columns) or 1
-    col_widths = [(doc.width * max(1, col.weight)) / total_weight for col in columns]
-
-    # Tablo satırları
-    header_cells = [
-        Paragraph(xml_escape(col.label), header_styles.get(col.align, header_styles["left"]))
-        for col in columns
-    ]
-    table_rows: list[list[Any]] = [header_cells]
-
-    if not rows:
-        empty_row = [
-            Paragraph(
-                "Seçili filtre kriterlerine uygun kayıt bulunamadı.",
-                cell_styles["center"],
-            )
-        ] + ["" for _ in range(max(len(columns) - 1, 0))]
-        table_rows.append(empty_row)
-    else:
-        for row_values in rows:
-            pdf_row: list[Any] = []
-            for col_idx, col in enumerate(columns):
-                raw_val = row_values[col_idx] if col_idx < len(row_values) else ""
-                text = _format_pdf_cell_text(raw_val, col)
-                escaped = xml_escape(text).replace("\n", "<br/>")
-                pdf_row.append(
-                    Paragraph(escaped, cell_styles.get(col.align, cell_styles["left"]))
-                )
-            table_rows.append(pdf_row)
-
-    all_totals = _normalize_totals_rows(totals_row=totals_row, totals_rows=totals_rows)
-    totals_start_idx = len(table_rows)
-    for tot_row in all_totals:
-        pdf_tot: list[Any] = []
-        for col_idx, col in enumerate(columns):
-            raw_val = tot_row[col_idx] if col_idx < len(tot_row) else ""
-            text = _format_pdf_cell_text(raw_val, col)
-            escaped = xml_escape(text).replace("\n", "<br/>")
-            pdf_tot.append(
-                Paragraph(escaped, total_styles.get(col.align, total_styles["left"]))
-            )
-        table_rows.append(pdf_tot)
-
-    table = Table(table_rows, colWidths=col_widths, repeatRows=1)
-    style_cmds: list[tuple[Any, ...]] = [
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1D2D3E")),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, 0), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
-        ("LEFTPADDING", (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-        ("TOPPADDING", (0, 1), (-1, -1), 3.5),
-        ("BOTTOMPADDING", (0, 1), (-1, -1), 3.5),
-        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#DCE3EA")),
-    ]
-
-    if not rows:
-        style_cmds.append(("SPAN", (0, 1), (-1, 1)))
-    else:
-        for r_idx in range(1, totals_start_idx):
-            if r_idx % 2 == 0:
-                style_cmds.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor("#F7F9FB")))
-
-    if all_totals:
-        style_cmds.extend(
+    for sec in extra_sections or ():
+        sec_filter = (sec.filter_summary or filter_text).strip() or filter_text
+        story.extend(
             [
-                ("BACKGROUND", (0, totals_start_idx), (-1, -1), colors.HexColor("#EBF5FF")),
-                ("LINEABOVE", (0, totals_start_idx), (-1, totals_start_idx), 1.1, colors.HexColor("#0057D2")),
-                ("LINEBELOW", (0, -1), (-1, -1), 0.9, colors.HexColor("#0057D2")),
-                ("TOPPADDING", (0, totals_start_idx), (-1, -1), 4.5),
-                ("BOTTOMPADDING", (0, totals_start_idx), (-1, -1), 4.5),
+                Spacer(1, 6 * mm),
+                Paragraph(xml_escape(sec.title), style_title),
+                Paragraph(
+                    f"<b>Özet:</b> {xml_escape(sec_filter)} &nbsp;&bull;&nbsp; "
+                    f"<b>Kayıt Sayısı:</b> {len(sec.rows)}",
+                    style_meta,
+                ),
+                Spacer(1, 2.5 * mm),
+                _build_pdf_table(
+                    doc_width=doc.width,
+                    columns=sec.columns,
+                    rows=sec.rows,
+                    totals_row=sec.totals_row,
+                    totals_rows=sec.totals_rows,
+                    header_styles=header_styles,
+                    cell_styles=cell_styles,
+                    total_styles=total_styles,
+                ),
             ]
         )
-
-    table.setStyle(TableStyle(style_cmds))
-    story.append(table)
 
     footer_left = f"MermerERP  •  {resolved_company}  •  {date_text}"
 
@@ -625,6 +725,8 @@ def send_table_export(
     report_date: datetime | date | str | None = None,
     filter_summary: str | None = None,
     orientation: str = "landscape",
+    sheet_name: str | None = None,
+    extra_sections: Sequence[ReportSection] | None = None,
 ) -> Response:
     """İstenen formata (excel/pdf) göre kurumsal raporu ek dosya olarak döndürür."""
     normalized = (fmt or "excel").strip().lower()
@@ -641,6 +743,7 @@ def send_table_export(
             report_date=report_date,
             filter_summary=filter_summary,
             orientation=orientation,
+            extra_sections=extra_sections,
         )
         return send_file(
             buf,
@@ -658,7 +761,8 @@ def send_table_export(
         company_name=company_name,
         report_date=report_date,
         filter_summary=filter_summary,
-        sheet_name=title,
+        sheet_name=sheet_name or title,
+        extra_sections=extra_sections,
     )
     return send_file(
         buf,

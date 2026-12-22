@@ -16,8 +16,15 @@
 {% block content %}
 <div class="fiori-page-header">
   <div>
-    <h1 class="fiori-page-title">KDV İade Dosyaları &amp; Aylık KDV Özeti</h1>
-    <p class="fiori-page-subtitle">Onaylı satış ve gelen faturalardan {{ active_donem }} dönemi için salt-okunur KDV hesabı (TRY).</p>
+    <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+      <h1 class="fiori-page-title">KDV İade Dosyaları &amp; Aylık KDV Özeti</h1>
+      {% if kdv_ozet.donem_kilitli %}
+        <span class="fiori-status fiori-status--negative">Dönem Kilitli ({{ active_donem }})</span>
+      {% else %}
+        <span class="fiori-status fiori-status--positive">Dönem Açık ({{ active_donem }})</span>
+      {% endif %}
+    </div>
+    <p class="fiori-page-subtitle">Onaylı satış ve gelen faturalardan {{ active_donem }} dönemi için KDV özeti, dönem kilidi, 90+90 gün ihraç kayıtlı süre takibi ve yüklenilen KDV dağıtımı (TRY).</p>
   </div>
   <div class="fiori-page-actions">
     <form method="get" action="{{ url_for('kdv_iade.kdv_iade_list') }}" style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
@@ -30,6 +37,90 @@
   </div>
 </div>
 
+<!-- İhraç Kayıtlı (3065/11-1c) 30 / 15 / 7 Gün ve Gecikmiş Uyarı Kartı -->
+{% if ihrac_kayitli_uyarilar and ihrac_kayitli_uyarilar.uyari_toplam > 0 %}
+<section class="fiori-card fiori-object-section" style="margin-bottom:0.85rem; border-left:4px solid {{ 'var(--fiori-neg-border, #d92d20)' if (ihrac_kayitli_uyarilar.gecikmis_sayisi > 0 or ihrac_kayitli_uyarilar.kritik_7_sayisi > 0) else 'var(--fiori-crit-border, #dc6803)' }};">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.55rem;">
+    <h2 class="fiori-section-heading" style="margin-bottom:0;">
+      İhraç Kayıtlı (3065/11-1c) 90+90 Gün Süre Uyarıları
+      <span class="fiori-count-badge">{{ ihrac_kayitli_uyarilar.uyari_toplam }}</span>
+    </h2>
+    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+      {% if ihrac_kayitli_uyarilar.gecikmis_sayisi > 0 %}
+        <span class="fiori-status fiori-status--negative">Gecikmiş: {{ ihrac_kayitli_uyarilar.gecikmis_sayisi }}</span>
+      {% endif %}
+      {% if ihrac_kayitli_uyarilar.kritik_7_sayisi > 0 %}
+        <span class="fiori-status fiori-status--negative">&le;7 Gün: {{ ihrac_kayitli_uyarilar.kritik_7_sayisi }}</span>
+      {% endif %}
+      {% if ihrac_kayitli_uyarilar.uyari_15_sayisi > 0 %}
+        <span class="fiori-status fiori-status--critical">&le;15 Gün: {{ ihrac_kayitli_uyarilar.uyari_15_sayisi }}</span>
+      {% endif %}
+      {% if ihrac_kayitli_uyarilar.uyari_30_sayisi > 0 %}
+        <span class="fiori-status fiori-status--info">&le;30 Gün: {{ ihrac_kayitli_uyarilar.uyari_30_sayisi }}</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th>Fatura No / Tarih</th>
+          <th>Müşteri</th>
+          <th>Bağlı GÇB</th>
+          <th class="num">Tecil KDV (TRY)</th>
+          <th>Yasal Son Tarih</th>
+          <th>Kalan Süre / Durum</th>
+          {% if can_write('finans') %}<th>Ek Süre (+90 Gün)</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in ihrac_kayitli_uyarilar.rows %}
+        <tr>
+          <td>
+            <a href="{{ url_for('fatura.fatura_detail', fatura_id=u.fatura_id) }}" class="code-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ u.fatura_no }}</a>
+            <div class="cell-sub">{{ u.fatura_tarihi|tr_date }}</div>
+          </td>
+          <td class="primary-cell">{{ u.cari_unvan }}</td>
+          <td>
+            {% if u.gcb_id and u.gcb_no %}
+              <a href="{{ url_for('gcb.gcb_detail', gcb_id=u.gcb_id) }}" class="code-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ u.gcb_no }}</a>
+              <div class="cell-sub">{{ u.gcb_durum or '' }}</div>
+            {% else %}
+              <span class="muted-cell">GÇB Bağlanmadı</span>
+            {% endif %}
+          </td>
+          <td class="num">{{ u.tecil_kdv_try|tr_money('TRY') }}</td>
+          <td>
+            {{ u.ihrac_kayitli_sure.yasal_son_tarih|tr_date }}
+            {% if u.ihrac_kayitli_sure.ek_sure_alindi %}
+              <div class="cell-sub">+90 Gün Ek Süreli (180 Gün)</div>
+            {% else %}
+              <div class="cell-sub">İlk 90 Günlük Süre</div>
+            {% endif %}
+          </td>
+          <td>
+            <span class="fiori-status {{ u.ihrac_kayitli_sure.rozet_sinifi }}">{{ u.ihrac_kayitli_sure.etiket }}</span>
+          </td>
+          {% if can_write('finans') %}
+          <td>
+            <form method="post" action="{{ url_for('fatura.fatura_toggle_ek_sure', fatura_id=u.fatura_id) }}" style="display:inline;">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="next" value="{{ url_for('kdv_iade.kdv_iade_list', donem=active_donem) }}">
+              <button type="submit" class="fiori-btn fiori-btn--sm">
+                {{ 'Ek Süreyi Kaldır' if u.ihrac_kayitli_sure.ek_sure_alindi else '+90 Gün Ek Süre' }}
+              </button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<!-- Aylık KDV Özeti -->
 <section class="fiori-card fiori-object-section" style="margin-bottom:0.85rem;">
   <h2 class="fiori-section-heading">Aylık KDV Özeti — {{ active_donem }}</h2>
   <div class="fiori-form-grid fiori-form-grid--4">
@@ -41,11 +132,200 @@
   <div class="fiori-form-grid fiori-form-grid--4" style="margin-top:0.65rem;">
     <div class="fiori-field"><span class="fiori-label">Satış Matrahı</span><span style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.satis_matrah|tr_money('TRY') }}</span></div>
     <div class="fiori-field"><span class="fiori-label">İhracat Matrahı</span><span style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.ihracat_matrah|tr_money('TRY') }}</span></div>
-    <div class="fiori-field"><span class="fiori-label">Tevkifat KDV</span><span style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.tevkifat_kdv|tr_money('TRY') }}</span></div>
+    <div class="fiori-field"><span class="fiori-label">Yüklenilen KDV (Dağıtılan)</span><span style="font-variant-numeric:tabular-nums;"><strong>{{ kdv_ozet.yuklenilen_kdv_toplam|tr_money('TRY') }}</strong></span></div>
     <div class="fiori-field"><span class="fiori-label">İade Talebi / Ödenen / Bekleyen</span><span style="font-variant-numeric:tabular-nums;">{{ kdv_ozet.iade_talep_toplam|tr_num(2) }} / {{ kdv_ozet.iade_odenen_toplam|tr_num(2) }} / {{ kdv_ozet.iade_bekleyen_toplam|tr_num(2) }}</span></div>
   </div>
 </section>
 
+<!-- KDV Dönem Kilidi Yönetimi & Kilitli Dönemler Listesi -->
+<section class="fiori-card fiori-object-section" style="margin-bottom:0.85rem;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap;">
+    <div>
+      <h2 class="fiori-section-heading" style="margin-bottom:0.2rem;">
+        KDV Dönem Kilidi Yönetimi
+        <span class="fiori-count-badge">{{ kilitli_donemler|length }} kilitli dönem</span>
+      </h2>
+      <p class="muted-cell" style="margin:0; font-size:12px;">
+        Kilitlenen KDV dönemlerine yeni satış veya gelen fatura girilemez, mevcut faturaların tarih/tutarları değiştirilemez ve silinemez.
+      </p>
+    </div>
+    {% if can_manage_system() %}
+      {% if kdv_ozet.donem_kilitli %}
+        <form method="post" action="{{ url_for('kdv_iade.kdv_donem_kilit_ac') }}" class="fiori-compact" style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="donem" value="{{ active_donem }}">
+          <input type="text" name="aciklama" class="fiori-input" placeholder="Kilit açma notu (opsiyonel)" style="width:220px;">
+          <button type="submit" class="fiori-btn fiori-btn--danger">Kilidi Aç ({{ active_donem }})</button>
+        </form>
+      {% else %}
+        <form method="post" action="{{ url_for('kdv_iade.kdv_donem_kilitle') }}" class="fiori-compact" style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="donem" value="{{ active_donem }}">
+          <input type="text" name="aciklama" class="fiori-input" placeholder="Beyanname / dönem kapatma notu..." style="width:240px;">
+          <button type="submit" class="fiori-btn fiori-btn--emphasized">Dönemi Kilitle ({{ active_donem }})</button>
+        </form>
+      {% endif %}
+    {% endif %}
+  </div>
+
+  {% if kilitli_donemler %}
+  <div class="fiori-table-wrap" style="margin-top:0.65rem;">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th>Kilitli Dönem</th>
+          <th>Durum</th>
+          <th>Kilitleyen Kullanıcı</th>
+          <th>Kilit Tarihi</th>
+          <th>Açıklama</th>
+          {% if can_manage_system() %}<th>İşlem</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for kd in kilitli_donemler %}
+        <tr>
+          <td class="code-cell">{{ kd.donem_etiketi }}</td>
+          <td><span class="fiori-status fiori-status--negative">Kilitli</span></td>
+          <td>{{ kd.kilitleyen.ad_soyad if kd.kilitleyen else '—' }}</td>
+          <td>{{ kd.kilit_tarihi|tr_date if kd.kilit_tarihi else '—' }}</td>
+          <td>{{ kd.aciklama or '—' }}</td>
+          {% if can_manage_system() %}
+          <td>
+            <form method="post" action="{{ url_for('kdv_iade.kdv_donem_kilit_ac') }}" style="display:inline;" onsubmit="return confirm({{ (kd.donem_etiketi ~ ' KDV döneminin kilidi açılsın mı?')|tojson }});">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="yil" value="{{ kd.yil }}">
+              <input type="hidden" name="ay" value="{{ kd.ay }}">
+              <input type="hidden" name="return_donem" value="{{ active_donem }}">
+              <button type="submit" class="fiori-btn fiori-btn--sm">Kilidi Aç</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<!-- Yüklenilen KDV Dağıtımı (yuklenilen_kdv_kalemleri) -->
+<section id="yuklenilen-kdv" class="fiori-card fiori-object-section" style="margin-bottom:0.85rem;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.65rem;">
+    <h2 class="fiori-section-heading" style="margin-bottom:0;">
+      Yüklenilen KDV Dağıtımı ({{ active_donem }})
+      <span class="fiori-count-badge">{{ kdv_ozet.yuklenilen_kdv_kalemleri|length }} kalem</span>
+    </h2>
+    <span class="muted-cell" style="font-size:12px;">
+      Dönem Yüklenilen KDV Toplamı: <strong>{{ kdv_ozet.yuklenilen_kdv_toplam|tr_money('TRY') }}</strong>
+    </span>
+  </div>
+
+  {% if can_write('finans') %}
+  <form method="post" action="{{ url_for('kdv_iade.kdv_yuklenilen_create') }}" class="fiori-compact" style="margin-bottom:0.75rem;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="fiori-form-grid fiori-form-grid--4">
+      <div class="fiori-field">
+        <label class="fiori-label" for="yk_donem">İade Dönemi <span class="req">*</span></label>
+        <input id="yk_donem" name="donem" type="month" class="fiori-input" required value="{{ active_donem }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="yk_gelen_fatura_id">Alış / Hizmet Faturası <span class="req">*</span></label>
+        <select id="yk_gelen_fatura_id" name="gelen_fatura_id" class="fiori-select" required>
+          <option value="">— Gelen Fatura Seçiniz —</option>
+          {% for gf in secilebilir_gelen_faturalar %}
+            <option value="{{ gf.id }}" {% if gf.kalan_kdv_try <= 0 %}disabled{% endif %}>
+              {{ gf.fatura_no }} — {{ gf.cari_unvan }} (Kalan KDV: {{ gf.kalan_kdv_try|tr_num(2) }} / {{ gf.toplam_kdv_try|tr_num(2) }} TRY)
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="yk_gcb_id">Bağlı GÇB (Opsiyonel)</label>
+        <select id="yk_gcb_id" name="gcb_id" class="fiori-select">
+          <option value="">— Genel / GÇB Seçilmedi —</option>
+          {% for g in secilebilir_gcbler %}
+            <option value="{{ g.id }}">{{ g.gcb_no }} ({{ g.durum_etiketi }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="yk_tutar">Yüklenilen KDV Tutarı (TRY) <span class="req">*</span></label>
+        <input id="yk_tutar" name="yuklenilen_kdv_tutari" class="fiori-input fiori-input--num" inputmode="decimal" required placeholder="0,00" value="">
+      </div>
+    </div>
+    <div style="margin-top:0.55rem; display:flex; gap:0.5rem; align-items:flex-end; flex-wrap:wrap;">
+      <div class="fiori-field" style="flex:1 1 300px;">
+        <label class="fiori-label" for="yk_aciklama">Dağıtım Notu / Bünye Hesabı Açıklaması</label>
+        <input id="yk_aciklama" name="aciklama" type="text" class="fiori-input" placeholder="Örn: Blok alışı / nakliye gideri ihracat bünye payı...">
+      </div>
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">+ Yüklenilen KDV Ekle</button>
+    </div>
+  </form>
+  {% endif %}
+
+  {% if kdv_ozet.yuklenilen_kdv_kalemleri %}
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th>Dönem</th>
+          <th>Alış Fatura No / Tarih</th>
+          <th>Tedarikçi</th>
+          <th>Bağlı GÇB</th>
+          <th class="num">Fatura Toplam KDV</th>
+          <th class="num">Yüklenilen KDV</th>
+          <th class="num">Kalan KDV</th>
+          <th>İşlem</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for yk in kdv_ozet.yuklenilen_kdv_kalemleri %}
+        <tr>
+          <td class="code-cell">
+            {{ yk.donem_etiketi }}
+            {% if yk.aciklama %}<div class="cell-sub">{{ yk.aciklama }}</div>{% endif %}
+          </td>
+          <td>
+            <a href="{{ url_for('gelen_fatura.gelen_fatura_detail', fatura_id=yk.gelen_fatura_id) }}" class="code-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ yk.gelen_fatura_no }}</a>
+            <div class="cell-sub">{{ yk.gelen_fatura_tarihi|tr_date if yk.gelen_fatura_tarihi else '—' }}</div>
+          </td>
+          <td class="primary-cell">{{ yk.tedarikci_unvan }}</td>
+          <td>
+            {% if yk.gcb_id and yk.gcb_no %}
+              <a href="{{ url_for('gcb.gcb_detail', gcb_id=yk.gcb_id) }}" class="code-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ yk.gcb_no }}</a>
+            {% else %}
+              <span class="muted-cell">Genel / GÇB Yok</span>
+            {% endif %}
+          </td>
+          <td class="num">{{ yk.fatura_toplam_kdv_try|tr_money('TRY') }}</td>
+          <td class="num primary-cell"><strong>{{ yk.yuklenilen_kdv_tutari|tr_money('TRY') }}</strong></td>
+          <td class="num">{{ yk.fatura_kalan_kdv_try|tr_money('TRY') }}</td>
+          <td>
+            {% if can_write('finans') %}
+            <form method="post" action="{{ url_for('kdv_iade.kdv_yuklenilen_delete', kalem_id=yk.id) }}" style="display:inline;" onsubmit="return confirm({{ 'Yüklenilen KDV dağıtım satırı silinsin mi?'|tojson }});">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button type="submit" class="fiori-btn fiori-btn--sm">Sil</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="5" class="num"><strong>Toplam Yüklenilen KDV ({{ active_donem }})</strong></td>
+          <td class="num"><strong>{{ kdv_ozet.yuklenilen_kdv_toplam|tr_money('TRY') }}</strong></td>
+          <td colspan="2"></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% else %}
+  <div class="fiori-empty">Bu dönem için henüz Yüklenilen KDV paylaştırma kalemi girilmedi.</div>
+  {% endif %}
+</section>
+
+<!-- KDV İade Dosyaları Form & Tablosu -->
 {% if can_write('finans') %}
 <form method="post"
       action="{% if edit_item %}{{ url_for('kdv_iade.kdv_iade_update', dosya_id=edit_item.id) }}{% else %}{{ url_for('kdv_iade.kdv_iade_create') }}{% endif %}"
@@ -142,6 +422,7 @@
   {% endif %}
 </section>
 
+<!-- Bağlı GÇB ve İhraç Kayıtlı Matrah / Süre Dökümü -->
 <section class="fiori-card" style="margin-top:0.85rem;">
   <div class="fiori-toolbar" style="justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
     <h2 class="fiori-toolbar-title">
@@ -206,16 +487,10 @@
           </td>
           <td>
             {% if item.ihrac_kayitli_sure %}
-              {% if item.ihrac_kayitli_sure.kapandi_mi %}
-                <span class="fiori-status fiori-status--positive">Kapandı</span>
-              {% elif item.ihrac_kayitli_sure.kalan_gun < 0 %}
-                <span class="fiori-status fiori-status--negative">{{ (-item.ihrac_kayitli_sure.kalan_gun) }} gün geçti</span>
-              {% else %}
-                <span class="fiori-status {{ 'fiori-status--critical' if item.ihrac_kayitli_sure.kalan_gun <= 15 else 'fiori-status--info' }}">
-                  {{ item.ihrac_kayitli_sure.kalan_gun }} gün kaldı
-                </span>
-              {% endif %}
-              <div class="cell-sub">Son: {{ item.ihrac_kayitli_sure.yasal_son_tarih|tr_date }}</div>
+              <span class="fiori-status {{ item.ihrac_kayitli_sure.rozet_sinifi }}">{{ item.ihrac_kayitli_sure.etiket }}</span>
+              <div class="cell-sub">
+                Son: {{ item.ihrac_kayitli_sure.yasal_son_tarih|tr_date }}{% if item.ihrac_kayitli_sure.ek_sure_alindi %} (+90g){% endif %}
+              </div>
             {% else %}
               <span class="muted-cell">Doğrudan İhracat</span>
             {% endif %}

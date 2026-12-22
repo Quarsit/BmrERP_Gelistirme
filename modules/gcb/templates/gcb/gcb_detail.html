@@ -184,9 +184,9 @@
                 {% if f.ihrac_kayitli_sure %}
                   <div class="cell-sub">
                     {% if f.ihrac_kayitli_sure.kapandi_mi %}
-                      İhraç Kayıtlı: Kapandı
+                      İhraç Kayıtlı: Tamamlandı
                     {% else %}
-                      İhraç Kayıtlı: {{ f.ihrac_kayitli_sure.kalan_gun }} gün kaldı
+                      İhraç Kayıtlı: {{ f.ihrac_kayitli_sure.etiket }}
                     {% endif %}
                   </div>
                 {% endif %}

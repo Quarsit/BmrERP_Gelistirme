@@ -122,15 +122,28 @@
     </div>
   {% endif %}
   {% if ihrac_kayitli_sure %}
-    <div class="fiori-callout" style="margin-top:0.55rem; margin-bottom:0;">
-      <strong>İhraç Kayıtlı Süre Takibi (3065/11-1c):</strong>
-      Yasal Son Tarih: <strong>{{ ihrac_kayitli_sure.yasal_son_tarih|tr_date }}</strong>
-      {% if ihrac_kayitli_sure.kapandi_mi %}
-        &bull; <span class="fiori-status fiori-status--positive">GÇB Kapandı ({{ ihrac_kayitli_sure.fiili_ihrac_tarihi|tr_date }})</span>
-      {% elif ihrac_kayitli_sure.kalan_gun < 0 %}
-        &bull; <span class="fiori-status fiori-status--negative">Süresi {{ (-ihrac_kayitli_sure.kalan_gun) }} gün geçti (+{{ ihrac_kayitli_sure.ek_sure_hakki_gun }} gün ek süre hakkı kontrol edilmeli)</span>
-      {% else %}
-        &bull; <span class="fiori-status {{ 'fiori-status--critical' if ihrac_kayitli_sure.kalan_gun <= 15 else 'fiori-status--info' }}">Kalan Süre: {{ ihrac_kayitli_sure.kalan_gun }} gün (+{{ ihrac_kayitli_sure.ek_sure_hakki_gun }} gün ek süre hakkı)</span>
+    <div class="fiori-callout" style="margin-top:0.55rem; margin-bottom:0; display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap;">
+      <div>
+        <strong>İhraç Kayıtlı Süre Takibi (3065/11-1c):</strong>
+        Yasal Son Tarih: <strong>{{ ihrac_kayitli_sure.yasal_son_tarih|tr_date }}</strong>
+        {% if ihrac_kayitli_sure.ek_sure_alindi %}
+          <span class="fiori-status fiori-status--info" style="margin-left:0.25rem;">+90 Gün Ek Süre Aktif (180 Gün)</span>
+        {% endif %}
+        {% if ihrac_kayitli_sure.kapandi_mi %}
+          &bull; <span class="fiori-status fiori-status--positive">Tamamlandı ({{ ihrac_kayitli_sure.fiili_ihrac_tarihi|tr_date }})</span>
+        {% elif ihrac_kayitli_sure.kalan_gun < 0 %}
+          &bull; <span class="fiori-status fiori-status--negative">{{ (-ihrac_kayitli_sure.kalan_gun) }} gün gecikti{% if not ihrac_kayitli_sure.ek_sure_alindi %} (+{{ ihrac_kayitli_sure.ek_sure_hakki_gun }} gün ek süre hakkı){% endif %}</span>
+        {% else %}
+          &bull; <span class="fiori-status {{ ihrac_kayitli_sure.rozet_sinifi }}">Kalan Süre: {{ ihrac_kayitli_sure.kalan_gun }} gün{% if not ihrac_kayitli_sure.ek_sure_alindi %} (+{{ ihrac_kayitli_sure.ek_sure_hakki_gun }} gün ek süre hakkı){% endif %}</span>
+        {% endif %}
+      </div>
+      {% if not ihrac_kayitli_sure.kapandi_mi and fatura.fatura_tipi == 'SATIS_IHRAC_KAYITLI' and can_write('finans') %}
+        <form method="post" action="{{ url_for('fatura.fatura_toggle_ek_sure', fatura_id=fatura.id) }}" style="display:inline;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button type="submit" class="fiori-btn fiori-btn--sm">
+            {{ '+90 Gün Ek Süreyi Kaldır' if ihrac_kayitli_sure.ek_sure_alindi else '+90 Gün Ek Süre Tanımla' }}
+          </button>
+        </form>
       {% endif %}
     </div>
   {% endif %}
@@ -213,6 +226,19 @@
         <input id="ftr_iptal_gerekce" name="gerekce" type="text" class="fiori-input" minlength="5" required placeholder="Örn: Hatalı fiyat/miktar veya müşteri mutabakat düzeltmesi...">
       </div>
       <button type="submit" class="fiori-btn fiori-btn--danger">Faturayı İptal Et</button>
+    </form>
+  </section>
+{% endif %}
+{% if fatura.durum in ('TASLAK', 'İPTAL') and can_write('finans') %}
+  <section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+    <h2 class="fiori-section-heading" style="color:var(--fiori-neg-text);">Faturayı Kalıcı Sil</h2>
+    <form method="post" action="{{ url_for('fatura.fatura_delete', fatura_id=fatura.id) }}" style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap;" onsubmit="return confirm('Bu taslak/iptal satış faturasını kalıcı olarak silmek istediğinizden emin misiniz?');">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="fiori-field" style="flex:1 1 320px;">
+        <label class="fiori-label" for="ftr_sil_gerekce">Silme Açıklaması (Opsiyonel)</label>
+        <input id="ftr_sil_gerekce" name="gerekce" type="text" class="fiori-input" placeholder="Örn: Mükerrer açılan taslak kaydı...">
+      </div>
+      <button type="submit" class="fiori-btn fiori-btn--danger">Kalıcı Olarak Sil</button>
     </form>
   </section>
 {% endif %}

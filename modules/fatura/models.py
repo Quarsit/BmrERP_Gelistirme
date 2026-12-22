@@ -123,6 +123,7 @@ class Faturalar(TimestampMixin, Base):
     )
     kur_farkina_tabi: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     kur_farki_islendi: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    ihrac_kayitli_ek_sure: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     yukleme_limani: Mapped[str | None] = mapped_column(String(120), nullable=True)
     varis_limani: Mapped[str | None] = mapped_column(String(120), nullable=True)
     gtip_kodu: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)

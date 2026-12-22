@@ -449,6 +449,51 @@ def _upgrade_existing_postgres_schema() -> None:
         "CREATE INDEX IF NOT EXISTS ix_faturalar_gcb_id ON faturalar (gcb_id)",
         "ALTER TABLE sevkiyatlar ADD COLUMN IF NOT EXISTS gcb_id INTEGER REFERENCES gcb_kayitlari(id) ON DELETE SET NULL",
         "CREATE INDEX IF NOT EXISTS ix_sevkiyatlar_gcb_id ON sevkiyatlar (gcb_id)",
+        # Paket 3A: İhraç Kayıtlı (+90 gün ek süre bayrağı), KDV Dönem Kilitleri ve Yüklenilen KDV Paylaştırma (idempotent)
+        "ALTER TABLE faturalar ADD COLUMN IF NOT EXISTS ihrac_kayitli_ek_sure BOOLEAN NOT NULL DEFAULT FALSE",
+        "CREATE INDEX IF NOT EXISTS ix_faturalar_ihrac_kayitli_ek_sure ON faturalar (ihrac_kayitli_ek_sure)",
+        """CREATE TABLE IF NOT EXISTS kdv_donem_kilitleri (
+            id SERIAL PRIMARY KEY,
+            firma_id INTEGER NOT NULL REFERENCES firmalar(id) ON DELETE RESTRICT,
+            yil INTEGER NOT NULL,
+            ay INTEGER NOT NULL,
+            kilitli BOOLEAN NOT NULL DEFAULT TRUE,
+            kilitleyen_kullanici_id INTEGER REFERENCES kullanicilar(id) ON DELETE SET NULL,
+            kilit_tarihi TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+            aciklama TEXT,
+            CONSTRAINT uq_kdv_donem_kilidi_firma_yil_ay UNIQUE (firma_id, yil, ay)
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_donem_kilitleri_firma_id ON kdv_donem_kilitleri (firma_id)",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_donem_kilitleri_yil ON kdv_donem_kilitleri (yil)",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_donem_kilitleri_ay ON kdv_donem_kilitleri (ay)",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_donem_kilitleri_kilitli ON kdv_donem_kilitleri (kilitli)",
+        "CREATE INDEX IF NOT EXISTS ix_kdv_donem_kilitleri_kilitleyen_kullanici_id ON kdv_donem_kilitleri (kilitleyen_kullanici_id)",
+        """CREATE TABLE IF NOT EXISTS yuklenilen_kdv_kalemleri (
+            id SERIAL PRIMARY KEY,
+            firma_id INTEGER NOT NULL REFERENCES firmalar(id) ON DELETE RESTRICT,
+            donem_yil INTEGER NOT NULL,
+            donem_ay INTEGER NOT NULL,
+            gelen_fatura_id INTEGER NOT NULL REFERENCES gelen_faturalar(id) ON DELETE RESTRICT,
+            gcb_id INTEGER REFERENCES gcb_kayitlari(id) ON DELETE SET NULL,
+            yuklenilen_kdv_tutari NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
+            aciklama TEXT,
+            olusturma_tarihi TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint WHERE conname = 'fk_yuklenilen_kdv_gelen_fatura'
+            ) THEN
+                ALTER TABLE yuklenilen_kdv_kalemleri
+                ADD CONSTRAINT fk_yuklenilen_kdv_gelen_fatura
+                FOREIGN KEY (gelen_fatura_id) REFERENCES gelen_faturalar(id) ON DELETE RESTRICT;
+            END IF;
+        END $$""",
+        "CREATE INDEX IF NOT EXISTS ix_yuklenilen_kdv_kalemleri_firma_id ON yuklenilen_kdv_kalemleri (firma_id)",
+        "CREATE INDEX IF NOT EXISTS ix_yuklenilen_kdv_kalemleri_donem_yil ON yuklenilen_kdv_kalemleri (donem_yil)",
+        "CREATE INDEX IF NOT EXISTS ix_yuklenilen_kdv_kalemleri_donem_ay ON yuklenilen_kdv_kalemleri (donem_ay)",
+        "CREATE INDEX IF NOT EXISTS ix_yuklenilen_kdv_kalemleri_gelen_fatura_id ON yuklenilen_kdv_kalemleri (gelen_fatura_id)",
+        "CREATE INDEX IF NOT EXISTS ix_yuklenilen_kdv_kalemleri_gcb_id ON yuklenilen_kdv_kalemleri (gcb_id)",
     ]
     with engine.begin() as conn:
         for stmt in ddl_statements:

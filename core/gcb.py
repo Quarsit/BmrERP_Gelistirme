@@ -8,7 +8,7 @@ hesaplamalarını kesin `Decimal` hassasiyetinde yürütür.
 from __future__ import annotations
 
 import calendar
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -19,6 +19,7 @@ from core.database import Base
 from core.models import MONEY_QUANT, RATE_QUANT, GcbKayitlari
 from core.tcmb import get_tcmb_rate_for_date
 
+IHRAC_KAYITLI_ILK_SURE_GUN = 90
 IHRAC_KAYITLI_EK_SURE_GUN = 90
 
 
@@ -89,52 +90,111 @@ def compute_ihrac_kayitli_sure_bilgisi(
     fatura_tarihi: date,
     *,
     fiili_ihrac_tarihi: date | None = None,
+    ek_sure: bool = False,
+    gcb_durum: str | None = None,
     today: date | None = None,
 ) -> dict[str, Any]:
-    """3065/11-1c İhraç Kayıtlı faturalar için 3 aylık (90 gün + 90 gün ek süre) yasal süre bilgisini üretir.
+    """3065/11-1c İhraç Kayıtlı faturalar için 90 + 90 gün (toplam 180 gün) yasal süre bilgisini üretir.
 
-    Mevzuat gereği 3 aylık süre, faturanın düzenlendiği ayı izleyen ayın başından itibaren başlar
-    ve 3. ayın sonunda biter. Paket 3'te tamamlanacak 90+90 sayaç uyarısı için veri altyapısını sunar.
+    - İlk yasal süre: Fatura tarihini izleyen 3. takvim ayının son günü (90 günlük ilk süre).
+    - Ek süre bayrağı (`ek_sure=True`): İlk yasal süreye +90 gün eklenerek toplam 180 günlük süre tanımlanır.
+    - Bağlı GÇB'nin `fiili_ihrac_tarihi` girilip kapandığında sayaç 'Tamamlandı' (`TAMAMLANDI`) olarak kapanır.
+    - Kapanmamış faturalar için kalan güne göre `30 / 15 / 7 gün` ve `gecikmiş` uyarı seviyeleri ile Fiori rozet sınıfları üretilir.
     """
     ref_today = today or date.today()
-    # Fatura tarihini izleyen 3. takvim ayının son günü
+    # Fatura tarihini izleyen 3. takvim ayının son günü (ilk 3 ay / 90 günlük yasal süre)
     total_months = (fatura_tarihi.year * 12 + (fatura_tarihi.month - 1)) + 3
     end_year = total_months // 12
     end_month = (total_months % 12) + 1
     end_day = calendar.monthrange(end_year, end_month)[1]
-    yasal_son_tarih = date(end_year, end_month, end_day)
+    ilk_son_tarih = date(end_year, end_month, end_day)
 
-    if fiili_ihrac_tarihi is not None:
+    ek_sure_aktif = bool(ek_sure)
+    yasal_son_tarih = (
+        ilk_son_tarih + timedelta(days=IHRAC_KAYITLI_EK_SURE_GUN)
+        if ek_sure_aktif
+        else ilk_son_tarih
+    )
+    ek_sure_hakki = 0 if ek_sure_aktif else IHRAC_KAYITLI_EK_SURE_GUN
+    toplam_sure_gun = (
+        IHRAC_KAYITLI_ILK_SURE_GUN + IHRAC_KAYITLI_EK_SURE_GUN
+        if ek_sure_aktif
+        else IHRAC_KAYITLI_ILK_SURE_GUN
+    )
+
+    is_gcb_closed = fiili_ihrac_tarihi is not None and (
+        gcb_durum is None or str(gcb_durum).strip().upper() == "KAPANDI"
+    )
+
+    if is_gcb_closed and fiili_ihrac_tarihi is not None:
         zamaninda = fiili_ihrac_tarihi <= yasal_son_tarih
         return {
             "kapandi_mi": True,
             "fiili_ihrac_tarihi": fiili_ihrac_tarihi,
+            "ilk_son_tarih": ilk_son_tarih,
             "yasal_son_tarih": yasal_son_tarih,
             "kalan_gun": 0,
-            "gecen_gun": (fiili_ihrac_tarihi - fatura_tarihi).days,
-            "ek_sure_hakki_gun": IHRAC_KAYITLI_EK_SURE_GUN,
+            "gecen_gun": max(0, (fiili_ihrac_tarihi - fatura_tarihi).days),
+            "ek_sure_alindi": ek_sure_aktif,
+            "ek_sure_hakki_gun": ek_sure_hakki,
+            "toplam_sure_gun": toplam_sure_gun,
             "zamaninda_kapandi": zamaninda,
-            "durum": "KAPANDI" if zamaninda else "GECIKMELI_KAPANDI",
+            "durum": "TAMAMLANDI",
+            "uyari_seviyesi": "TAMAMLANDI",
+            "etiket": "Tamamlandı" if zamaninda else "Tamamlandı (Gecikmeli)",
+            "rozet_sinifi": "fiori-status--positive",
+            "dikkat_listesinde_mi": False,
         }
 
     kalan_gun = (yasal_son_tarih - ref_today).days
     gecen_gun = max(0, (ref_today - fatura_tarihi).days)
     if kalan_gun < 0:
         durum = "SURESI_GECTI"
+        uyari_seviyesi = "GECIKMIS"
+        rozet_sinifi = "fiori-status--negative"
+        etiket = f"{-kalan_gun} gün gecikti"
+        dikkat = True
+    elif kalan_gun <= 7:
+        durum = "KRITIK_7"
+        uyari_seviyesi = "UYARI_7"
+        rozet_sinifi = "fiori-status--negative"
+        etiket = "Son gün (0 gün)" if kalan_gun == 0 else f"{kalan_gun} gün kaldı"
+        dikkat = True
     elif kalan_gun <= 15:
         durum = "KRITIK"
+        uyari_seviyesi = "UYARI_15"
+        rozet_sinifi = "fiori-status--critical"
+        etiket = f"{kalan_gun} gün kaldı"
+        dikkat = True
+    elif kalan_gun <= 30:
+        durum = "YAKLASIYOR"
+        uyari_seviyesi = "UYARI_30"
+        rozet_sinifi = "fiori-status--info"
+        etiket = f"{kalan_gun} gün kaldı"
+        dikkat = True
     else:
         durum = "BEKLIYOR"
+        uyari_seviyesi = "NORMAL"
+        rozet_sinifi = "fiori-status--neutral"
+        etiket = f"{kalan_gun} gün kaldı"
+        dikkat = False
 
     return {
         "kapandi_mi": False,
         "fiili_ihrac_tarihi": None,
+        "ilk_son_tarih": ilk_son_tarih,
         "yasal_son_tarih": yasal_son_tarih,
         "kalan_gun": kalan_gun,
         "gecen_gun": gecen_gun,
-        "ek_sure_hakki_gun": IHRAC_KAYITLI_EK_SURE_GUN,
+        "ek_sure_alindi": ek_sure_aktif,
+        "ek_sure_hakki_gun": ek_sure_hakki,
+        "toplam_sure_gun": toplam_sure_gun,
         "zamaninda_kapandi": None,
         "durum": durum,
+        "uyari_seviyesi": uyari_seviyesi,
+        "etiket": etiket,
+        "rozet_sinifi": rozet_sinifi,
+        "dikkat_listesinde_mi": dikkat,
     }
 
 
@@ -224,6 +284,8 @@ def list_linked_invoices_for_gcb(
         ftr_tbl.c.durum,
         ftr_tbl.c.siparis_id,
     ]
+    if "ihrac_kayitli_ek_sure" in ftr_tbl.c:
+        cols.append(ftr_tbl.c.ihrac_kayitli_ek_sure)
     join_from = ftr_tbl
     if cari_tbl is not None:
         join_from = join_from.outerjoin(cari_tbl, ftr_tbl.c.cari_id == cari_tbl.c.id)
@@ -280,6 +342,8 @@ def list_linked_invoices_for_gcb(
             compute_ihrac_kayitli_sure_bilgisi(
                 r["fatura_tarihi"],
                 fiili_ihrac_tarihi=gcb.fiili_ihrac_tarihi,
+                ek_sure=bool(r.get("ihrac_kayitli_ek_sure")),
+                gcb_durum=gcb.durum,
             )
             if ihrac_kayitli and r["fatura_tarihi"]
             else None

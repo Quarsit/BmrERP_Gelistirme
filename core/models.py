@@ -2642,3 +2642,109 @@ class GcbKayitlari(Base):
 
     def __repr__(self) -> str:
         return f"<GcbKayitlari {self.gcb_no} {self.toplam_tutar} {self.doviz} [{self.durum}]>"
+
+
+# ============================================================================
+# PAKET 3A: KDV DÖNEM KİLİTLERİ & YÜKLENİLEN KDV PAYLAŞTIRMA TABLOLARI
+# ============================================================================
+
+
+class KdvDonemKilitleri(Base):
+    """Firma ve ay/yıl bazlı KDV dönem kilidi kayıtları."""
+
+    __tablename__ = "kdv_donem_kilitleri"
+    __table_args__ = (
+        UniqueConstraint(
+            "firma_id",
+            "yil",
+            "ay",
+            name="uq_kdv_donem_kilidi_firma_yil_ay",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    firma_id: Mapped[int] = mapped_column(
+        ForeignKey("firmalar.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    yil: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    ay: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    kilitli: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    kilitleyen_kullanici_id: Mapped[int | None] = mapped_column(
+        ForeignKey("kullanicilar.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    kilit_tarihi: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=datetime.now,
+    )
+    aciklama: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    firma: Mapped[Firmalar] = relationship(Firmalar)
+    kilitleyen: Mapped[Kullanicilar | None] = relationship(Kullanicilar)
+
+    @property
+    def donem_str(self) -> str:
+        return f"{self.yil:04d}-{self.ay:02d}"
+
+    @property
+    def donem_etiketi(self) -> str:
+        return f"{self.ay:02d}/{self.yil:04d}"
+
+    def __repr__(self) -> str:
+        durum = "KİLİTLİ" if self.kilitli else "AÇIK"
+        return f"<KdvDonemKilitleri firma={self.firma_id} {self.donem_etiketi} [{durum}]>"
+
+
+class YuklenilenKdvKalemleri(Base):
+    """Alış/hizmet (gelen) faturalarının dönem ve opsiyonel GÇB bazında yüklenilen KDV paylaştırma tablosu."""
+
+    __tablename__ = "yuklenilen_kdv_kalemleri"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    firma_id: Mapped[int] = mapped_column(
+        ForeignKey("firmalar.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    donem_yil: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    donem_ay: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    # core -> modules import yasağına uyum için ORM seviyesinde Integer; PostgreSQL FK constraint init-db'de eklenir
+    gelen_fatura_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    gcb_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gcb_kayitlari.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    yuklenilen_kdv_tutari: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+    )
+    aciklama: Mapped[str | None] = mapped_column(Text, nullable=True)
+    olusturma_tarihi: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=datetime.now,
+        server_default=func.now(),
+    )
+
+    firma: Mapped[Firmalar] = relationship(Firmalar)
+    gcb: Mapped[GcbKayitlari | None] = relationship(GcbKayitlari)
+
+    @property
+    def donem_str(self) -> str:
+        return f"{self.donem_yil:04d}-{self.donem_ay:02d}"
+
+    @property
+    def donem_etiketi(self) -> str:
+        return f"{self.donem_ay:02d}/{self.donem_yil:04d}"
+
+    def __repr__(self) -> str:
+        return (
+            f"<YuklenilenKdvKalemleri #{self.id} {self.donem_etiketi} "
+            f"gf={self.gelen_fatura_id} gcb={self.gcb_id} tutar={self.yuklenilen_kdv_tutari}>"
+        )

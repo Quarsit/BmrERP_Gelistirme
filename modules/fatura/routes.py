@@ -360,6 +360,7 @@ def fatura_create():
         "varis_limani": prefill.get("varis_limani", ""),
         "gtip_kodu": prefill.get("gtip_kodu", ""),
         "kur_farkina_tabi": True,
+        "ihrac_kayitli_ek_sure": False,
         "aciklama": prefill.get("aciklama", ""),
     }
     avail_credits = (
@@ -482,6 +483,7 @@ def fatura_edit(fatura_id: int):
         "varis_limani": fatura.varis_limani or "",
         "gtip_kodu": fatura.gtip_kodu or "",
         "kur_farkina_tabi": bool(fatura.kur_farkina_tabi),
+        "ihrac_kayitli_ek_sure": bool(fatura.ihrac_kayitli_ek_sure),
         "aciklama": fatura.aciklama or "",
     }
     lines = [
@@ -662,6 +664,51 @@ def fatura_cancel(fatura_id: int):
     else:
         for err in errors:
             flash_error(err)
+    return redirect(url_for("fatura.fatura_detail", fatura_id=fatura.id))
+
+
+@fatura_bp.route("/<int:fatura_id>/sil", methods=["POST"])
+@require_permission("finans", "yazma")
+def fatura_delete(fatura_id: int):
+    db = get_db()
+    fatura = db.get(Faturalar, fatura_id)
+    if fatura is None or not verify_record_company(fatura):
+        abort(404)
+    fatura_no = fatura.fatura_no
+    ok, errors = services.delete_sales_invoice(
+        db,
+        fatura,
+        gerekce=request.form.get("gerekce", ""),
+    )
+    if ok:
+        flash_success(f"'{fatura_no}' satış faturası kalıcı olarak silindi.")
+        return redirect(url_for("fatura.faturalar_list"))
+    for err in errors:
+        flash_error(err)
+    return redirect(url_for("fatura.fatura_detail", fatura_id=fatura_id))
+
+
+@fatura_bp.route("/<int:fatura_id>/ek-sure", methods=["POST"])
+@require_permission("finans", "yazma")
+def fatura_toggle_ek_sure(fatura_id: int):
+    db = get_db()
+    fatura = db.get(Faturalar, fatura_id)
+    if fatura is None or not verify_record_company(fatura):
+        abort(404)
+    raw_val = (request.form.get("ek_sure") or "").strip().lower()
+    explicit = None if not raw_val else (raw_val in ("1", "true", "on", "evet"))
+    ok, errors = services.toggle_ihrac_kayitli_ek_sure(db, fatura, ek_sure=explicit)
+    if ok:
+        if fatura.ihrac_kayitli_ek_sure:
+            flash_success(f"'{fatura.fatura_no}' için +90 gün ihraç kayıtlı ek süresi tanımlandı (Toplam 180 gün).")
+        else:
+            flash_success(f"'{fatura.fatura_no}' için +90 gün ek süre bayrağı kaldırıldı.")
+    else:
+        for err in errors:
+            flash_error(err)
+    next_url = (request.form.get("next") or "").strip()
+    if next_url.startswith("/"):
+        return redirect(next_url)
     return redirect(url_for("fatura.fatura_detail", fatura_id=fatura.id))
 
 

@@ -34,6 +34,7 @@ from core.auth import (
 from core.backup import list_backups
 from core.cashflow import count_upcoming_cashflow_items
 from core.database import Base, get_db, safe_commit
+from core.kdv import list_ihrac_kayitli_uyarilar
 from core.models import (
     NUMUNE_DURUM_KODLARI,
     NUMUNE_DURUMLARI,
@@ -609,6 +610,22 @@ def _build_ceksenet_due_alert(db, firma_id: int | None) -> dict | None:
         return None
 
 
+def _build_ihrac_kayitli_alert(db, firma_id: int | None) -> dict | None:
+    """Kapanmamış ve kalan süresi 30 / 15 / 7 gün veya geçmiş (gecikmiş) İhraç Kayıtlı faturalar için Dashboard uyarı kartı üretir."""
+    if not (can_read("finans") and can_access_card("kdv-iade")):
+        return None
+    try:
+        uyari = list_ihrac_kayitli_uyarilar(db, firma_id=firma_id, max_kalan_gun=30)
+        if uyari["uyari_toplam"] == 0:
+            return None
+        return {
+            **uyari,
+            "url": url_for("kdv_iade.kdv_iade_list"),
+        }
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @launchpad_bp.route("/")
 def index():
     """Ana Sayfa (Fiori Launchpad): Yalnızca kullanıcının yetkili olduğu 6 Ana Hub kartını gösterir."""
@@ -646,12 +663,14 @@ def index():
 
     ops_cards = _build_daily_ops_cards(db, firma_id)
     ceksenet_due_alert = _build_ceksenet_due_alert(db, firma_id)
+    ihrac_kayitli_alert = _build_ihrac_kayitli_alert(db, firma_id)
 
     return render_template(
         "launchpad.html",
         hub_cards=hub_cards,
         ops_cards=ops_cards,
         ceksenet_due_alert=ceksenet_due_alert,
+        ihrac_kayitli_alert=ihrac_kayitli_alert,
         latest_rate=latest_rate,
     )
 

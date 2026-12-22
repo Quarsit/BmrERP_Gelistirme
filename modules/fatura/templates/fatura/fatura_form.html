@@ -198,16 +198,34 @@
 
       <div class="fiori-field fiori-field--full">
         <input type="hidden" name="kur_farkina_tabi_present" value="1">
-        <label class="fiori-switch-wrap" for="fatura_kur_farkina_tabi">
-          <input
-            id="fatura_kur_farkina_tabi"
-            type="checkbox"
-            name="kur_farkina_tabi"
-            value="1"
-            {% if form_data.get('kur_farkina_tabi', True) in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}
+        <input type="hidden" name="ihrac_kayitli_ek_sure_present" value="1">
+        <div style="display:flex; gap:1.5rem; flex-wrap:wrap; align-items:center;">
+          <label class="fiori-switch-wrap" for="fatura_kur_farkina_tabi">
+            <input
+              id="fatura_kur_farkina_tabi"
+              type="checkbox"
+              name="kur_farkina_tabi"
+              value="1"
+              {% if form_data.get('kur_farkina_tabi', True) in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}
+            >
+            <span><strong>Kur farkı hesaplamasına dahil et</strong></span>
+          </label>
+          <label
+            id="ekSureWrap"
+            class="fiori-switch-wrap"
+            for="fatura_ihrac_kayitli_ek_sure"
+            style="{% if form_data.fatura_tipi != 'SATIS_IHRAC_KAYITLI' %}display:none;{% endif %}"
           >
-          <span><strong>Kur farkı hesaplamasına dahil et</strong></span>
-        </label>
+            <input
+              id="fatura_ihrac_kayitli_ek_sure"
+              type="checkbox"
+              name="ihrac_kayitli_ek_sure"
+              value="1"
+              {% if form_data.get('ihrac_kayitli_ek_sure', False) in [True, 'on', 'ON', '1', 'true'] %}checked{% endif %}
+            >
+            <span><strong>+90 Gün Ek Süre Alındı (3065/11-1c — Toplam 180 Gün)</strong></span>
+          </label>
+        </div>
         <span class="fiori-help">İşaret kaldırılırsa bu fatura kur farkı hesaplama ve değerleme motorundan muaf tutulur.</span>
       </div>
     </div>
@@ -511,6 +529,8 @@
   function syncExportLockUi() {
     var curTip = ftip ? ftip.value : "SATIS_IHRACAT";
     var isIhracat = curTip === "SATIS_IHRACAT";
+    var ekSureWrap = document.getElementById("ekSureWrap");
+    var ekSureChk = document.getElementById("fatura_ihrac_kayitli_ek_sure");
     if (isIhracat) {
       turu.value = "alis";
       turu.style.display = "none";
@@ -518,6 +538,14 @@
     } else {
       turu.style.display = "";
       if (lockInput) lockInput.style.display = "none";
+    }
+    if (ekSureWrap) {
+      if (curTip === "SATIS_IHRAC_KAYITLI") {
+        ekSureWrap.style.display = "";
+      } else {
+        ekSureWrap.style.display = "none";
+        if (ekSureChk) ekSureChk.checked = false;
+      }
     }
   }
 

@@ -17,6 +17,11 @@ from core.attachments import (
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
+from core.kdv import (
+    KdvDonemKilitliError,
+    assert_kdv_donemi_acik,
+    get_gelen_fatura_dagitilan_kdv_toplami,
+)
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
@@ -29,6 +34,7 @@ from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date
 from core.utils import (
     code_upper,
     code_upper_opt,
+    format_tr_number,
     is_checked,
     parse_decimal,
     tr_upper,
@@ -477,6 +483,11 @@ def create_gelen_fatura(
     if errors or parsed is None:
         return None, errors
 
+    try:
+        assert_kdv_donemi_acik(session, resolved_firma, parsed["fatura_tarihi"])
+    except KdvDonemKilitliError as exc:
+        return None, [str(exc)]
+
     cari = parsed.pop("cari")
     fatura = GelenFaturalar(
         **parsed,
@@ -522,6 +533,11 @@ def update_gelen_fatura(
     form: dict[str, Any],
 ) -> tuple[GelenFaturalar | None, list[str]]:
     """Yalnızca TASLAK durumundaki gelen faturayı günceller."""
+    try:
+        assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
+    except KdvDonemKilitliError as exc:
+        return None, [str(exc)]
+
     if fatura.durum != "TASLAK":
         return None, [
             f"Yalnızca 'TASLAK' durumundaki gelen faturalar düzenlenebilir (Mevcut: {fatura.durum_etiketi})."
@@ -530,6 +546,26 @@ def update_gelen_fatura(
     parsed, errors = _validate_and_parse_form(session, form, firma_id=fatura.firma_id)
     if errors or parsed is None:
         return None, errors
+
+    new_tarih: date = parsed["fatura_tarihi"]
+    if new_tarih.year != fatura.fatura_tarihi.year or new_tarih.month != fatura.fatura_tarihi.month:
+        try:
+            assert_kdv_donemi_acik(session, fatura.firma_id, new_tarih)
+        except KdvDonemKilitliError as exc:
+            return None, [str(exc)]
+
+    dagitilan_kdv = get_gelen_fatura_dagitilan_kdv_toplami(session, fatura.id)
+    if dagitilan_kdv > Decimal("0.00"):
+        yeni_pb = parsed["para_birimi"]
+        yeni_kur = Decimal("1.0000") if yeni_pb == "TRY" else parsed["kur"]
+        yeni_kdv_try = (parsed["kdv_tutari"] * yeni_kur).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+        if yeni_kdv_try < dagitilan_kdv:
+            return None, [
+                f"Bu faturadan {format_tr_number(dagitilan_kdv, 2)} TRY yüklenilen KDV dağıtımı yapılmıştır; "
+                f"fatura KDV tutarı ({format_tr_number(yeni_kdv_try, 2)} TRY) dağıtılan tutarın altına düşürülemez."
+            ]
 
     cari = parsed.pop("cari")
     parsed.pop("firma_id", None)
@@ -579,6 +615,11 @@ def approve_gelen_fatura(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Gelen faturayı ONAYLANDI yapar ve tedarikçi carisine atomik ALACAK kaydı işler."""
+    try:
+        assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
     if fatura.durum != "TASLAK":
         return False, [
             f"Yalnızca 'TASLAK' durumundaki gelen faturalar onaylanabilir (Mevcut: {fatura.durum_etiketi})."
@@ -690,6 +731,16 @@ def cancel_gelen_fatura(
     delete_attachments: bool = False,
 ) -> tuple[bool, list[str]]:
     """Gelen faturayı zorunlu gerekçeyle iptal eder; bağlı cari ALACAK hareketini tersler ve isteğe bağlı ekleri siler."""
+    try:
+        assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
+    if get_gelen_fatura_dagitilan_kdv_toplami(session, fatura.id) > Decimal("0.00"):
+        return False, [
+            "Bu gelen faturadan Yüklenilen KDV dağıtımı yapılmıştır; iptal etmeden önce KDV İadesi ekranından dağıtım kalemlerini kaldırınız."
+        ]
+
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
@@ -760,6 +811,16 @@ def delete_gelen_fatura(
     gerekce: str = "",
 ) -> tuple[bool, list[str]]:
     """Yalnızca TASLAK veya IPTAL durumundaki gelen faturayı ve bağlı tüm BelgeEkleri dosyalarını kalıcı siler."""
+    try:
+        assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
+    if get_gelen_fatura_dagitilan_kdv_toplami(session, fatura.id) > Decimal("0.00"):
+        return False, [
+            "Bu gelen faturadan Yüklenilen KDV dağıtımı yapılmıştır; silmeden önce KDV İadesi ekranından dağıtım kalemlerini kaldırınız."
+        ]
+
     if fatura.durum not in ("TASLAK", "IPTAL"):
         return False, [
             "Onaylı veya ödenmiş gelen fatura doğrudan silinemez; önce iptal edilmelidir."

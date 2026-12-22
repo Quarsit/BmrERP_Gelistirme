@@ -10,6 +10,7 @@ from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from core.accounting import cancel_cari_hareket, create_cari_hareket
+from core.attachments import stage_delete_attachments_for_source, unlink_attachment_files
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
@@ -28,6 +29,7 @@ from core.inventory import (
     search_sellable_stock_lots_with_facets,
     update_lot_status_and_record_movement,
 )
+from core.kdv import KdvDonemKilitliError, assert_kdv_donemi_acik
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
@@ -388,12 +390,20 @@ def create_sales_invoice(
         errors.append("Geçerli bir müşteri carisi seçiniz.")
 
     fatura_tarihi = date.today()
+    tarih_gecerli = True
     raw_tarih = str(form.get("fatura_tarihi") or "").strip()
     if raw_tarih:
         try:
             fatura_tarihi = date.fromisoformat(raw_tarih)
         except ValueError:
             errors.append("Geçersiz fatura tarihi formatı.")
+            tarih_gecerli = False
+
+    if tarih_gecerli:
+        try:
+            assert_kdv_donemi_acik(session, resolved_firma, fatura_tarihi)
+        except KdvDonemKilitliError as exc:
+            errors.append(str(exc))
 
     vade_tarihi: date | None = None
     raw_vade = str(form.get("vade_tarihi") or "").strip()
@@ -532,6 +542,12 @@ def create_sales_invoice(
         )
     )
 
+    ihrac_kayitli_ek_sure = (
+        is_checked(form.get("ihrac_kayitli_ek_sure"))
+        if fatura_tipi == "SATIS_IHRAC_KAYITLI"
+        else False
+    )
+
     fatura = Faturalar(
         firma_id=resolved_firma,
         fatura_no=fatura_no[:40],
@@ -556,6 +572,7 @@ def create_sales_invoice(
         durum="TASLAK",
         kur_farkina_tabi=kur_farkina_tabi,
         kur_farki_islendi=(fatura_tipi == "KUR_FARKI"),
+        ihrac_kayitli_ek_sure=ihrac_kayitli_ek_sure,
         aciklama=tr_upper_opt(form.get("aciklama")),
         olusturan_id=user_id,
     )
@@ -631,6 +648,11 @@ def update_sales_invoice(
     lines: list[dict[str, Any]],
 ) -> tuple[Faturalar | None, list[str]]:
     """TASLAK durumundaki satış faturasını günceller."""
+    try:
+        assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
+    except KdvDonemKilitliError as exc:
+        return None, [str(exc)]
+
     if fatura.durum != "TASLAK":
         return None, ["Yalnızca 'TASLAK' durumundaki satış faturaları düzenlenebilir."]
 
@@ -647,12 +669,23 @@ def update_sales_invoice(
         errors.append("Geçerli bir müşteri carisi seçiniz.")
 
     fatura_tarihi = fatura.fatura_tarihi
+    tarih_gecerli = True
     raw_tarih = str(form.get("fatura_tarihi") or "").strip()
     if raw_tarih:
         try:
             fatura_tarihi = date.fromisoformat(raw_tarih)
         except ValueError:
             errors.append("Geçersiz fatura tarihi formatı.")
+            tarih_gecerli = False
+
+    if tarih_gecerli and (
+        fatura_tarihi.year != fatura.fatura_tarihi.year
+        or fatura_tarihi.month != fatura.fatura_tarihi.month
+    ):
+        try:
+            assert_kdv_donemi_acik(session, resolved_firma, fatura_tarihi)
+        except KdvDonemKilitliError as exc:
+            errors.append(str(exc))
 
     vade_tarihi: date | None = None
     raw_vade = str(form.get("vade_tarihi") or "").strip()
@@ -801,6 +834,10 @@ def update_sales_invoice(
         fatura.kur_farkina_tabi = False
     elif "kur_farkina_tabi" in form or "kur_farkina_tabi_present" in form:
         fatura.kur_farkina_tabi = is_checked(form.get("kur_farkina_tabi"))
+    if fatura_tipi != "SATIS_IHRAC_KAYITLI":
+        fatura.ihrac_kayitli_ek_sure = False
+    elif "ihrac_kayitli_ek_sure" in form or "ihrac_kayitli_ek_sure_present" in form:
+        fatura.ihrac_kayitli_ek_sure = is_checked(form.get("ihrac_kayitli_ek_sure"))
     fatura.aciklama = tr_upper_opt(form.get("aciklama"))
     if "yukleme_limani" in form:
         fatura.yukleme_limani = normalize_port_input(session, form.get("yukleme_limani"))
@@ -950,6 +987,11 @@ def approve_sales_invoice(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Satış faturasını ONAYLANDI yapar, cari borç işler ve doğrudan stoktan kesildiyse lotları Sevk Edildi yapar."""
+    try:
+        assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
     if fatura.durum != "TASLAK":
         return False, [
             f"Yalnızca 'TASLAK' durumundaki faturalar onaylanabilir (Mevcut: {fatura.durum})."
@@ -1083,6 +1125,11 @@ def cancel_sales_invoice(
     gerekce: str,
 ) -> tuple[bool, list[str]]:
     """Satış faturasını zorunlu gerekçeyle iptal eder; onaylıysa bağlı cari borç ve doğrudan stok çıkışlarını geri alır."""
+    try:
+        assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
@@ -1162,6 +1209,95 @@ def cancel_sales_invoice(
     return True, []
 
 
+def delete_sales_invoice(
+    session: Session,
+    fatura: Faturalar,
+    *,
+    gerekce: str = "",
+) -> tuple[bool, list[str]]:
+    """Yalnızca TASLAK veya İPTAL durumundaki satış faturasını kalıcı siler (kilitli KDV döneminde engellenir)."""
+    try:
+        assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
+    if fatura.durum not in ("TASLAK", "İPTAL"):
+        return False, [
+            "Onaylı satış faturası doğrudan silinemez; önce iptal edilmelidir."
+        ]
+
+    fatura_no = fatura.fatura_no
+    firma_id = fatura.firma_id
+    prev_snapshot = {
+        "fatura_id": fatura.id,
+        "fatura_no": fatura.fatura_no,
+        "durum": fatura.durum,
+        "genel_toplam": fatura.genel_toplam,
+        "para_birimi": fatura.para_birimi,
+    }
+
+    release_target_reklamasyon_mahsuplari(
+        session,
+        hedef_tip="FATURA",
+        hedef_id=fatura.id,
+    )
+    deleted_ekler, paths_to_unlink = stage_delete_attachments_for_source(
+        session,
+        firma_id=firma_id,
+        kaynak_tip="FATURA",
+        kaynak_id=fatura.id,
+    )
+    session.delete(fatura)
+    clean_reason = (gerekce or "").strip()
+    log_audit(
+        session,
+        modul="FATURA",
+        islem_turu="SILME",
+        belge_kodu=fatura_no,
+        gerekce=f"Satış faturası kalıcı silindi{': ' + clean_reason if clean_reason else ''}",
+        onceki=prev_snapshot,
+        sonraki={"silinen_ekler": deleted_ekler},
+        firma_id=firma_id,
+    )
+    session.flush()
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Satış faturası silinemedi."]
+    if paths_to_unlink:
+        unlink_attachment_files(paths_to_unlink)
+    return True, []
+
+
+def toggle_ihrac_kayitli_ek_sure(
+    session: Session,
+    fatura: Faturalar,
+    *,
+    ek_sure: bool | None = None,
+) -> tuple[bool, list[str]]:
+    """İhraç kayıtlı (3065/11-1c) satış faturasında +90 gün vergi dairesi ek süre bayrağını günceller."""
+    if fatura.fatura_tipi != "SATIS_IHRAC_KAYITLI":
+        return False, ["Yalnızca İhraç Kayıtlı (3065/11-1c) faturalara +90 gün ek süre tanımlanabilir."]
+    new_flag = (not bool(fatura.ihrac_kayitli_ek_sure)) if ek_sure is None else bool(ek_sure)
+    fatura.ihrac_kayitli_ek_sure = new_flag
+    log_audit(
+        session,
+        modul="FATURA",
+        islem_turu="GUNCELLEME",
+        belge_kodu=fatura.fatura_no,
+        gerekce=(
+            "İhraç kayıtlı faturaya +90 gün ek süre (toplam 180 gün) tanımlandı"
+            if new_flag
+            else "İhraç kayıtlı fatura +90 gün ek süre bayrağı kaldırıldı"
+        ),
+        sonraki={"ihrac_kayitli_ek_sure": new_flag},
+        firma_id=fatura.firma_id,
+    )
+    ok, err = safe_commit(session)
+    if not ok:
+        return False, [err or "Ek süre bayrağı güncellenemedi."]
+    return True, []
+
+
 def get_fatura_detail(session: Session, fatura_id: int) -> dict[str, Any] | None:
     fatura = session.scalar(
         select(Faturalar)
@@ -1206,6 +1342,8 @@ def get_fatura_detail(session: Session, fatura_id: int) -> dict[str, Any] | None
         compute_ihrac_kayitli_sure_bilgisi(
             fatura.fatura_tarihi,
             fiili_ihrac_tarihi=fatura.gcb.fiili_ihrac_tarihi if fatura.gcb is not None else None,
+            ek_sure=bool(fatura.ihrac_kayitli_ek_sure),
+            gcb_durum=fatura.gcb.durum if fatura.gcb is not None else None,
         )
         if is_ihrac_kayitli
         else None

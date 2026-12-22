@@ -11,14 +11,26 @@ from core.accounting import get_invoice_paid_amount
 from core.auth import (
     get_active_firma_id,
     get_current_user,
+    require_admin,
     require_permission,
     verify_record_company,
 )
 from core.cashflow import HORIZON_OPTIONS, build_cashflow_projection
 from core.database import get_db
+from core.gcb import list_company_gcb_records
 from core.idempotency import idempotent_post
 from core.inventory import get_sales_invoice_snapshot
-from core.kdv import calculate_monthly_kdv_summary, parse_donem, serialize_kdv_summary_json
+from core.kdv import (
+    calculate_monthly_kdv_summary,
+    create_yuklenilen_kdv_kalemi,
+    delete_yuklenilen_kdv_kalemi,
+    list_ihrac_kayitli_uyarilar,
+    list_kdv_donem_kilitleri,
+    list_yuklenilen_kdv_secilebilir_gelen_faturalar,
+    parse_donem,
+    serialize_kdv_summary_json,
+    set_kdv_donem_kilidi,
+)
 from core.models import (
     KDV_IADE_DURUMLARI,
     KDV_IADE_TURLERI,
@@ -29,8 +41,9 @@ from core.models import (
     KdvIadeDosyalari,
     NakitPlanKalemleri,
     SabitGiderler,
+    YuklenilenKdvKalemleri,
 )
-from core.reporting import ReportColumn, build_filter_summary, send_table_export
+from core.reporting import ReportColumn, ReportSection, build_filter_summary, send_table_export
 from core.utils import flash_error, flash_success, format_tr_date, format_tr_number
 from modules.finans import services
 
@@ -650,6 +663,12 @@ def kdv_iade_list():
     }
     kdv_ozet = calculate_monthly_kdv_summary(db, firma_id=firma_id, donem=active_donem)
     dosyalar = services.list_kdv_iade_dosyalari(db, firma_id=firma_id, **filters)
+    kilitli_donemler = list_kdv_donem_kilitleri(db, firma_id=firma_id, sadece_kilitli=True)
+    ihrac_kayitli_uyarilar = list_ihrac_kayitli_uyarilar(db, firma_id=firma_id)
+    secilebilir_gelen_faturalar = list_yuklenilen_kdv_secilebilir_gelen_faturalar(
+        db, firma_id=firma_id
+    )
+    secilebilir_gcbler = list_company_gcb_records(db, firma_id)
 
     edit_id_raw = request.args.get("duzenle", "").strip()
     edit_item = None
@@ -663,6 +682,10 @@ def kdv_iade_list():
         active_donem=active_donem,
         kdv_ozet=kdv_ozet,
         dosyalar=dosyalar,
+        kilitli_donemler=kilitli_donemler,
+        ihrac_kayitli_uyarilar=ihrac_kayitli_uyarilar,
+        secilebilir_gelen_faturalar=secilebilir_gelen_faturalar,
+        secilebilir_gcbler=secilebilir_gcbler,
         filters=filters,
         edit_item=edit_item,
         iade_turleri=KDV_IADE_TURLERI,
@@ -721,10 +744,113 @@ def kdv_iade_delete(dosya_id: int):
     return redirect(url_for("kdv_iade.kdv_iade_list", donem=donem))
 
 
+@kdv_iade_bp.route("/kdv-iade/donem-kilitle", methods=["POST"])
+@require_admin
+def kdv_donem_kilitle():
+    """Seçili KDV dönemini (ay/yıl) kilitler — yalnızca yetkili/admin kullanıcı."""
+    db = get_db()
+    firma_id = get_active_firma_id()
+    user = get_current_user()
+    raw_donem = (request.form.get("donem") or "").strip()
+    raw_yil = (request.form.get("yil") or "").strip()
+    raw_ay = (request.form.get("ay") or "").strip()
+    aciklama = (request.form.get("aciklama") or "").strip()
+
+    rec, errors = set_kdv_donem_kilidi(
+        db,
+        firma_id=firma_id,
+        yil=int(raw_yil) if raw_yil.isdigit() else None,
+        ay=int(raw_ay) if raw_ay.isdigit() else None,
+        donem=raw_donem or None,
+        kilitli=True,
+        kullanici_id=user.id if user is not None else None,
+        aciklama=aciklama or None,
+    )
+    if not errors and rec is not None:
+        flash_success(f"{rec.donem_etiketi} KDV dönemi kilitlendi.")
+        return redirect(url_for("kdv_iade.kdv_iade_list", donem=rec.donem_str))
+    for err in errors:
+        flash_error(err)
+    return redirect(url_for("kdv_iade.kdv_iade_list", donem=raw_donem or None))
+
+
+@kdv_iade_bp.route("/kdv-iade/donem-kilit-ac", methods=["POST"])
+@require_admin
+def kdv_donem_kilit_ac():
+    """Kilitli KDV döneminin kilidini açar — yalnızca yetkili/admin kullanıcı."""
+    db = get_db()
+    firma_id = get_active_firma_id()
+    user = get_current_user()
+    raw_donem = (request.form.get("donem") or "").strip()
+    raw_yil = (request.form.get("yil") or "").strip()
+    raw_ay = (request.form.get("ay") or "").strip()
+    aciklama = (request.form.get("aciklama") or "").strip()
+
+    rec, errors = set_kdv_donem_kilidi(
+        db,
+        firma_id=firma_id,
+        yil=int(raw_yil) if raw_yil.isdigit() else None,
+        ay=int(raw_ay) if raw_ay.isdigit() else None,
+        donem=raw_donem or None,
+        kilitli=False,
+        kullanici_id=user.id if user is not None else None,
+        aciklama=aciklama or None,
+    )
+    if not errors and rec is not None:
+        flash_success(f"{rec.donem_etiketi} KDV döneminin kilidi açıldı.")
+        redirect_donem = (request.form.get("return_donem") or "").strip() or rec.donem_str
+        return redirect(url_for("kdv_iade.kdv_iade_list", donem=redirect_donem))
+    for err in errors:
+        flash_error(err)
+    return redirect(url_for("kdv_iade.kdv_iade_list", donem=raw_donem or None))
+
+
+@kdv_iade_bp.route("/kdv-iade/yuklenilen/yeni", methods=["POST"])
+@require_permission("finans", "yazma")
+def kdv_yuklenilen_create():
+    """Alış/gider faturasından dönem ve opsiyonel GÇB bazında yüklenilen KDV paylaştırma kaydı ekler."""
+    db = get_db()
+    firma_id = get_active_firma_id()
+    user = get_current_user()
+    form_data = request.form.to_dict()
+    rec, errors = create_yuklenilen_kdv_kalemi(
+        db,
+        form_data,
+        firma_id=firma_id,
+        kullanici_id=user.id if user is not None else None,
+    )
+    if not errors and rec is not None:
+        flash_success(
+            f"Yüklenilen KDV dağıtımı eklendi ({rec.donem_etiketi} • {format_tr_number(rec.yuklenilen_kdv_tutari, 2)} TRY)."
+        )
+        return redirect(url_for("kdv_iade.kdv_iade_list", donem=rec.donem_str))
+    for err in errors:
+        flash_error(err)
+    return redirect(url_for("kdv_iade.kdv_iade_list", donem=form_data.get("donem") or None))
+
+
+@kdv_iade_bp.route("/kdv-iade/yuklenilen/<int:kalem_id>/sil", methods=["POST"])
+@require_permission("finans", "yazma")
+def kdv_yuklenilen_delete(kalem_id: int):
+    """Yüklenilen KDV paylaştırma kalemini siler (firma izolasyonu korumalı)."""
+    db = get_db()
+    rec = db.get(YuklenilenKdvKalemleri, kalem_id)
+    if rec is None or not verify_record_company(rec):
+        abort(404)
+    donem_str = rec.donem_str
+    ok, errors = delete_yuklenilen_kdv_kalemi(db, rec)
+    if ok:
+        flash_success(f"Yüklenilen KDV dağıtım kalemi silindi ({donem_str}).")
+    else:
+        for err in errors:
+            flash_error(err)
+    return redirect(url_for("kdv_iade.kdv_iade_list", donem=donem_str))
+
+
 @kdv_iade_bp.route("/kdv-iade/export", methods=["GET"])
 @require_permission("finans", "okuma")
 def kdv_iade_export():
-    """Seçili dönemin KDV İade & Bağlı GÇB TL Matrah Dökümünü Excel/PDF olarak dışa aktarır."""
+    """Seçili dönemin KDV İade & Bağlı GÇB TL Matrah Dökümü ve Yüklenilen KDV Listesini Excel/PDF olarak dışa aktarır."""
     db = get_db()
     firma_id = get_active_firma_id()
     fmt = request.args.get("format", "excel").strip().lower()
@@ -736,6 +862,8 @@ def kdv_iade_export():
 
     kdv_ozet = calculate_monthly_kdv_summary(db, firma_id=firma_id, donem=active_donem)
     gcb_rows = kdv_ozet.get("gcb_faturalar", [])
+    yuklenilen_rows = kdv_ozet.get("yuklenilen_kdv_kalemleri", [])
+    yuklenilen_toplam = kdv_ozet.get("yuklenilen_kdv_toplam", Decimal("0.00"))
 
     columns = [
         ReportColumn("Fatura No", align="left", weight=13),
@@ -757,9 +885,9 @@ def kdv_iade_export():
         if sure is None:
             sure_txt = "Doğrudan İhracat"
         elif sure["kapandi_mi"]:
-            sure_txt = "Kapandı"
+            sure_txt = "Tamamlandı"
         else:
-            sure_txt = f"{sure['kalan_gun']} gün kaldı"
+            sure_txt = sure.get("etiket") or f"{sure['kalan_gun']} gün kaldı"
 
         export_rows.append(
             [
@@ -791,10 +919,58 @@ def kdv_iade_export():
         "",
     ]
 
+    yuklenilen_columns = [
+        ReportColumn("Dönem", align="center", weight=8),
+        ReportColumn("Alış Fatura No", align="left", weight=14),
+        ReportColumn("Fatura Tarihi", align="center", weight=9),
+        ReportColumn("Tedarikçi", align="left", weight=20),
+        ReportColumn("Bağlı GÇB No", align="left", weight=15),
+        ReportColumn("Fatura Toplam KDV (TRY)", align="right", num_format="#,##0.00", pdf_decimals=2, weight=12),
+        ReportColumn("Yüklenilen KDV (TRY)", align="right", num_format="#,##0.00", pdf_decimals=2, weight=12),
+        ReportColumn("Açıklama", align="left", weight=16),
+    ]
+    yuklenilen_export_rows: list[list[object]] = [
+        [
+            yk["donem_etiketi"],
+            yk["gelen_fatura_no"],
+            format_tr_date(yk["gelen_fatura_tarihi"]) if yk["gelen_fatura_tarihi"] else "-",
+            yk["tedarikci_unvan"],
+            yk["gcb_no"] or "Genel / GÇB Yok",
+            yk["fatura_toplam_kdv_try"],
+            yk["yuklenilen_kdv_tutari"],
+            yk["aciklama"] or "-",
+        ]
+        for yk in yuklenilen_rows
+    ]
+    yuklenilen_totals_row = [
+        "TOPLAM",
+        f"{len(yuklenilen_rows)} Kalem",
+        "",
+        "",
+        "",
+        "",
+        yuklenilen_toplam,
+        "",
+    ]
+    yuklenilen_section = ReportSection(
+        title=f"YÜKLENİLEN KDV LİSTESİ ({active_donem})",
+        sheet_name="Yüklenilen KDV Listesi",
+        columns=yuklenilen_columns,
+        rows=yuklenilen_export_rows,
+        totals_row=yuklenilen_totals_row,
+        filter_summary=build_filter_summary(
+            [
+                ("Dönem", active_donem),
+                ("Toplam Yüklenilen KDV", f"{format_tr_number(yuklenilen_toplam, 2)} TRY"),
+            ]
+        ),
+    )
+
     return send_table_export(
         fmt=fmt,
         filename_prefix=f"kdv_iade_gcb_ozeti_{active_donem}",
         title=f"KDV İADE & BAĞLI GÇB TL MATRAH ÖZETİ ({active_donem})",
+        sheet_name="KDV İade & GÇB Matrah",
         columns=columns,
         rows=export_rows,
         totals_row=totals_row,
@@ -802,9 +978,11 @@ def kdv_iade_export():
             [
                 ("Dönem", active_donem),
                 ("Devreden/İade KDV", f"{format_tr_number(kdv_ozet['devreden_iade_kdv'], 2)} TRY"),
+                ("Yüklenilen KDV", f"{format_tr_number(yuklenilen_toplam, 2)} TRY"),
             ]
         ),
         orientation="landscape",
+        extra_sections=[yuklenilen_section],
     )
 
 
