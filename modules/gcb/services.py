@@ -412,17 +412,24 @@ def save_gcb_kaydi(
 
     ftr_tbl = Base.metadata.tables.get("faturalar")
     if selected_fatura_ids and ftr_tbl is not None:
+        f_conds = [
+            ftr_tbl.c.id.in_(selected_fatura_ids),
+            ftr_tbl.c.firma_id == resolved_firma,
+            ftr_tbl.c.durum != "İPTAL",
+            ftr_tbl.c.fatura_tipi != "KUR_FARKI",
+        ]
+        if gcb is not None:
+            f_conds.append(or_(ftr_tbl.c.gcb_id.is_(None), ftr_tbl.c.gcb_id == gcb.id))
+        else:
+            f_conds.append(ftr_tbl.c.gcb_id.is_(None))
         valid_fids = set(
             int(i)
-            for i in session.scalars(
-                select(ftr_tbl.c.id).where(
-                    ftr_tbl.c.id.in_(selected_fatura_ids),
-                    ftr_tbl.c.firma_id == resolved_firma,
-                )
-            ).all()
+            for i in session.scalars(select(ftr_tbl.c.id).where(*f_conds)).all()
         )
         if len(valid_fids) != len(selected_fatura_ids):
-            errors.append("Seçilen faturalardan biri bulunamadı veya aktif firmaya ait değil.")
+            errors.append(
+                "Seçilen faturalardan biri bulunamadı, aktif firmaya ait değil veya başka bir GÇB'ye bağlı."
+            )
 
     has_sevkiyat_selection = "sevkiyat_ids" in form or "sevkiyat_ids_present" in form
     raw_sevkiyat_ids = form.get("sevkiyat_ids") or []
@@ -440,17 +447,23 @@ def save_gcb_kaydi(
 
     svk_tbl = Base.metadata.tables.get("sevkiyatlar")
     if selected_sevkiyat_ids and svk_tbl is not None:
+        s_conds = [
+            svk_tbl.c.id.in_(selected_sevkiyat_ids),
+            svk_tbl.c.firma_id == resolved_firma,
+            svk_tbl.c.durum != "İPTAL",
+        ]
+        if gcb is not None:
+            s_conds.append(or_(svk_tbl.c.gcb_id.is_(None), svk_tbl.c.gcb_id == gcb.id))
+        else:
+            s_conds.append(svk_tbl.c.gcb_id.is_(None))
         valid_sids = set(
             int(i)
-            for i in session.scalars(
-                select(svk_tbl.c.id).where(
-                    svk_tbl.c.id.in_(selected_sevkiyat_ids),
-                    svk_tbl.c.firma_id == resolved_firma,
-                )
-            ).all()
+            for i in session.scalars(select(svk_tbl.c.id).where(*s_conds)).all()
         )
         if len(valid_sids) != len(selected_sevkiyat_ids):
-            errors.append("Seçilen sevkiyatlardan biri bulunamadı veya aktif firmaya ait değil.")
+            errors.append(
+                "Seçilen sevkiyatlardan biri bulunamadı, aktif firmaya ait değil veya başka bir GÇB'ye bağlı."
+            )
 
     if errors or not gcb_no:
         return None, errors
@@ -604,25 +617,40 @@ def link_invoice_to_gcb(
     gcb: GcbKayitlari,
     fatura_id: int,
 ) -> tuple[bool, list[str]]:
-    """Mevcut faturayı geçmiş kesim kurunu bozmadan GÇB'ye bağlar (sıkı firma izolasyonu ile)."""
+    """Mevcut faturayı geçmiş kesim kurunu bozmadan GÇB'ye bağlar (sıkı firma izolasyonu ve gcb_id IS NULL kuralı ile)."""
     ftr_tbl = Base.metadata.tables.get("faturalar")
     if ftr_tbl is None:
         return False, ["Fatura tablosu bulunamadı."]
     row = (
         session.execute(
-            select(ftr_tbl.c.id, ftr_tbl.c.fatura_no, ftr_tbl.c.firma_id).where(
-                ftr_tbl.c.id == int(fatura_id)
-            )
+            select(
+                ftr_tbl.c.id,
+                ftr_tbl.c.fatura_no,
+                ftr_tbl.c.firma_id,
+                ftr_tbl.c.fatura_tipi,
+                ftr_tbl.c.durum,
+                ftr_tbl.c.gcb_id,
+            ).where(ftr_tbl.c.id == int(fatura_id))
         )
         .mappings()
         .first()
     )
     if row is None or int(row["firma_id"]) != gcb.firma_id:
         return False, ["Seçilen fatura bulunamadı veya aktif firmaya ait değil."]
+    if row["durum"] == "İPTAL":
+        return False, ["İptal edilmiş fatura GÇB kaydına bağlanamaz."]
+    if row["fatura_tipi"] == "KUR_FARKI":
+        return False, ["Kur farkı faturası GÇB kaydına bağlanamaz."]
+    if row["gcb_id"] is not None:
+        return False, ["Seçilen fatura zaten bir GÇB kaydına bağlıdır; önce mevcut bağı kaldırınız."]
 
     session.execute(
         update(ftr_tbl)
-        .where(ftr_tbl.c.id == int(fatura_id), ftr_tbl.c.firma_id == gcb.firma_id)
+        .where(
+            ftr_tbl.c.id == int(fatura_id),
+            ftr_tbl.c.firma_id == gcb.firma_id,
+            ftr_tbl.c.gcb_id.is_(None),
+        )
         .values(gcb_id=gcb.id)
     )
     log_audit(
@@ -687,25 +715,37 @@ def link_shipment_to_gcb(
     gcb: GcbKayitlari,
     sevkiyat_id: int,
 ) -> tuple[bool, list[str]]:
-    """Sevkiyat/ihracat operasyon dosyasını firma izolasyonunu doğrulayarak GÇB'ye bağlar."""
+    """Sevkiyat/ihracat operasyon dosyasını firma izolasyonu ve gcb_id IS NULL kuralını doğrulayarak GÇB'ye bağlar."""
     svk_tbl = Base.metadata.tables.get("sevkiyatlar")
     if svk_tbl is None:
         return False, ["Sevkiyat tablosu bulunamadı."]
     row = (
         session.execute(
-            select(svk_tbl.c.id, svk_tbl.c.sevkiyat_no, svk_tbl.c.firma_id).where(
-                svk_tbl.c.id == int(sevkiyat_id)
-            )
+            select(
+                svk_tbl.c.id,
+                svk_tbl.c.sevkiyat_no,
+                svk_tbl.c.firma_id,
+                svk_tbl.c.durum,
+                svk_tbl.c.gcb_id,
+            ).where(svk_tbl.c.id == int(sevkiyat_id))
         )
         .mappings()
         .first()
     )
     if row is None or int(row["firma_id"]) != gcb.firma_id:
         return False, ["Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil."]
+    if row["durum"] == "İPTAL":
+        return False, ["İptal edilmiş sevkiyat GÇB kaydına bağlanamaz."]
+    if row["gcb_id"] is not None:
+        return False, ["Seçilen sevkiyat zaten bir GÇB kaydına bağlıdır; önce mevcut bağı kaldırınız."]
 
     session.execute(
         update(svk_tbl)
-        .where(svk_tbl.c.id == int(sevkiyat_id), svk_tbl.c.firma_id == gcb.firma_id)
+        .where(
+            svk_tbl.c.id == int(sevkiyat_id),
+            svk_tbl.c.firma_id == gcb.firma_id,
+            svk_tbl.c.gcb_id.is_(None),
+        )
         .values(gcb_id=gcb.id, gcb_no=gcb.gcb_no)
     )
     log_audit(
@@ -733,7 +773,7 @@ def unlink_shipment_from_gcb(
         return False, ["Sevkiyat tablosu bulunamadı."]
     row = (
         session.execute(
-            select(svk_tbl.c.id, svk_tbl.c.sevkiyat_no).where(
+            select(svk_tbl.c.id, svk_tbl.c.sevkiyat_no, svk_tbl.c.gcb_no).where(
                 svk_tbl.c.id == int(sevkiyat_id),
                 svk_tbl.c.firma_id == gcb.firma_id,
                 svk_tbl.c.gcb_id == gcb.id,
@@ -745,10 +785,13 @@ def unlink_shipment_from_gcb(
     if row is None:
         return False, ["Bağlı sevkiyat bulunamadı."]
 
+    new_vals: dict[str, Any] = {"gcb_id": None}
+    if row["gcb_no"] == gcb.gcb_no:
+        new_vals["gcb_no"] = None
     session.execute(
         update(svk_tbl)
         .where(svk_tbl.c.id == int(sevkiyat_id), svk_tbl.c.firma_id == gcb.firma_id)
-        .values(gcb_id=None)
+        .values(**new_vals)
     )
     log_audit(
         session,

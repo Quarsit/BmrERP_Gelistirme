@@ -512,3 +512,178 @@ def test_kdv_iade_summary_export_and_ihrac_kayitli_remaining_days(gcb_env):
     xls = client.get("/kdv-iade/export?donem=2026-12&format=excel")
     assert xls.status_code == 200
     assert "spreadsheetml" in xls.mimetype
+
+
+def test_gcb_detail_link_and_unlink_workflow_without_fatura_form_gcb_selector(gcb_env):
+    """Gerçek iş akışı: önce ihracat faturası (gcb_id seçicisiz) kesilir, sonra GÇB detayından bağlanır ve ayrılır."""
+    from modules.fatura.models import Faturalar
+    from modules.sevkiyat.models import Sevkiyatlar
+    from modules.siparis.models import Siparisler
+
+    app, Session, ids = gcb_env
+    with Session() as s:
+        ftr1, errs1 = create_sales_invoice(
+            s,
+            {
+                "fatura_tipi": "SATIS_IHRACAT",
+                "cari_id": str(ids["cari1_id"]),
+                "fatura_tarihi": "2026-12-10",
+                "para_birimi": "USD",
+                "fatura_no": "EXP-FLOW-01",
+            },
+            lines=LINES,
+            firma_id=ids["firma1_id"],
+        )
+        ftr_other_co, _ = create_sales_invoice(
+            s,
+            {
+                "fatura_tipi": "SATIS_IHRACAT",
+                "cari_id": str(ids["cari2_id"]),
+                "fatura_tarihi": "2026-12-10",
+                "para_birimi": "EUR",
+                "fatura_no": "EXP-OTHER-CO-99",
+            },
+            lines=LINES,
+            firma_id=ids["firma2_id"],
+        )
+        assert not errs1 and ftr1 is not None and ftr1.gcb_id is None
+        assert ftr_other_co is not None
+
+        admin = s.scalar(select(Kullanicilar).where(Kullanicilar.kullanici_adi == "ADMIN"))
+        assert admin is not None
+        sip = Siparisler(
+            firma_id=ids["firma1_id"],
+            olusturan_kullanici_id=admin.id,
+            siparis_no="SIP-GCB-FLOW-01",
+            belge_tipi="KESİN SİPARİŞ",
+            durum="TAMAMLANDI",
+            cari_id=ids["cari1_id"],
+            siparis_tarihi=date(2026, 12, 10),
+            para_birimi="USD",
+            tcmb_kuru=Decimal("39.8000"),
+            satis_turu="IHRACAT",
+            kdv_orani=Decimal("0.00"),
+            ara_toplam=Decimal("5000.00"),
+            genel_toplam=Decimal("5000.00"),
+            cari_borc_tutari=Decimal("5000.00"),
+        )
+        s.add(sip)
+        s.flush()
+        svk = Sevkiyatlar(
+            firma_id=ids["firma1_id"],
+            sevkiyat_no="SVK-FLOW-01",
+            siparis_id=sip.id,
+            cari_id=ids["cari1_id"],
+            sevkiyat_tarihi=date(2026, 12, 10),
+            tasima_tipi="KONTEYNER",
+            konteyner_no="MSKU9090901",
+            durum="SEVK_EDILDI",
+        )
+        s.add(svk)
+        s.flush()
+
+        gcb1, _ = save_gcb_kaydi(
+            s,
+            {"gcb_no": "26350100EX777001", "tescil_tarihi": "2026-12-12", "doviz": "USD"},
+            firma_id=ids["firma1_id"],
+        )
+        gcb2, _ = save_gcb_kaydi(
+            s,
+            {"gcb_no": "26350100EX777002", "tescil_tarihi": "2026-12-13", "doviz": "USD"},
+            firma_id=ids["firma1_id"],
+        )
+        s.commit()
+        ftr1_id, ftr_other_id = ftr1.id, ftr_other_co.id
+        svk_id = svk.id
+        gcb1_id, gcb2_id = gcb1.id, gcb2.id
+
+    client = app.test_client()
+    _login(client, "ADMIN", "123456", ids["firma1_id"])
+
+    # 1) Yeni fatura ve düzenleme ekranında gcb_id seçim alanı bulunmamalı
+    new_form_html = client.get("/fatura/yeni").get_data(as_text=True)
+    assert 'name="gcb_id"' not in new_form_html
+    edit_form_html = client.get(f"/fatura/{ftr1_id}/duzenle").get_data(as_text=True)
+    assert 'name="gcb_id"' not in edit_form_html
+
+    # Bağlanmadan önce fatura detayında salt-okunur "Henüz GÇB'ye bağlanmadı" bilgisi görünmeli
+    ftr_before_html = client.get(f"/fatura/{ftr1_id}").get_data(as_text=True)
+    assert "Henüz GÇB&#39;ye bağlanmadı" in ftr_before_html or "Henüz GÇB'ye bağlanmadı" in ftr_before_html
+
+    # 2) GÇB-1 detayında yalnızca aynı firmanın eşleşmemiş (gcb_id IS NULL) faturası ve sevkiyatı listelenmeli
+    gcb1_html = client.get(f"/gcb/{gcb1_id}").get_data(as_text=True)
+    assert "+ Fatura Bağla" in gcb1_html
+    assert "+ Sevkiyat Bağla" in gcb1_html
+    assert "EXP-FLOW-01" in gcb1_html
+    assert "SVK-FLOW-01" in gcb1_html
+    assert "EXP-OTHER-CO-99" not in gcb1_html  # Başka firmanın faturası asla listelenmez
+
+    # 3) GÇB-1 detayından faturayı ve sevkiyatı bağla
+    r_link_ftr = client.post(
+        f"/gcb/{gcb1_id}/fatura-bagla",
+        data={"fatura_id": str(ftr1_id)},
+        follow_redirects=True,
+    )
+    assert r_link_ftr.status_code == 200
+    assert "Bağı Kaldır" in r_link_ftr.text
+
+    r_link_svk = client.post(
+        f"/gcb/{gcb1_id}/sevkiyat-bagla",
+        data={"sevkiyat_id": str(svk_id)},
+        follow_redirects=True,
+    )
+    assert r_link_svk.status_code == 200
+    assert "SVK-FLOW-01" in r_link_svk.text
+
+    with Session() as s:
+        assert s.get(Faturalar, ftr1_id).gcb_id == gcb1_id
+        svk_db = s.get(Sevkiyatlar, svk_id)
+        assert svk_db.gcb_id == gcb1_id and svk_db.gcb_no == "26350100EX777001"
+
+    # Fatura detayında artık salt-okunur GÇB linki görünmeli ve taslak fatura düzenlendiğinde gcb_id silinmemeli
+    ftr_after_html = client.get(f"/fatura/{ftr1_id}").get_data(as_text=True)
+    assert "26350100EX777001" in ftr_after_html
+    assert f"/gcb/{gcb1_id}" in ftr_after_html
+
+    # 4) Zaten GÇB-1'e bağlı olan fatura/sevkiyat GÇB-2'nin seçicisinde görünmemeli ve POST ile bağlanamamalı
+    gcb2_html = client.get(f"/gcb/{gcb2_id}").get_data(as_text=True)
+    assert "EXP-FLOW-01" not in gcb2_html
+    assert "SVK-FLOW-01" not in gcb2_html
+
+    r_dup_ftr = client.post(
+        f"/gcb/{gcb2_id}/fatura-bagla",
+        data={"fatura_id": str(ftr1_id)},
+        follow_redirects=True,
+    )
+    assert "zaten bir GÇB kaydına bağlıdır" in r_dup_ftr.text
+    with Session() as s:
+        assert s.get(Faturalar, ftr1_id).gcb_id == gcb1_id
+
+    # Başka firmanın faturası POST ile zorla bağlanamaz
+    r_cross = client.post(
+        f"/gcb/{gcb1_id}/fatura-bagla",
+        data={"fatura_id": str(ftr_other_id)},
+        follow_redirects=True,
+    )
+    assert "aktif firmaya ait değil" in r_cross.text
+
+    # CSRF açıkken belirteçsiz bağlama ve bağı kaldırma POST istekleri 403 dönmeli
+    app.config["CSRF_ENABLED"] = True
+    assert client.post(f"/gcb/{gcb2_id}/fatura-bagla", data={"fatura_id": str(ftr1_id)}).status_code == 403
+    assert client.post(f"/gcb/{gcb1_id}/fatura-ayir/{ftr1_id}").status_code == 403
+    app.config["CSRF_ENABLED"] = False
+
+    # 5) "Bağı Kaldır" ile fatura ve sevkiyat bağlantısını kaldır (gcb_id = NULL)
+    r_unlink_ftr = client.post(f"/gcb/{gcb1_id}/fatura-ayir/{ftr1_id}", follow_redirects=True)
+    assert r_unlink_ftr.status_code == 200
+    r_unlink_svk = client.post(f"/gcb/{gcb1_id}/sevkiyat-ayir/{svk_id}", follow_redirects=True)
+    assert r_unlink_svk.status_code == 200
+
+    with Session() as s:
+        assert s.get(Faturalar, ftr1_id).gcb_id is None
+        assert s.get(Sevkiyatlar, svk_id).gcb_id is None
+
+    # Bağ kaldırıldıktan sonra fatura tekrar GÇB-2 seçicisinde görünür hale gelmeli
+    gcb2_after_html = client.get(f"/gcb/{gcb2_id}").get_data(as_text=True)
+    assert "EXP-FLOW-01" in gcb2_after_html
+    assert "SVK-FLOW-01" in gcb2_after_html

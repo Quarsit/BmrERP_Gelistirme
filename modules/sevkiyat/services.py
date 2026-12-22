@@ -659,7 +659,10 @@ def update_shipment_export_info(
         else:
             sevkiyat.gcb_no = code_upper_opt(form.get("gcb_no"))
     else:
-        sevkiyat.gcb_no = code_upper_opt(form.get("gcb_no"))
+        if sevkiyat.gcb is not None:
+            sevkiyat.gcb_no = sevkiyat.gcb.gcb_no
+        else:
+            sevkiyat.gcb_no = code_upper_opt(form.get("gcb_no"))
     sevkiyat.gemi_adi = tr_upper_opt(form.get("gemi_adi"))
     sevkiyat.sefer_no = code_upper_opt(form.get("sefer_no"))
     sevkiyat.yukleme_limani = normalize_port_input(session, form.get("yukleme_limani"))

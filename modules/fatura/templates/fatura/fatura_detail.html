@@ -114,6 +114,12 @@
         </div>
       {% endif %}
     </div>
+  {% elif fatura.fatura_tipi in ('SATIS_IHRACAT', 'SATIS_IHRAC_KAYITLI') %}
+    <div class="fiori-callout" style="margin-top:0.65rem; margin-bottom:0;">
+      <strong>Bağlı GÇB:</strong>
+      <span class="fiori-status fiori-status--neutral">Henüz GÇB'ye bağlanmadı</span>
+      <span class="muted-cell" style="margin-left:0.35rem;">(GÇB Takip modülü üzerinden eşleştirilir)</span>
+    </div>
   {% endif %}
   {% if ihrac_kayitli_sure %}
     <div class="fiori-callout" style="margin-top:0.55rem; margin-bottom:0;">

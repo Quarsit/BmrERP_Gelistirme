@@ -41,9 +41,6 @@
     {% if can_write('gcb') %}
       <a href="{{ url_for('gcb.gcb_edit', gcb_id=gcb.id) }}" class="fiori-btn">Düzenle</a>
     {% endif %}
-    {% if can_write('finans') %}
-      <a href="{{ url_for('fatura.fatura_create', gcb_id=gcb.id) }}" class="fiori-btn fiori-btn--emphasized">+ Bu GÇB ile Fatura Oluştur</a>
-    {% endif %}
     <a href="{{ url_for('gcb.gcb_list') }}" class="fiori-btn">&larr; Liste</a>
   </div>
 </div>
@@ -114,18 +111,22 @@
 
 <section class="fiori-card" style="margin-top:0.85rem;">
   <div class="fiori-toolbar" style="justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
-    <h2 class="fiori-toolbar-title">Bağlı Satış / İhracat Faturaları <span class="fiori-count-badge">{{ bagli_faturalar|length }}</span></h2>
-    {% if can_write('gcb') and linkable_invoices %}
-      <form method="post" action="{{ url_for('gcb.gcb_fatura_bagla', gcb_id=gcb.id) }}" style="display:flex; gap:0.4rem; align-items:center;">
-        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-        <select name="fatura_id" class="fiori-select" style="min-width:260px; height:30px;">
-          <option value="">— Mevcut Fatura Bağla —</option>
-          {% for f in linkable_invoices %}
-            <option value="{{ f.id }}">{{ f.fatura_no }} • {{ f.cari_unvan or '-' }} ({{ f.ara_toplam|tr_money(f.para_birimi) }})</option>
-          {% endfor %}
-        </select>
-        <button type="submit" class="fiori-btn fiori-btn--sm">+ Bağla</button>
-      </form>
+    <h2 class="fiori-toolbar-title">Bağlı Faturalar <span class="fiori-count-badge">{{ bagli_faturalar|length }}</span></h2>
+    {% if can_write('gcb') %}
+      {% if linkable_invoices %}
+        <form method="post" action="{{ url_for('gcb.gcb_fatura_bagla', gcb_id=gcb.id) }}" style="display:flex; gap:0.4rem; align-items:center;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <select name="fatura_id" class="fiori-select" style="min-width:270px; height:30px;" required>
+            <option value="">— Eşleşmemiş Satış / İhracat Faturası Seç —</option>
+            {% for f in linkable_invoices %}
+              <option value="{{ f.id }}">{{ f.fatura_no }} • {{ f.cari_unvan or '-' }} ({{ f.ara_toplam|tr_money(f.para_birimi) }})</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="fiori-btn fiori-btn--emphasized fiori-btn--sm">+ Fatura Bağla</button>
+        </form>
+      {% else %}
+        <span class="muted-cell" style="font-size:0.8rem;">Bağlanabilecek eşleşmemiş fatura bulunmuyor</span>
+      {% endif %}
     {% endif %}
   </div>
 
@@ -194,7 +195,7 @@
               <td class="actions-col">
                 <form method="post" action="{{ url_for('gcb.gcb_fatura_ayir', gcb_id=gcb.id, fatura_id=f.id) }}" style="display:inline;">
                   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-                  <button type="submit" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Ayır</button>
+                  <button type="submit" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Bağı Kaldır</button>
                 </form>
               </td>
               {% endif %}
@@ -226,18 +227,22 @@
 
 <section class="fiori-card" style="margin-top:0.85rem;">
   <div class="fiori-toolbar" style="justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
-    <h2 class="fiori-toolbar-title">Bağlı Sevkiyat &amp; İhracat Operasyon Dosyaları <span class="fiori-count-badge">{{ bagli_sevkiyatlar|length }}</span></h2>
-    {% if can_write('gcb') and linkable_shipments %}
-      <form method="post" action="{{ url_for('gcb.gcb_sevkiyat_bagla', gcb_id=gcb.id) }}" style="display:flex; gap:0.4rem; align-items:center;">
-        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-        <select name="sevkiyat_id" class="fiori-select" style="min-width:260px; height:30px;">
-          <option value="">— Mevcut Sevkiyat Bağla —</option>
-          {% for s in linkable_shipments %}
-            <option value="{{ s.id }}">{{ s.sevkiyat_no }} • {{ s.cari_unvan or '-' }}{% if s.konteyner_no %} ({{ s.konteyner_no }}){% endif %}</option>
-          {% endfor %}
-        </select>
-        <button type="submit" class="fiori-btn fiori-btn--sm">+ Bağla</button>
-      </form>
+    <h2 class="fiori-toolbar-title">Bağlı Sevkiyatlar <span class="fiori-count-badge">{{ bagli_sevkiyatlar|length }}</span></h2>
+    {% if can_write('gcb') %}
+      {% if linkable_shipments %}
+        <form method="post" action="{{ url_for('gcb.gcb_sevkiyat_bagla', gcb_id=gcb.id) }}" style="display:flex; gap:0.4rem; align-items:center;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <select name="sevkiyat_id" class="fiori-select" style="min-width:270px; height:30px;" required>
+            <option value="">— Eşleşmemiş Sevkiyat Seç —</option>
+            {% for s in linkable_shipments %}
+              <option value="{{ s.id }}">{{ s.sevkiyat_no }} • {{ s.cari_unvan or '-' }}{% if s.konteyner_no %} ({{ s.konteyner_no }}){% endif %}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="fiori-btn fiori-btn--emphasized fiori-btn--sm">+ Sevkiyat Bağla</button>
+        </form>
+      {% else %}
+        <span class="muted-cell" style="font-size:0.8rem;">Bağlanabilecek eşleşmemiş sevkiyat bulunmuyor</span>
+      {% endif %}
     {% endif %}
   </div>
 
@@ -274,7 +279,7 @@
               <td class="actions-col">
                 <form method="post" action="{{ url_for('gcb.gcb_sevkiyat_ayir', gcb_id=gcb.id, sevkiyat_id=s.id) }}" style="display:inline;">
                   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-                  <button type="submit" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Ayır</button>
+                  <button type="submit" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Bağı Kaldır</button>
                 </form>
               </td>
               {% endif %}

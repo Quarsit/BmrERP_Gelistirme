@@ -36,6 +36,7 @@
   action="{{ url_for('fatura.fatura_edit', fatura_id=fatura.id) if is_edit and fatura else url_for('fatura.fatura_create') }}"
   class="fiori-compact"
   data-stock-api-url="{{ url_for('fatura.api_stok_lotlari') }}"
+  data-gcb-id="{{ fatura.gcb_id if is_edit and fatura and fatura.gcb_id else '' }}"
 >
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
   <section class="fiori-card fiori-object-section">
@@ -126,22 +127,6 @@
         >
           <option value="alis" {% if is_ihracat_form or form_data.kur_turu == 'alis' %}selected{% endif %}>TCMB Döviz Alış</option>
           <option value="satis" {% if (not is_ihracat_form) and form_data.kur_turu != 'alis' %}selected{% endif %}>TCMB Döviz Satış</option>
-        </select>
-      </div>
-      <div class="fiori-field" id="gcbWrap" style="{% if form_data.fatura_tipi not in ('SATIS_IHRACAT', 'SATIS_IHRAC_KAYITLI') %}display:none;{% endif %}">
-        <label class="fiori-label" for="gcb_id">Bağlı GÇB (Gümrük Çıkış Beyannamesi)</label>
-        <select id="gcb_id" name="gcb_id" class="fiori-select">
-          <option value="">— GÇB Seçilmedi —</option>
-          {% for g in (gcb_kayitlari or []) %}
-            <option
-              value="{{ g.id }}"
-              data-fiili-tarih="{{ g.fiili_ihrac_tarihi.isoformat() if g.fiili_ihrac_tarihi else '' }}"
-              data-durum="{{ g.durum }}"
-              {% if form_data.get('gcb_id', '') == (g.id|string) %}selected{% endif %}
-            >
-              {{ g.gcb_no }} ({{ g.durum_etiketi }}{% if g.fiili_ihrac_tarihi %} • İntaç: {{ g.fiili_ihrac_tarihi|tr_date }}{% endif %})
-            </option>
-          {% endfor %}
         </select>
       </div>
     </div>
@@ -511,22 +496,21 @@
 {% block extra_js %}
 <script>
 (function () {
+  var formEl = document.getElementById("faturaForm");
   var ftip = document.getElementById("fatura_tipi");
   var pb = document.getElementById("para_birimi");
   var turu = document.getElementById("kur_turu");
   var lockInput = document.getElementById("kur_turu_ihracat_lock");
-  var gcbWrap = document.getElementById("gcbWrap");
-  var gcbSelect = document.getElementById("gcb_id");
   var kur = document.getElementById("fatura_kur");
   var tarih = document.getElementById("fatura_tarihi");
   var hint = document.getElementById("fatura_kur_hint");
   if (!pb || !turu || !kur) return;
   var url = {{ url_for('fatura.api_tcmb_kur')|tojson }};
+  var linkedGcbId = (formEl && formEl.dataset.gcbId) || "";
 
   function syncExportLockUi() {
     var curTip = ftip ? ftip.value : "SATIS_IHRACAT";
     var isIhracat = curTip === "SATIS_IHRACAT";
-    var showGcb = curTip === "SATIS_IHRACAT" || curTip === "SATIS_IHRAC_KAYITLI";
     if (isIhracat) {
       turu.value = "alis";
       turu.style.display = "none";
@@ -534,10 +518,6 @@
     } else {
       turu.style.display = "";
       if (lockInput) lockInput.style.display = "none";
-    }
-    if (gcbWrap) {
-      gcbWrap.style.display = showGcb ? "" : "none";
-      if (!showGcb && gcbSelect) gcbSelect.value = "";
     }
   }
 
@@ -554,7 +534,7 @@
     var q = "?para_birimi=" + encodeURIComponent(pb.value) +
             "&kur_turu=" + encodeURIComponent(curTip === "SATIS_IHRACAT" ? "alis" : turu.value) +
             "&fatura_tipi=" + encodeURIComponent(curTip) +
-            "&gcb_id=" + encodeURIComponent(gcbSelect ? gcbSelect.value : "") +
+            (linkedGcbId ? "&gcb_id=" + encodeURIComponent(linkedGcbId) : "") +
             "&tarih=" + encodeURIComponent(tarih ? tarih.value : "");
     fetch(url + q, { headers: { "Accept": "application/json" } })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
@@ -573,7 +553,7 @@
   if (ftip && ftip.value === "SATIS_IHRACAT" && pb.value !== "TRY") {
     kur.readOnly = true;
   }
-  [ftip, pb, turu, tarih, gcbSelect].forEach(function (el) {
+  [ftip, pb, turu, tarih].forEach(function (el) {
     if (el) el.addEventListener("change", load);
   });
   if (!kur.value && pb.value !== "TRY") load();

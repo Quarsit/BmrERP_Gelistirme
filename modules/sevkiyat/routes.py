@@ -33,7 +33,6 @@ from core.auth import (
 )
 from core.database import get_db, safe_commit
 from core.eposta import hesap_coz, send_corporate_email
-from core.gcb import list_company_gcb_records
 from core.i18n_docs import get_active_countries, resolve_doc_lang
 from core.inventory import get_order_detail_for_shipment
 from core.models import BELGE_TURLERI, MONEY_QUANT, CariTemaslar
@@ -328,7 +327,6 @@ def sevkiyat_detail(sevkiyat_id: int):
         pod_limanlar=list_active_limanlar(db, bosaltma_only=True),
         gtip_kodlari=list_active_gtip_kodlari(db),
         ulkeler=get_active_countries(db),
-        gcb_kayitlari=list_company_gcb_records(db, detail["sevkiyat"].firma_id),
         **detail,
     )
 

@@ -107,26 +107,19 @@
         <input id="op_bl_no" name="bl_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.bl_no or '' }}" placeholder="MEDU12345678" {% if op_disabled %}disabled{% endif %}>
       </div>
       <div class="fiori-field">
-        <label class="fiori-label" for="op_gcb_id">
-          Kayıtlı GÇB Seç
+        <label class="fiori-label">Bağlı GÇB Kaydı</label>
+        <div class="fiori-input" style="display:flex; align-items:center; justify-content:space-between; gap:0.35rem; background:#f8fafc;">
           {% if sevkiyat.gcb %}
-            &bull; <a href="{{ url_for('gcb.gcb_detail', gcb_id=sevkiyat.gcb.id) }}" style="font-weight:600;">Detay &rarr;</a>
-          {% elif can_write('gcb') %}
-            &bull; <a href="{{ url_for('gcb.gcb_create', sevkiyat_id=sevkiyat.id, gcb_no=sevkiyat.gcb_no or '') }}" style="font-weight:600;">+ Yeni GÇB</a>
+            <a href="{{ url_for('gcb.gcb_detail', gcb_id=sevkiyat.gcb.id) }}" style="font-weight:600;">{{ sevkiyat.gcb.gcb_no }}</a>
+            <span class="fiori-status {{ 'fiori-status--positive' if sevkiyat.gcb.durum == 'KAPANDI' else 'fiori-status--info' }}">{{ sevkiyat.gcb.durum_etiketi }}</span>
+          {% else %}
+            <span class="muted-cell">Henüz GÇB'ye bağlanmadı</span>
           {% endif %}
-        </label>
-        <select id="op_gcb_id" name="gcb_id" class="fiori-select" {% if op_disabled %}disabled{% endif %} onchange="if(this.selectedOptions[0] && this.selectedOptions[0].dataset.gcbNo){ document.getElementById('op_gcb_no').value = this.selectedOptions[0].dataset.gcbNo; }">
-          <option value="">— Serbest GÇB No / Seçilmedi —</option>
-          {% for g in (gcb_kayitlari or []) %}
-            <option value="{{ g.id }}" data-gcb-no="{{ g.gcb_no }}" {% if sevkiyat.gcb_id == g.id %}selected{% endif %}>
-              {{ g.gcb_no }} ({{ g.durum_etiketi }})
-            </option>
-          {% endfor %}
-        </select>
+        </div>
       </div>
       <div class="fiori-field">
         <label class="fiori-label" for="op_gcb_no">Gümrük Beyanname No (GÇB)</label>
-        <input id="op_gcb_no" name="gcb_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.gcb_no or '' }}" placeholder="26350100EX001234" {% if op_disabled %}disabled{% endif %}>
+        <input id="op_gcb_no" name="gcb_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.gcb.gcb_no if sevkiyat.gcb else (sevkiyat.gcb_no or '') }}" placeholder="26350100EX001234" {% if op_disabled %}disabled{% elif sevkiyat.gcb %}readonly style="background:#f8fafc;"{% endif %}>
       </div>
       <div class="fiori-field">
         <label class="fiori-label" for="op_hat_acente">Hat / Armatör / Forwarder</label>
