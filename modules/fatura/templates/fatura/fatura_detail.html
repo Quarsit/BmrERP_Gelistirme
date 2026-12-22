@@ -69,7 +69,9 @@
     <div class="lot-metric">
       <span class="lot-metric-label">Ara Toplam</span>
       <span class="lot-metric-val">{{ fatura.ara_toplam|tr_money(fatura.para_birimi) }}</span>
-      <span class="lot-metric-sub">Kur: {{ fatura.kur|tr_rate }}</span>
+      <span class="lot-metric-sub">
+        Kur: {{ fatura.kur|tr_rate }}{% if fatura.para_birimi != 'TRY' %} ({{ 'TCMB Döviz Alış' if fatura.kur_turu == 'alis' else 'TCMB Döviz Satış' }}){% endif %}
+      </span>
     </div>
     <div class="lot-metric">
       <span class="lot-metric-label">KDV (%{{ fatura.kdv_orani|tr_num(0) }})</span>

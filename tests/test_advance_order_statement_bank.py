@@ -17,6 +17,7 @@ from core.models import (
     CariFirmaBakiyeleri,
     Cariler,
     DenetimKayitlari,
+    DovizKurlari,
     Firmalar,
     KasaBanka,
     Kullanicilar,
@@ -48,6 +49,15 @@ def trade_env(monkeypatch):
     with TestSession() as s:
         seed_default_definitions(s)
         seed_default_company_and_admin(s)
+        s.add(
+            DovizKurlari(
+                tarih=date(2026, 12, 15),
+                usd_alis=Decimal("39.8000"),
+                usd_satis=Decimal("40.0000"),
+                eur_alis=Decimal("43.7800"),
+                eur_satis=Decimal("44.0000"),
+            )
+        )
 
         firma = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
         admin = s.scalar(select(Kullanicilar).where(Kullanicilar.kullanici_adi == "ADMIN"))

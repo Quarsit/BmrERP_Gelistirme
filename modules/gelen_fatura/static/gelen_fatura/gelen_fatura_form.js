@@ -42,6 +42,11 @@
     var kurHintEl = document.getElementById("gf_kur_hint");
     var kurFarkiWrap = document.getElementById("gf_kur_farki_wrap");
     var tcmbUrl = form.getAttribute("data-tcmb-url") || "";
+    var gTarihEl = document.getElementById("gf_gumruk_tarihi");
+    var gKurEl = document.getElementById("gf_gumruk_kuru");
+    var gHintEl = document.getElementById("gf_gumruk_hint");
+    // Faturanın üzerindeki (elle girilmiş / kayıtlı) kur birincil kaynaktır; otomatik TCMB onu ezmez
+    var kurManual = !!(kurEl && kurEl.value && (pbEl ? pbEl.value : "TRY") !== "TRY");
 
     var outMatrah = document.getElementById("preview_matrah");
     var outKdv = document.getElementById("preview_kdv");
@@ -89,6 +94,7 @@
         recalc();
         return;
       }
+      if (kurManual) return;
       var tarih = tarihEl ? tarihEl.value : "";
       var url = tcmbUrl + "?para_birimi=" + encodeURIComponent(pb) + "&tarih=" + encodeURIComponent(tarih);
       fetch(url, { headers: { Accept: "application/json" } })
@@ -104,11 +110,36 @@
                 : "TCMB otomatik";
             }
             recalc();
+          } else {
+            kurEl.value = "";
+            if (kurHintEl) kurHintEl.textContent = "TCMB kuru bulunamadı — faturadaki kuru giriniz";
+            recalc();
           }
         })
         .catch(function () {
-          // Sessiz geç — kullanıcı manuel kur girebilir
+          kurEl.value = "";
+          if (kurHintEl) kurHintEl.textContent = "TCMB kuru alınamadı — faturadaki kuru giriniz";
         });
+    }
+
+    function suggestGumrukRate() {
+      if (!tcmbUrl || !gTarihEl || !gKurEl || !gTarihEl.value || gKurEl.value) return;
+      var pb = (pbEl ? pbEl.value : "TRY").toUpperCase();
+      if (pb === "TRY") return;
+      var url = tcmbUrl + "?para_birimi=" + encodeURIComponent(pb) + "&kur_turu=satis&tarih=" + encodeURIComponent(gTarihEl.value);
+      fetch(url, { headers: { Accept: "application/json" } })
+        .then(function (resp) { return resp.ok ? resp.json() : null; })
+        .then(function (data) {
+          if (data && data.kur) {
+            gKurEl.value = data.kur;
+            if (gHintEl) gHintEl.textContent = "(TCMB Satış " + (data.kur_tarihi || "") + ")";
+          }
+        })
+        .catch(function () {});
+    }
+    if (gTarihEl) gTarihEl.addEventListener("change", suggestGumrukRate);
+    if (kurEl) {
+      kurEl.addEventListener("input", function () { kurManual = kurEl.value.trim() !== ""; });
     }
 
     [matrahEl, kdvEl, tevEl, kurEl].forEach(function (el) {
@@ -120,6 +151,7 @@
 
     if (pbEl) {
       pbEl.addEventListener("change", function () {
+        kurManual = false;
         fetchTcmbRate();
         recalc();
       });

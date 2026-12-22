@@ -41,6 +41,16 @@ PUBLIC_ENDPOINTS: frozenset[str] = frozenset(
     }
 )
 
+# Şifre değiştirme zorunluyken (ilk giriş) erişilebilen tek endpointler
+FORCED_PASSWORD_ENDPOINTS: frozenset[str] = frozenset({"auth.sifre_degistir", "auth.logout"})
+
+
+def is_forced_password_change_enabled(app_config: dict[str, Any]) -> bool:
+    """Zorunlu şifre değiştirme yönlendirmesinin aktif olup olmadığını döndürür (gerçek ortamda her zaman açık)."""
+    if "ENFORCE_PASSWORD_CHANGE" in app_config and app_config["ENFORCE_PASSWORD_CHANGE"] is not None:
+        return bool(app_config["ENFORCE_PASSWORD_CHANGE"])
+    return not bool(app_config.get("TESTING"))
+
 # Giriş yapılmış ama henüz aktif firma seçilmemişken izin verilen endpointler
 COMPANY_SELECTION_ENDPOINTS: frozenset[str] = frozenset(
     {
@@ -465,6 +475,12 @@ def init_app_auth(app: Flask) -> None:
             return redirect(url_for("auth.login"))
 
         g.current_user = user
+        if (
+            getattr(user, "sifre_degistir_zorunlu", False)
+            and is_forced_password_change_enabled(current_app.config)
+            and endpoint not in FORCED_PASSWORD_ENDPOINTS
+        ):
+            return redirect(url_for("auth.sifre_degistir"))
         authorized_firmalar = get_user_authorized_firmalar(db, user)
         g.authorized_firmalar = authorized_firmalar
 

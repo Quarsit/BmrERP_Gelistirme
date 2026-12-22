@@ -9,6 +9,7 @@ from core.auth import (
     get_active_firma_id,
     get_current_user,
     get_user_authorized_firmalar,
+    is_forced_password_change_enabled,
     require_admin,
 )
 from core.database import get_db
@@ -30,7 +31,7 @@ from core.navigation import (
 )
 from core.security import login_attempt_tracker, rotate_csrf_token
 from core.smtp_guvenlik import SmtpKeyMissingError
-from core.utils import flash_error, flash_info, flash_success, generate_next_code
+from core.utils import flash_error, flash_info, flash_success, flash_warning, generate_next_code
 from modules.auth import services
 
 auth_bp = Blueprint(
@@ -94,6 +95,11 @@ def login():
         session["user_id"] = user.id
         session["oturum_surum"] = int(getattr(user, "oturum_surum", 1) or 1)
         rotate_csrf_token()
+        if getattr(user, "sifre_degistir_zorunlu", False) and is_forced_password_change_enabled(
+            current_app.config
+        ):
+            flash_warning("İlk giriş: güvenliğiniz için başlangıç şifrenizi değiştirmeniz zorunludur.")
+            return redirect(url_for("auth.sifre_degistir"))
         # Yetkili firma sayısı 1 olsa bile her girişte zorunlu Firma Seçimi ekranına yönlendir
         return redirect(url_for("auth.firma_sec"))
 
@@ -186,7 +192,7 @@ def sifre_degistir():
         if not errors:
             session["oturum_surum"] = int(getattr(user, "oturum_surum", 1) or 1)
             flash_success("Şifreniz başarıyla güncellendi.")
-            return redirect(url_for("launchpad.index"))
+            return redirect(url_for("auth.firma_sec"))
         for err in errors:
             flash_error(err)
 

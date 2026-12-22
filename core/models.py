@@ -252,6 +252,10 @@ class Kullanicilar(TimestampMixin, Base):
     sistem_yoneticisi: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     aktif: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     oturum_surum: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    # İlk kurulumdaki varsayılan ADMIN şifresi ilk girişte değiştirilmek zorundadır
+    sifre_degistir_zorunlu: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     son_giris: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Kişisel E-Posta (SMTP + IMAP) Ayarları (boşsa firma ortak hesabı kullanılır)
     smtp_sunucu: Mapped[str | None] = mapped_column(String(200), nullable=True)

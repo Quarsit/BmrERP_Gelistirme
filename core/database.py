@@ -125,6 +125,9 @@ def safe_commit(session: Session, duplicate_message: str | None = None) -> tuple
         return False, f"Veritabanı işlemi başarısız oldu: {exc}"
 
 
+DEFAULT_ADMIN_INITIAL_PASSWORD = "123456"
+
+
 def _upgrade_existing_postgres_schema() -> None:
     """Mevcut PostgreSQL tablolarına yeni sütun ve tip genişletmelerini idempotent uygular."""
     if engine.dialect.name != "postgresql":
@@ -341,6 +344,11 @@ def _upgrade_existing_postgres_schema() -> None:
         "ALTER TABLE sevkiyatlar ADD COLUMN IF NOT EXISTS gtip_kodu VARCHAR(32)",
         # Güvenlik sertleştirme: Oturum sürüm takibi (şifre/rol değişikliğinde eski oturumları düşürme)
         "ALTER TABLE kullanicilar ADD COLUMN IF NOT EXISTS oturum_surum INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE kullanicilar ADD COLUMN IF NOT EXISTS sifre_degistir_zorunlu BOOLEAN NOT NULL DEFAULT FALSE",
+        # Kur türü (TCMB Döviz Alış / Satış) ve ithalat gümrük beyanname alanları
+        "ALTER TABLE faturalar ADD COLUMN IF NOT EXISTS kur_turu VARCHAR(10) NOT NULL DEFAULT 'satis'",
+        "ALTER TABLE gelen_faturalar ADD COLUMN IF NOT EXISTS gumruk_beyanname_tarihi DATE",
+        "ALTER TABLE gelen_faturalar ADD COLUMN IF NOT EXISTS gumruk_beyanname_kuru NUMERIC(12, 4)",
         # Paket 2A: Sabit Giderler, Manuel Nakit Plan Kalemleri ve KDV İade Dosyaları (idempotent)
         """CREATE TABLE IF NOT EXISTS sabit_giderler (
             id SERIAL PRIMARY KEY,
@@ -466,8 +474,9 @@ def seed_default_company_and_admin(session: Session | None = None) -> int:
                 birim="ADMIN",
                 sistem_yoneticisi=True,
                 aktif=True,
+                sifre_degistir_zorunlu=True,
             )
-            admin_user.set_password("123456")
+            admin_user.set_password(DEFAULT_ADMIN_INITIAL_PASSWORD)
             db.add(admin_user)
             db.flush()
 
@@ -480,6 +489,11 @@ def seed_default_company_and_admin(session: Session | None = None) -> int:
             db.add(yetki)
             db.flush()
         elif existing_admin is not None:
+            # Eski kurulumlarda hâlâ varsayılan şifreyi kullanan ADMIN için şifre değişimini zorunlu kıl
+            if not existing_admin.sifre_degistir_zorunlu and existing_admin.check_password(
+                DEFAULT_ADMIN_INITIAL_PASSWORD
+            ):
+                existing_admin.sifre_degistir_zorunlu = True
             existing_admin.ad_soyad = "SİSTEM YÖNETİCİSİ"
             existing_admin.eposta = "admin@mermererp.local"
             if not existing_admin.birim:
@@ -759,7 +773,7 @@ def seed_initial_stok_maliyet_kalemleri(session: Session | None = None) -> int:
 
     from sqlalchemy import insert
 
-    from core.tcmb import convert_amount_to_usd, get_usd_conversion_rate
+    from core.tcmb import KurBulunamadiError, convert_amount_to_usd, get_usd_conversion_rate
 
     lot_tbl = Base.metadata.tables.get("stok_lotlari")
     cost_tbl = Base.metadata.tables.get("stok_maliyet_kalemleri")
@@ -792,7 +806,10 @@ def seed_initial_stok_maliyet_kalemleri(session: Session | None = None) -> int:
                 or row.get("fatura_tarihi")
                 or (row["created_at"].date() if row.get("created_at") else _date.today())
             )
-            kur_degeri, _ = get_usd_conversion_rate(db, islem_tarihi, pb)
+            try:
+                kur_degeri, _ = get_usd_conversion_rate(db, islem_tarihi, pb)
+            except KurBulunamadiError:
+                continue
             usd_val = convert_amount_to_usd(tutar, pb, kur_degeri)
 
             belge = row.get("alis_fatura_no") or row.get("fatura_no") or row.get("lot_no")

@@ -22,7 +22,7 @@ from core.security import (
     CSRF_HEADER_NAME,
     CSRF_SESSION_KEY,
     login_attempt_tracker,
-    warn_if_default_secret_key,
+    validate_secret_key,
 )
 from modules.auth.services import (
     change_user_password,
@@ -65,6 +65,7 @@ def sec_app(monkeypatch):
     app = create_app()
     app.config["TESTING"] = True
     app.config["TEST_BYPASS_AUTH"] = False
+    app.config["ENFORCE_PASSWORD_CHANGE"] = False
     yield app, TestSession
     test_engine.dispose()
 
@@ -208,9 +209,22 @@ class TestCookiesAndSecurityHeaders:
         app.config["SECRET_KEY"] = Config.DEFAULT_SECRET_KEY
         app.config["DEBUG"] = False
         app.config["ENV"] = "production"
+        with pytest.raises(RuntimeError, match="FLASK_SECRET_KEY"):
+            validate_secret_key(app)
+
+        app.config["SECRET_KEY"] = ""
+        with pytest.raises(RuntimeError):
+            validate_secret_key(app)
+
+        app.config["ENV"] = "development"
         with caplog.at_level(logging.WARNING):
-            warn_if_default_secret_key(app)
+            app.config["SECRET_KEY"] = Config.DEFAULT_SECRET_KEY
+            validate_secret_key(app)
         assert any("FLASK_SECRET_KEY" in rec.message for rec in caplog.records)
+
+        app.config["ENV"] = "production"
+        app.config["SECRET_KEY"] = "x" * 64
+        validate_secret_key(app)
 
     def test_http_security_headers_and_hsts_on_https(self, sec_app) -> None:
         app, _ = sec_app

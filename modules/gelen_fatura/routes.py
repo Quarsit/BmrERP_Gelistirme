@@ -33,7 +33,7 @@ from core.auth import (
 from core.database import get_db
 from core.models import BELGE_TURLERI, MONEY_QUANT, PARA_BIRIMLERI, CariHareketleri
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
-from core.tcmb import get_tcmb_rate_for_date
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date, normalize_kur_turu
 from core.utils import (
     flash_error,
     flash_success,
@@ -77,6 +77,12 @@ def _form_context(db, *, fatura: GelenFaturalar | None = None, form_data: dict |
             "gider_tipi": fatura.gider_tipi,
             "para_birimi": fatura.para_birimi,
             "kur": format_rate(fatura.kur),
+            "gumruk_beyanname_tarihi": (
+                fatura.gumruk_beyanname_tarihi.isoformat() if fatura.gumruk_beyanname_tarihi else ""
+            ),
+            "gumruk_beyanname_kuru": (
+                format_rate(fatura.gumruk_beyanname_kuru) if fatura.gumruk_beyanname_kuru else ""
+            ),
             "matrah": format_input_decimal(fatura.matrah, 2),
             "kdv_orani": format_input_decimal(fatura.kdv_orani, 2),
             "tevkifat_orani": fatura.tevkifat_orani or "",
@@ -93,6 +99,8 @@ def _form_context(db, *, fatura: GelenFaturalar | None = None, form_data: dict |
             "gider_tipi": "HAMMADDE_BLOK",
             "para_birimi": "TRY",
             "kur": "1,0000",
+            "gumruk_beyanname_tarihi": "",
+            "gumruk_beyanname_kuru": "",
             "matrah": "",
             "kdv_orani": format_input_decimal(default_kdv, 2),
             "tevkifat_orani": "",
@@ -235,7 +243,11 @@ def api_tcmb_kur():
     except ValueError:
         dt = date.today()
 
-    kur, kur_tarihi = get_tcmb_rate_for_date(db, dt, pb)
+    try:
+        turu = normalize_kur_turu(request.args.get("kur_turu"))
+        kur, kur_tarihi = get_tcmb_rate_for_date(db, dt, pb, turu)
+    except (KurBulunamadiError, ValueError) as exc:
+        return jsonify({"hata": str(exc)}), 404
     return jsonify(
         {
             "para_birimi": pb,

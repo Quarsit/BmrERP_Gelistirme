@@ -82,6 +82,14 @@
         <label class="fiori-label" for="gf_kur">Döviz Kuru <span id="gf_kur_hint" class="muted-cell" style="font-weight:400; font-size:11px;">(TCMB / Manuel)</span></label>
         <input id="gf_kur" name="kur" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.kur }}" placeholder="1,0000">
       </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_gumruk_tarihi">Gümrük Beyanname Tarihi <span class="muted-cell" style="font-weight:400; font-size:11px;">(İthalat, opsiyonel)</span></label>
+        <input id="gf_gumruk_tarihi" name="gumruk_beyanname_tarihi" type="date" class="fiori-input" value="{{ form_data.gumruk_beyanname_tarihi }}">
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_gumruk_kuru">Gümrük Beyanname Kuru <span id="gf_gumruk_hint" class="muted-cell" style="font-weight:400; font-size:11px;">(TCMB Satış önerisi)</span></label>
+        <input id="gf_gumruk_kuru" name="gumruk_beyanname_kuru" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.gumruk_beyanname_kuru }}" placeholder="0,0000">
+      </div>
     </div>
   </section>
 

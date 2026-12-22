@@ -36,7 +36,7 @@ from core.reklamasyon import (
     release_target_reklamasyon_mahsuplari,
     sync_target_reklamasyon_mahsuplari,
 )
-from core.tcmb import get_tcmb_rate_for_date
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date
 from core.utils import (
     code_upper,
     format_currency,
@@ -443,9 +443,13 @@ def validate_and_save_siparis(
 
     kur_raw = str(form.get("tcmb_kuru", "")).strip()
     if not kur_raw:
-        tcmb_kuru, _ = get_tcmb_rate_for_date(
-            session, siparis_tarihi or date.today(), para_birimi
-        )
+        try:
+            tcmb_kuru, _ = get_tcmb_rate_for_date(
+                session, siparis_tarihi or date.today(), para_birimi
+            )
+        except KurBulunamadiError as exc:
+            errors.append(str(exc))
+            tcmb_kuru = Decimal("1.0000")
     else:
         try:
             tcmb_kuru = parse_decimal(kur_raw, decimals=4)

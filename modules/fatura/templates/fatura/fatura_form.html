@@ -102,8 +102,15 @@
               <option value="{{ pb }}" {% if form_data.para_birimi == pb %}selected{% endif %}>{{ pb }}</option>
             {% endfor %}
           </select>
-          <input name="kur" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.kur or '1,0000' }}" placeholder="1,0000">
+          <input id="fatura_kur" name="kur" type="text" inputmode="decimal" class="fiori-input fiori-input--num" value="{{ form_data.kur or '' }}" placeholder="Otomatik (TCMB)">
         </div>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="kur_turu">Kur Türü <span id="fatura_kur_hint" class="muted-cell" style="font-weight:400; font-size:11px;"></span></label>
+        <select id="kur_turu" name="kur_turu" class="fiori-select">
+          <option value="alis" {% if form_data.kur_turu == 'alis' %}selected{% endif %}>TCMB Döviz Alış</option>
+          <option value="satis" {% if form_data.kur_turu != 'alis' %}selected{% endif %}>TCMB Döviz Satış</option>
+        </select>
       </div>
     </div>
 
@@ -470,6 +477,33 @@
 {% endblock %}
 
 {% block extra_js %}
+<script>
+(function () {
+  var pb = document.getElementById("para_birimi");
+  var turu = document.getElementById("kur_turu");
+  var kur = document.getElementById("fatura_kur");
+  var tarih = document.getElementById("fatura_tarihi");
+  var hint = document.getElementById("fatura_kur_hint");
+  if (!pb || !turu || !kur) return;
+  var url = {{ url_for('fatura.api_tcmb_kur')|tojson }};
+  function load() {
+    if (pb.value === "TRY") { kur.value = "1,0000"; kur.readOnly = true; if (hint) hint.textContent = ""; return; }
+    kur.readOnly = false;
+    var q = "?para_birimi=" + encodeURIComponent(pb.value) + "&kur_turu=" + encodeURIComponent(turu.value) +
+            "&tarih=" + encodeURIComponent(tarih ? tarih.value : "");
+    fetch(url + q, { headers: { "Accept": "application/json" } })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok) { kur.value = ""; if (hint) hint.textContent = res.d.hata || "Kur bulunamadı"; return; }
+        kur.value = res.d.kur;
+        if (hint) hint.textContent = "TCMB " + res.d.kur_tarihi;
+      })
+      .catch(function () { if (hint) hint.textContent = "Kur alınamadı"; });
+  }
+  [pb, turu, tarih].forEach(function (el) { if (el) el.addEventListener("change", load); });
+  if (!kur.value && pb.value !== "TRY") load();
+})();
+</script>
 <script id="faturaBankalarJson" type="application/json">{{ banka_hesaplari_json|tojson }}</script>
 <script src="{{ url_for('fatura.static', filename='fatura/fatura_stock_picker.js') }}"></script>
 {% endblock %}

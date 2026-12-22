@@ -62,6 +62,15 @@ def db() -> Session:
     SessionTesting = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     session = SessionTesting()
     seed_default_definitions(session)
+    session.add(
+        DovizKurlari(
+            tarih=date.today(),
+            usd_alis=Decimal("39.8000"),
+            usd_satis=Decimal("40.0000"),
+            eur_alis=Decimal("43.7800"),
+            eur_satis=Decimal("44.0000"),
+        )
+    )
     session.commit()
     try:
         yield session

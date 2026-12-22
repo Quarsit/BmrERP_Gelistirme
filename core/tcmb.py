@@ -327,78 +327,186 @@ def start_background_tcmb_sync(
     return True
 
 
+KUR_ARAMA_GUN_SINIRI = 10
+KUR_TURLERI: tuple[str, ...] = ("alis", "satis")
+TCMB_DESTEKLENEN_PARA_BIRIMLERI: frozenset[str] = frozenset(
+    {
+        "USD", "EUR", "GBP", "AUD", "DKK", "CHF", "SEK", "CAD", "KWD", "NOK", "SAR",
+        "JPY", "BGN", "RON", "RUB", "CNY", "PKR", "QAR", "KRW", "AZN", "AED",
+    }
+)
+KUR_BULUNAMADI_MESAJI = "Bu tarih ve para birimi için TCMB kuru bulunamadı"
+
+
+class KurBulunamadiError(ValueError):
+    """Belirtilen tarih ve para birimi için (en fazla 10 gün geriye dönük) TCMB kuru bulunamadı."""
+
+
+class DesteklenmeyenParaBirimiError(KurBulunamadiError):
+    """TCMB kur bülteninde bulunmayan / desteklenmeyen para birimi kodu."""
+
+
+_diger_kur_onbellek: dict[tuple[date, str], tuple[Decimal, Decimal]] = {}
+
+
+def normalize_kur_turu(kur_turu: str | None) -> str:
+    """Kur türünü ``alis`` / ``satis`` olarak doğrular (boşsa ``satis``)."""
+    val = (kur_turu or "satis").strip().lower()
+    val = {"döviz alış": "alis", "döviz satış": "satis", "satış": "satis", "alış": "alis"}.get(val, val)
+    if val not in KUR_TURLERI:
+        raise ValueError("Kur türü 'alis' veya 'satis' olmalıdır.")
+    return val
+
+
+def _kur_arama_baslangici(target_date: date) -> date:
+    return target_date - timedelta(days=KUR_ARAMA_GUN_SINIRI)
+
+
+def _find_kur_row(session: Session, target_date: date) -> DovizKurlari | None:
+    """Hedef gün ve ondan en fazla 10 gün öncesi içindeki en yakın kur kaydını döndürür (ileri tarihli kur yok)."""
+    return session.scalar(
+        select(DovizKurlari)
+        .where(
+            DovizKurlari.tarih <= target_date,
+            DovizKurlari.tarih >= _kur_arama_baslangici(target_date),
+        )
+        .order_by(DovizKurlari.tarih.desc())
+        .limit(1)
+    )
+
+
+def _parse_currency_rates(xml_bytes: bytes, code: str) -> tuple[Decimal, Decimal] | None:
+    root = ET.fromstring(xml_bytes)
+    for currency in root.findall("Currency"):
+        cur_code = (currency.attrib.get("CurrencyCode") or currency.attrib.get("Kod") or "").strip().upper()
+        if cur_code != code:
+            continue
+        unit_raw = (currency.findtext("Unit") or "1").strip()
+        try:
+            unit = Decimal(unit_raw) if unit_raw else Decimal("1")
+        except InvalidOperation:
+            unit = Decimal("1")
+        if unit <= Decimal("0"):
+            unit = Decimal("1")
+        buying = _parse_rate_decimal(currency.findtext("ForexBuying"))
+        selling = _parse_rate_decimal(currency.findtext("ForexSelling"))
+        if buying and selling:
+            if unit != Decimal("1"):
+                buying = (buying / unit).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+                selling = (selling / unit).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+            return buying, selling
+    return None
+
+
+def _fetch_other_currency_rate(
+    target_date: date,
+    code: str,
+    fetcher: Callable[[str], bytes],
+    *,
+    use_cache: bool = True,
+) -> tuple[Decimal, Decimal, date]:
+    """USD/EUR dışı para birimleri için TCMB arşiv XML'inden (max 10 gün geriye) alış/satış kurunu çeker."""
+    for offset in range(KUR_ARAMA_GUN_SINIRI + 1):
+        day = target_date - timedelta(days=offset)
+        if use_cache:
+            cached = _diger_kur_onbellek.get((day, code))
+            if cached is not None:
+                return cached[0], cached[1], day
+        if day.weekday() >= 5 or day < TCMB_START_DATE:
+            continue
+        try:
+            raw = fetcher(build_tcmb_archive_url(day))
+        except TcmbNotFoundError:
+            continue
+        except TcmbFetchError as exc:
+            raise KurBulunamadiError(f"{KUR_BULUNAMADI_MESAJI} (TCMB erişim hatası: {exc})") from exc
+        try:
+            rates = _parse_currency_rates(raw, code)
+        except ET.ParseError:
+            rates = None
+        if rates is not None:
+            if use_cache:
+                _diger_kur_onbellek[(day, code)] = rates
+            return rates[0], rates[1], day
+    raise KurBulunamadiError(f"{KUR_BULUNAMADI_MESAJI} ({code}, {target_date.strftime('%d.%m.%Y')})")
+
+
 def get_tcmb_rate_for_date(
     session: Session,
     target_date: date,
     para_birimi: str,
-) -> tuple[Decimal, date | None]:
-    """Belirtilen tarih (veya önceki en yakın iş günü) için TCMB satış kurunu 4 ondalık Decimal döndürür."""
+    kur_turu: str = "satis",
+    *,
+    fetcher: Callable[[str], bytes] | None = None,
+) -> tuple[Decimal, date]:
+    """Belirtilen tarih (veya en fazla 10 gün önceki en yakın iş günü) için TCMB Döviz Alış/Satış kurunu döndürür.
+
+    - ``kur_turu``: ``"satis"`` (varsayılan, geriye uyumlu) veya ``"alis"``.
+    - Kur bulunamazsa asla ``1.0`` dönmez; ``KurBulunamadiError`` fırlatılır.
+    - Hedef günden sonraki (ileri tarihli) kur asla kullanılmaz.
+    - Desteklenmeyen para birimi ``DesteklenmeyenParaBirimiError`` ile reddedilir.
+    """
     pb = (para_birimi or "TRY").strip().upper()
+    turu = normalize_kur_turu(kur_turu)
     if pb == "TRY":
         return Decimal("1.0000"), target_date
+    if pb not in TCMB_DESTEKLENEN_PARA_BIRIMLERI:
+        raise DesteklenmeyenParaBirimiError(f"Desteklenmeyen para birimi: {pb}")
 
-    kur = session.scalar(
-        select(DovizKurlari)
-        .where(DovizKurlari.tarih <= target_date)
-        .order_by(DovizKurlari.tarih.desc())
-        .limit(1)
+    if pb in ("USD", "EUR"):
+        kur = _find_kur_row(session, target_date)
+        if kur is None:
+            raise KurBulunamadiError(
+                f"{KUR_BULUNAMADI_MESAJI} ({pb}, {target_date.strftime('%d.%m.%Y')})"
+            )
+        raw = getattr(kur, f"{pb.lower()}_{turu}")
+        if raw is None or Decimal(raw) <= Decimal("0"):
+            raise KurBulunamadiError(
+                f"{KUR_BULUNAMADI_MESAJI} ({pb}, {target_date.strftime('%d.%m.%Y')})"
+            )
+        return Decimal(raw).quantize(RATE_QUANT, rounding=ROUND_HALF_UP), kur.tarih
+
+    alis, satis, gun = _fetch_other_currency_rate(
+        target_date,
+        pb,
+        fetcher or fetch_url_bytes,
+        use_cache=(fetcher is None),
     )
-    if kur is None:
-        kur = session.scalar(
-            select(DovizKurlari).order_by(DovizKurlari.tarih.desc()).limit(1)
-        )
-    if kur is None:
-        return Decimal("1.0000"), None
-
-    if pb == "USD":
-        raw = kur.usd_satis
-    elif pb == "EUR":
-        raw = kur.eur_satis
-    else:
-        return Decimal("1.0000"), kur.tarih
-
-    return Decimal(raw).quantize(RATE_QUANT, rounding=ROUND_HALF_UP), kur.tarih
+    return (alis if turu == "alis" else satis), gun
 
 
 def get_usd_conversion_rate(
     session: Session,
     target_date: date,
     para_birimi: str,
-) -> tuple[Decimal, date | None]:
+) -> tuple[Decimal, date]:
     """Baz döviz USD'ye çevrim için TCMB kurunu 4 ondalık Decimal olarak döndürür.
 
     - USD: ``1.0000``
     - EUR: EUR/USD çapraz kuru (``eur_satis / usd_satis``, ör. ``1.1000`` -> 1 EUR = 1.10 USD)
     - TRY: USD/TRY satış kuru (``usd_satis``, ör. ``38.5000`` -> 1 USD = 38.50 TRY)
+
+    Kur bulunamazsa (en fazla 10 gün geriye) ``KurBulunamadiError`` fırlatılır; sessiz ``1.0`` yoktur.
     """
     pb = (para_birimi or "USD").strip().upper()
     if pb == "USD":
         return Decimal("1.0000"), target_date
+    if pb not in ("EUR", "TRY"):
+        raise DesteklenmeyenParaBirimiError(f"Desteklenmeyen para birimi: {pb}")
 
-    kur = session.scalar(
-        select(DovizKurlari)
-        .where(DovizKurlari.tarih <= target_date)
-        .order_by(DovizKurlari.tarih.desc())
-        .limit(1)
-    )
+    kur = _find_kur_row(session, target_date)
     if kur is None:
-        kur = session.scalar(
-            select(DovizKurlari).order_by(DovizKurlari.tarih.desc()).limit(1)
-        )
-    if kur is None:
-        return Decimal("1.0000"), None
+        raise KurBulunamadiError(f"{KUR_BULUNAMADI_MESAJI} ({pb}, {target_date.strftime('%d.%m.%Y')})")
 
     usd_satis = Decimal(kur.usd_satis)
     eur_satis = Decimal(kur.eur_satis)
     if usd_satis <= Decimal("0"):
-        return Decimal("1.0000"), kur.tarih
+        raise KurBulunamadiError(f"{KUR_BULUNAMADI_MESAJI} ({pb}, {target_date.strftime('%d.%m.%Y')})")
 
     if pb == "EUR":
         cross = (eur_satis / usd_satis).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
         return cross, kur.tarih
-    if pb == "TRY":
-        return usd_satis.quantize(RATE_QUANT, rounding=ROUND_HALF_UP), kur.tarih
-    return Decimal("1.0000"), kur.tarih
+    return usd_satis.quantize(RATE_QUANT, rounding=ROUND_HALF_UP), kur.tarih
 
 
 def convert_amount_to_usd(

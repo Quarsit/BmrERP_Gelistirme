@@ -74,6 +74,8 @@ class Faturalar(TimestampMixin, Base):
         nullable=False,
         default=Decimal("1.0000"),
     )
+    # Kur kaydı donduruldu: hangi TCMB kur türüyle (alis / satis) alındığı
+    kur_turu: Mapped[str] = mapped_column(String(10), nullable=False, default="satis", server_default="satis")
 
     ara_toplam: Mapped[Decimal] = mapped_column(
         Numeric(14, 2),

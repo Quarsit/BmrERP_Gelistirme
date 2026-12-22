@@ -19,6 +19,15 @@ def _parse_bool_env(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+PRODUCTION_ENV_VALUES: frozenset[str] = frozenset({"uretim", "üretim", "production", "prod"})
+
+
+def is_production_env(env_value: str | None = None) -> bool:
+    """`ORTAM=uretim` veya `FLASK_ENV=production` (ya da verilen ENV değeri) üretim ortamı sayılır."""
+    candidates = [env_value, os.getenv("ORTAM"), os.getenv("FLASK_ENV"), os.getenv("ENV")]
+    return any((c or "").strip().lower() in PRODUCTION_ENV_VALUES for c in candidates)
+
+
 class Config:
     """Flask ve SQLAlchemy uygulama yapılandırması."""
 
@@ -34,7 +43,7 @@ class Config:
     )
 
     DEBUG: bool = _parse_bool_env("FLASK_DEBUG", False)
-    ENV: str = (os.getenv("FLASK_ENV") or os.getenv("ENV") or ("development" if DEBUG else "development")).strip().lower()
+    ENV: str = (os.getenv("ORTAM") or os.getenv("FLASK_ENV") or os.getenv("ENV") or "development").strip().lower()
     HOST: str = os.getenv("FLASK_HOST", "127.0.0.1")
     PORT: int = int(os.getenv("FLASK_PORT", "5000"))
 
@@ -43,7 +52,7 @@ class Config:
     SESSION_COOKIE_SAMESITE: str = "Lax"
     SESSION_COOKIE_SECURE: bool = _parse_bool_env(
         "SESSION_COOKIE_SECURE",
-        default=(not DEBUG and ENV == "production"),
+        default=(not DEBUG and ENV in PRODUCTION_ENV_VALUES),
     )
     PERMANENT_SESSION_LIFETIME: timedelta = timedelta(hours=12)
     MAX_CONTENT_LENGTH: int = 20 * 1024 * 1024  # 20 MB

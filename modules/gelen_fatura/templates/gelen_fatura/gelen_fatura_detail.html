@@ -115,6 +115,17 @@
         {% endif %}
       </div>
     </div>
+    {% if fatura.gumruk_beyanname_tarihi or fatura.gumruk_beyanname_kuru %}
+      <div class="fiori-field">
+        <span class="fiori-label">Gümrük Beyannamesi (İthalat)</span>
+        <div class="primary-cell">
+          {% if fatura.gumruk_beyanname_tarihi %}Tarih: {{ fatura.gumruk_beyanname_tarihi|tr_date }}{% else %}Tarih belirtilmedi{% endif %}
+        </div>
+        {% if fatura.gumruk_beyanname_kuru %}
+          <div class="cell-sub">Beyanname Kuru: {{ fatura.gumruk_beyanname_kuru|tr_rate }}</div>
+        {% endif %}
+      </div>
+    {% endif %}
     {% if fatura.aciklama %}
       <div class="fiori-field fiori-field--full">
         <span class="fiori-label">Açıklama</span>

@@ -27,7 +27,8 @@ Doğal taş (mermer, traverten, blok/plaka/ebatlı) işletmeleri için **SAP Fio
    `.env` dosyasında en azından şu alanları kendi ortamınıza göre doldurun:
    - `DATABASE_URL` (PostgreSQL kullanıcı adı, şifre ve veritabanı adı)
    - `FLASK_SECRET_KEY` (güçlü rastgele anahtar)
-   - `ERP_SMTP_KEY` (Fernet anahtarı; boş bırakılırsa ilk SMTP kaydında otomatik üretilir)
+   - `ERP_SMTP_KEY` (Fernet anahtarı; **otomatik üretilmez** — tanımlı değilse SMTP parolası kaydedilemez/çözülemez ve işlem hata ile durur. Üretmek için: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`)
+   - Üretimde `ORTAM=uretim` (veya `FLASK_ENV=production`) iken `FLASK_SECRET_KEY` boş/varsayılan ise uygulama **hata verip açılmaz**.
 3. **Kurulum scriptini çalıştırın** (`.venv` oluşturur, paketleri kurar ve veritabanı tablolarını hazırlar):
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\kur.ps1
@@ -76,7 +77,7 @@ Doğal taş (mermer, traverten, blok/plaka/ebatlı) işletmeleri için **SAP Fio
 
 1. Sıfırdan kurulumda sistemde hiç kullanıcı yoksa otomatik olarak **`ADMIN`** hesabı oluşturulur:
    - **Kullanıcı Adı:** `ADMIN`
-   - **Başlangıç Şifresi:** `123456` *(İlk girişten hemen sonra mutlaka değiştirin.)*
+   - Başlangıç şifresini sistem yöneticisinden alın; ilk girişte **şifre değiştirme zorunludur** (otomatik olarak şifre değiştirme ekranına yönlendirilirsiniz).
 2. Mevcut bir kurulumdan alınan yedeği geri yüklemek için:
    - `ADMIN` hesabı ile giriş yapın.
    - Launchpad üzerinden **Yedekleme & Kurtarma** modülünü açın.

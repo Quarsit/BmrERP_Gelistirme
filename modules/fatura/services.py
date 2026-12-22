@@ -44,7 +44,7 @@ from core.reklamasyon import (
     release_target_reklamasyon_mahsuplari,
     sync_target_reklamasyon_mahsuplari,
 )
-from core.tcmb import get_usd_conversion_rate
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date, normalize_kur_turu
 from core.utils import code_upper, code_upper_opt, is_checked, parse_decimal, tr_upper, tr_upper_opt
 from modules.fatura.models import (
     FATURA_DURUM_KODLARI,
@@ -54,6 +54,46 @@ from modules.fatura.models import (
 )
 
 QTY_QUANT = Decimal("0.001")
+
+
+def _resolve_fatura_kur(
+    session: Session,
+    form: dict[str, Any],
+    para_birimi: str,
+    fatura_tarihi: date,
+    errors: list[str],
+) -> tuple[Decimal, str]:
+    """Fatura kurunu ve kur türünü (``alis`` / ``satis``) belirler.
+
+    Kur formda girilmişse o değer (manuel/otomatik gelen) dondurulur; boşsa seçilen kur türüne göre
+    fatura tarihinin TCMB kuru çekilir. TCMB kuru yoksa hata eklenir (sessiz ``1.0`` yazılmaz).
+    """
+    try:
+        kur_turu = normalize_kur_turu(str(form.get("kur_turu") or "satis"))
+    except ValueError as exc:
+        errors.append(str(exc))
+        kur_turu = "satis"
+
+    raw_kur = str(form.get("kur") or "").strip()
+    if para_birimi == "TRY":
+        return Decimal("1.0000"), kur_turu
+    if raw_kur:
+        try:
+            kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
+        except ValueError as exc:
+            errors.append(f"Döviz Kuru: {exc}")
+            return Decimal("1.0000"), kur_turu
+        if kur <= Decimal("0.0000"):
+            errors.append("Döviz kuru sıfırdan büyük olmalıdır.")
+        return kur, kur_turu
+    if para_birimi not in PARA_BIRIMLERI:
+        return Decimal("1.0000"), kur_turu
+    try:
+        kur, _ = get_tcmb_rate_for_date(session, fatura_tarihi, para_birimi, kur_turu)
+    except KurBulunamadiError as exc:
+        errors.append(str(exc))
+        return Decimal("1.0000"), kur_turu
+    return kur, kur_turu
 
 
 def generate_next_fatura_no(
@@ -294,17 +334,7 @@ def create_sales_invoice(
     if para_birimi not in PARA_BIRIMLERI:
         errors.append("Geçerli bir para birimi seçiniz (USD, EUR, TRY).")
 
-    kur = Decimal("1.0000")
-    raw_kur = str(form.get("kur") or "").strip()
-    if raw_kur:
-        try:
-            kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
-            if kur <= Decimal("0.0000"):
-                errors.append("Döviz kuru sıfırdan büyük olmalıdır.")
-        except ValueError as exc:
-            errors.append(f"Döviz Kuru: {exc}")
-    elif para_birimi != "TRY":
-        kur, _ = get_usd_conversion_rate(session, fatura_tarihi, "TRY")
+    kur, kur_turu = _resolve_fatura_kur(session, form, para_birimi, fatura_tarihi, errors)
 
     # İhracat faturalarında KDV otomatik %0
     if fatura_tipi == "SATIS_IHRACAT":
@@ -426,6 +456,7 @@ def create_sales_invoice(
         vade_tarihi=vade_tarihi,
         para_birimi=para_birimi,
         kur=kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP),
+        kur_turu=kur_turu,
         ara_toplam=ara_toplam,
         kdv_orani=kdv_orani.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
         kdv_tutari=kdv_tutari,
@@ -546,17 +577,7 @@ def update_sales_invoice(
     if para_birimi not in PARA_BIRIMLERI:
         errors.append("Geçerli bir para birimi seçiniz (USD, EUR, TRY).")
 
-    kur = Decimal("1.0000")
-    raw_kur = str(form.get("kur") or "").strip()
-    if raw_kur:
-        try:
-            kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
-            if kur <= Decimal("0.0000"):
-                errors.append("Döviz kuru sıfırdan büyük olmalıdır.")
-        except ValueError as exc:
-            errors.append(f"Döviz Kuru: {exc}")
-    elif para_birimi != "TRY":
-        kur, _ = get_usd_conversion_rate(session, fatura_tarihi, "TRY")
+    kur, kur_turu = _resolve_fatura_kur(session, form, para_birimi, fatura_tarihi, errors)
 
     if fatura_tipi == "SATIS_IHRACAT":
         kdv_orani = Decimal("0.00")
@@ -662,6 +683,7 @@ def update_sales_invoice(
     fatura.vade_tarihi = vade_tarihi
     fatura.para_birimi = para_birimi
     fatura.kur = kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+    fatura.kur_turu = kur_turu
     fatura.ara_toplam = ara_toplam
     fatura.kdv_orani = kdv_orani.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
     fatura.kdv_tutari = kdv_tutari
@@ -757,7 +779,12 @@ def create_draft_invoice_from_shipment(
         else Decimal(svk.get("siparis_kdv_orani") or Decimal("20.00"))
     )
     para_birimi = str(svk.get("siparis_para_birimi") or "USD").upper()
-    kur = Decimal(svk.get("siparis_tcmb_kuru") or Decimal("1.0000"))
+    raw_sip_kur = svk.get("siparis_tcmb_kuru")
+    kur_str = (
+        str(Decimal(raw_sip_kur))
+        if raw_sip_kur is not None and Decimal(raw_sip_kur) > Decimal("0")
+        else ""
+    )
 
     lines: list[dict[str, Any]] = []
     for it in svk.get("kalemler", []):
@@ -786,7 +813,7 @@ def create_draft_invoice_from_shipment(
             "sevkiyat_id": str(svk["id"]),
             "fatura_tarihi": date.today().isoformat(),
             "para_birimi": para_birimi,
-            "kur": str(kur),
+            "kur": kur_str,
             "kdv_orani": str(kdv_orani),
             "aciklama": note,
         },
@@ -1090,7 +1117,11 @@ def build_prefill_from_source(
                     "siparis_id": str(svk["siparis_id"]) if svk.get("siparis_id") else "",
                     "sevkiyat_id": str(svk["id"]),
                     "para_birimi": str(svk.get("siparis_para_birimi") or "USD").upper(),
-                    "kur": str(svk.get("siparis_tcmb_kuru") or "1.0000").replace(".", ","),
+                    "kur": (
+                        str(svk["siparis_tcmb_kuru"]).replace(".", ",")
+                        if svk.get("siparis_tcmb_kuru")
+                        else ""
+                    ),
                     "kdv_orani": kdv,
                     "aciklama": f"SEVKİYAT: {svk['sevkiyat_no']}",
                 },
@@ -1124,7 +1155,11 @@ def build_prefill_from_source(
                     "siparis_id": str(ord_d["id"]),
                     "sevkiyat_id": "",
                     "para_birimi": str(ord_d.get("para_birimi") or "USD").upper(),
-                    "kur": str(ord_d.get("tcmb_kuru") or "1.0000").replace(".", ","),
+                    "kur": (
+                        str(ord_d["tcmb_kuru"]).replace(".", ",")
+                        if ord_d.get("tcmb_kuru")
+                        else ""
+                    ),
                     "kdv_orani": kdv,
                     "aciklama": f"SİPARİŞ: {ord_d['siparis_no']}",
                 },

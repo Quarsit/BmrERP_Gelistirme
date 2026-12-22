@@ -30,7 +30,7 @@ from core.reklamasyon import (
     list_mahsuplar_for_target,
 )
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
-from core.tcmb import get_tcmb_rate_for_date
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date, normalize_kur_turu
 from core.utils import (
     flash_error,
     flash_success,
@@ -172,7 +172,11 @@ def _build_form_context(
             }
         else:
             today = date.today()
-            default_kur, _ = get_tcmb_rate_for_date(db, today, "USD")
+            try:
+                default_kur_val, _ = get_tcmb_rate_for_date(db, today, "USD")
+                default_kur_str = format_rate(default_kur_val)
+            except KurBulunamadiError:
+                default_kur_str = ""
             next_no = generate_next_siparis_no(
                 db, firma_id=firma_id, belge_tipi="PROFORMA", belge_tarihi=today
             )
@@ -185,7 +189,7 @@ def _build_form_context(
                 "tahmini_sevk_tarihi": "",
                 "gecerlilik_tarihi": "",
                 "para_birimi": "USD",
-                "tcmb_kuru": format_rate(default_kur),
+                "tcmb_kuru": default_kur_str,
                 "teslim_sekli": "FOB",
                 "odeme_sekli": "CAD - VESAİK MUKABİLİ",
                 "yukleme_limani": "",
@@ -915,10 +919,15 @@ def api_tcmb_kur():
     except ValueError:
         target = date.today()
 
-    rate, rate_date = get_tcmb_rate_for_date(db, target, pb)
+    try:
+        turu = normalize_kur_turu(request.args.get("kur_turu"))
+        rate, rate_date = get_tcmb_rate_for_date(db, target, pb, turu)
+    except (KurBulunamadiError, ValueError) as exc:
+        return jsonify({"hata": str(exc)}), 404
     return jsonify(
         {
             "para_birimi": pb,
+            "kur_turu": turu,
             "kur": format_rate(rate),
             "kur_raw": str(rate),
             "kur_tarihi": format_tr_date(rate_date) if rate_date else "",

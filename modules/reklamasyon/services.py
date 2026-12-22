@@ -38,7 +38,7 @@ from core.models import (
     ReklamasyonMahsuplari,
     SatisIadeleri,
 )
-from core.tcmb import get_tcmb_rate_for_date
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date
 from core.utils import code_upper, is_checked, parse_decimal, tr_upper, tr_upper_opt
 
 QTY_QUANT = Decimal("0.001")
@@ -295,7 +295,10 @@ def create_reklamasyon(
         except ValueError:
             kur = Decimal("1.0000")
     elif para_birimi != "TRY":
-        kur, _ = get_tcmb_rate_for_date(session, tarih, para_birimi)
+        try:
+            kur, _ = get_tcmb_rate_for_date(session, tarih, para_birimi)
+        except KurBulunamadiError as exc:
+            return None, [str(exc)]
 
     reklamasyon_no = (
         str(form.get("reklamasyon_no") or "").strip().upper()[:40]
@@ -632,7 +635,10 @@ def create_satis_iadesi(
 
     kur = Decimal("1.0000")
     if para_birimi != "TRY":
-        kur, _ = get_tcmb_rate_for_date(session, iade_tarihi, para_birimi)
+        try:
+            kur, _ = get_tcmb_rate_for_date(session, iade_tarihi, para_birimi)
+        except KurBulunamadiError as exc:
+            return None, [str(exc)]
 
     iade_no = _generate_yearly_code(session, SatisIadeleri, "iade_no", "IADE", iade_tarihi)
 
@@ -1022,7 +1028,10 @@ def settle_konsinye_sale(
 
     kur = Decimal("1.0000")
     if kns.para_birimi != "TRY":
-        kur, _ = get_tcmb_rate_for_date(session, mutabakat_tarihi, kns.para_birimi)
+        try:
+            kur, _ = get_tcmb_rate_for_date(session, mutabakat_tarihi, kns.para_birimi)
+        except KurBulunamadiError as exc:
+            return None, [str(exc)]
 
     created_ch_id: int | None = None
     # Kaynak fatura yoksa satılan tutarı kesin cari borç (alacak) olarak işle

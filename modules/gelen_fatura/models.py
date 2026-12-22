@@ -93,6 +93,9 @@ class GelenFaturalar(TimestampMixin, Base):
         nullable=False,
         default=Decimal("1.0000"),
     )
+    # İthalat faturaları için opsiyonel gümrük beyanname bilgileri
+    gumruk_beyanname_tarihi: Mapped[date | None] = mapped_column(Date, nullable=True)
+    gumruk_beyanname_kuru: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
 
     matrah: Mapped[Decimal] = mapped_column(
         Numeric(14, 2),

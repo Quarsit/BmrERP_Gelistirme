@@ -83,6 +83,11 @@ def change_user_password(
     errors: list[str] = []
     if not user.check_password(current_password):
         errors.append("Mevcut şifreniz hatalı.")
+    if getattr(user, "sifre_degistir_zorunlu", False):
+        if new_password == current_password:
+            errors.append("Yeni şifre mevcut (başlangıç) şifreyle aynı olamaz.")
+        if len(new_password or "") < 8:
+            errors.append("İlk giriş şifre değişiminde yeni şifre en az 8 karakter olmalıdır.")
     if len(new_password or "") < 4:
         errors.append("Yeni şifre en az 4 karakter olmalıdır.")
     if new_password != confirm_password:
@@ -91,6 +96,7 @@ def change_user_password(
         return errors
 
     user.set_password(new_password)
+    user.sifre_degistir_zorunlu = False
     user.oturum_surum = int(getattr(user, "oturum_surum", 1) or 1) + 1
     ok, err = safe_commit(session)
     if not ok:

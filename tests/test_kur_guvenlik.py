@@ -1,0 +1,371 @@
+"""Acil Kur & Güvenlik Paketi testleri: TCMB kur arama kuralları, kur türü (alış/satış), üretim güvenliği."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import core.database as core_db
+from core.database import Base, seed_default_company_and_admin, seed_default_definitions
+from core.models import Cariler, DovizKurlari, Firmalar, Kullanicilar
+from core.tcmb import (
+    DesteklenmeyenParaBirimiError,
+    KurBulunamadiError,
+    get_tcmb_rate_for_date,
+    get_usd_conversion_rate,
+    normalize_kur_turu,
+)
+from modules.auth.services import change_user_password
+from modules.fatura.models import Faturalar
+from modules.fatura.services import create_sales_invoice, update_sales_invoice
+from modules.gelen_fatura.models import GelenFaturalar  # noqa: F401  (tablo kaydı)
+from modules.gelen_fatura.services import create_gelen_fatura
+
+GBP_XML = (
+    b'<Tarih_Date Tarih="15.12.2026">'
+    b'<Currency CurrencyCode="GBP"><Unit>1</Unit>'
+    b"<ForexBuying>50,1000</ForexBuying><ForexSelling>50,2500</ForexSelling></Currency>"
+    b'<Currency CurrencyCode="JPY"><Unit>100</Unit>'
+    b"<ForexBuying>26,0000</ForexBuying><ForexSelling>26,5000</ForexSelling></Currency>"
+    b"</Tarih_Date>"
+)
+
+
+@pytest.fixture()
+def kur_env(monkeypatch):
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    monkeypatch.setattr(core_db, "engine", engine)
+    monkeypatch.setattr(core_db, "SessionLocal", Session)
+    with Session() as s:
+        seed_default_definitions(s)
+        seed_default_company_and_admin(s)
+        s.add(
+            DovizKurlari(
+                tarih=date(2026, 12, 14),
+                usd_alis=Decimal("39.8000"),
+                usd_satis=Decimal("40.0000"),
+                eur_alis=Decimal("43.7800"),
+                eur_satis=Decimal("44.0000"),
+            )
+        )
+        s.add(
+            Cariler(
+                cari_kodu="MUS-KUR-01",
+                unvan="KUR TEST MUSTERI",
+                cari_tipi="MÜŞTERİ",
+                ulke="ABD",
+                para_birimi="USD",
+                aktif=True,
+            )
+        )
+        s.commit()
+    yield Session
+
+
+# ---------------- TCMB kur arama kuralları ----------------
+
+
+def test_rate_found_alis_and_satis(kur_env):
+    with kur_env() as s:
+        assert get_tcmb_rate_for_date(s, date(2026, 12, 14), "USD") == (Decimal("40.0000"), date(2026, 12, 14))
+        assert get_tcmb_rate_for_date(s, date(2026, 12, 14), "USD", "alis")[0] == Decimal("39.8000")
+        assert get_tcmb_rate_for_date(s, date(2026, 12, 14), "EUR", "satis")[0] == Decimal("44.0000")
+        assert get_tcmb_rate_for_date(s, date(2026, 12, 14), "EUR", "alis")[0] == Decimal("43.7800")
+        assert get_tcmb_rate_for_date(s, date(2026, 12, 14), "TRY") == (Decimal("1.0000"), date(2026, 12, 14))
+
+
+def test_lookback_up_to_10_days_and_not_more(kur_env):
+    with kur_env() as s:
+        rate, day = get_tcmb_rate_for_date(s, date(2026, 12, 24), "USD")  # tam 10 gün sonra
+        assert rate == Decimal("40.0000") and day == date(2026, 12, 14)
+        with pytest.raises(KurBulunamadiError, match="TCMB kuru bulunamadı"):
+            get_tcmb_rate_for_date(s, date(2026, 12, 25), "USD")  # 11 gün
+
+
+def test_no_forward_dated_rate_and_no_silent_one(kur_env):
+    with kur_env() as s:
+        # Hedef günden önce kur yok: ileri tarihli (14.12.2026) kur alınmamalı, 1.0 dönmemeli
+        with pytest.raises(KurBulunamadiError):
+            get_tcmb_rate_for_date(s, date(2026, 12, 10), "USD")
+        with pytest.raises(KurBulunamadiError):
+            get_usd_conversion_rate(s, date(2026, 12, 10), "TRY")
+        with pytest.raises(KurBulunamadiError):
+            get_usd_conversion_rate(s, date(2027, 6, 1), "EUR")
+
+
+def test_unsupported_currency_and_kur_turu_rejected(kur_env):
+    with kur_env() as s:
+        with pytest.raises(DesteklenmeyenParaBirimiError):
+            get_tcmb_rate_for_date(s, date(2026, 12, 14), "XYZ")
+        with pytest.raises(ValueError):
+            get_tcmb_rate_for_date(s, date(2026, 12, 14), "USD", "orta")
+    assert normalize_kur_turu(None) == "satis"
+
+
+def test_gbp_supported_via_xml_and_not_found_raises(kur_env):
+    calls: list[str] = []
+
+    def fetcher(url: str) -> bytes:
+        calls.append(url)
+        return GBP_XML
+
+    with kur_env() as s:
+        # 15.12.2026 Salı
+        assert get_tcmb_rate_for_date(s, date(2026, 12, 15), "GBP", "satis", fetcher=fetcher)[0] == Decimal("50.2500")
+        assert get_tcmb_rate_for_date(s, date(2026, 12, 15), "GBP", "alis", fetcher=fetcher)[0] == Decimal("50.1000")
+        # 100 JPY -> 1 JPY birim dönüşümü
+        assert get_tcmb_rate_for_date(s, date(2026, 12, 15), "JPY", "satis", fetcher=fetcher)[0] == Decimal("0.2650")
+
+        from core.tcmb import TcmbNotFoundError
+
+        def not_found(url: str) -> bytes:
+            raise TcmbNotFoundError(url)
+
+        with pytest.raises(KurBulunamadiError):
+            get_tcmb_rate_for_date(s, date(2026, 6, 10), "GBP", fetcher=not_found)
+
+
+# ---------------- Satış faturası kur türü ----------------
+
+
+def _form(cari_id: int, **extra) -> dict:
+    base = {
+        "fatura_tipi": "SATIS_IHRACAT",
+        "cari_id": str(cari_id),
+        "fatura_tarihi": "2026-12-14",
+        "para_birimi": "USD",
+    }
+    base.update(extra)
+    return base
+
+
+LINES = [{"aciklama": "TRAVERTEN PLAKA", "miktar": "10", "birim": "M2", "birim_fiyat": "20"}]
+
+
+def test_sales_invoice_freezes_selected_kur_turu(kur_env):
+    with kur_env() as s:
+        firma = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
+        cari = s.scalar(select(Cariler).where(Cariler.cari_kodu == "MUS-KUR-01"))
+        satis, errs = create_sales_invoice(
+            s, _form(cari.id, kur_turu="satis", fatura_no="KT-SATIS"), lines=LINES, firma_id=firma.id
+        )
+        assert not errs and satis is not None
+        assert satis.kur == Decimal("40.0000") and satis.kur_turu == "satis"
+
+        alis, errs = create_sales_invoice(
+            s, _form(cari.id, kur_turu="alis", fatura_no="KT-ALIS"), lines=LINES, firma_id=firma.id
+        )
+        assert not errs and alis is not None
+        assert alis.kur == Decimal("39.8000") and alis.kur_turu == "alis"
+
+        # Güncel kurlar değişse bile eski fatura donmuş kalır
+        row = s.scalar(select(DovizKurlari))
+        row.usd_alis = Decimal("45.0000")
+        s.commit()
+        s.refresh(alis)
+        assert alis.kur == Decimal("39.8000")
+
+        # Düzenlemede kur boşsa seçilen türe göre yeniden getirilir
+        ok_fatura, errs = update_sales_invoice(
+            s, alis, _form(cari.id, kur_turu="satis", fatura_no="KT-ALIS", kur=""), lines=LINES
+        )
+        assert not errs
+        assert ok_fatura.kur_turu == "satis" and ok_fatura.kur == Decimal("40.0000")
+
+
+def test_sales_invoice_stops_when_no_tcmb_rate(kur_env):
+    with kur_env() as s:
+        firma = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
+        cari = s.scalar(select(Cariler).where(Cariler.cari_kodu == "MUS-KUR-01"))
+        fatura, errs = create_sales_invoice(
+            s, _form(cari.id, fatura_tarihi="2026-06-01", fatura_no="KT-YOK"), lines=LINES, firma_id=firma.id
+        )
+        assert fatura is None
+        assert any("TCMB kuru bulunamadı" in e for e in errs)
+        assert s.scalar(select(Faturalar).where(Faturalar.fatura_no == "KT-YOK")) is None
+
+
+# ---------------- Gelen fatura ----------------
+
+
+def _gelen_form(cari_id: int, **extra) -> dict:
+    base = {
+        "cari_id": str(cari_id),
+        "fatura_no": "GF-KUR-1",
+        "fatura_tarihi": "2026-12-14",
+        "gider_tipi": "HAMMADDE_BLOK",
+        "para_birimi": "USD",
+        "matrah": "100,00",
+        "kdv_orani": "0,00",
+    }
+    base.update(extra)
+    return base
+
+
+def test_gelen_fatura_invoice_kur_is_primary_and_empty_uses_tcmb_or_stops(kur_env):
+    with kur_env() as s:
+        firma = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
+        cari = s.scalar(select(Cariler).where(Cariler.cari_kodu == "MUS-KUR-01"))
+
+        manuel, errs = create_gelen_fatura(
+            s,
+            _gelen_form(cari.id, kur="41,2500", gumruk_beyanname_tarihi="2026-12-14", gumruk_beyanname_kuru="40,0000"),
+            firma_id=firma.id,
+        )
+        assert not errs and manuel is not None
+        assert manuel.kur == Decimal("41.2500")
+        assert manuel.gumruk_beyanname_tarihi == date(2026, 12, 14)
+        assert manuel.gumruk_beyanname_kuru == Decimal("40.0000")
+
+        otomatik, errs = create_gelen_fatura(s, _gelen_form(cari.id, fatura_no="GF-KUR-2", kur=""), firma_id=firma.id)
+        assert not errs and otomatik is not None and otomatik.kur == Decimal("40.0000")
+
+        yok, errs = create_gelen_fatura(
+            s,
+            _gelen_form(cari.id, fatura_no="GF-KUR-3", kur="", fatura_tarihi="2026-06-01"),
+            firma_id=firma.id,
+        )
+        assert yok is None and any("TCMB kuru bulunamadı" in e for e in errs)
+
+
+# ---------------- Üretim güvenliği / ilk giriş ----------------
+
+
+def test_default_admin_must_change_password(kur_env):
+    with kur_env() as s:
+        admin = s.scalar(select(Kullanicilar).where(Kullanicilar.kullanici_adi == "ADMIN"))
+        assert admin.sifre_degistir_zorunlu is True
+        errs = change_user_password(
+            s, admin, current_password="123456", new_password="123456", confirm_password="123456"
+        )
+        assert errs
+        errs = change_user_password(
+            s, admin, current_password="123456", new_password="GucluSifre!2026", confirm_password="GucluSifre!2026"
+        )
+        assert not errs
+        s.refresh(admin)
+        assert admin.sifre_degistir_zorunlu is False
+
+
+def test_forced_password_change_redirect(kur_env):
+    from app import create_app
+
+    app = create_app()
+    app.config["TESTING"] = True
+    app.config["TEST_BYPASS_AUTH"] = False
+    app.config["ENFORCE_PASSWORD_CHANGE"] = True
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        with kur_env() as s:
+            admin = s.scalar(select(Kullanicilar).where(Kullanicilar.kullanici_adi == "ADMIN"))
+            sess["user_id"] = admin.id
+            sess["oturum_surum"] = admin.oturum_surum
+    resp = client.get("/fatura/")
+    assert resp.status_code == 302 and "/sifre-degistir" in resp.headers["Location"]
+    assert client.get("/auth/sifre-degistir").status_code == 200
+
+    # Yeni güçlü şifre belirlenince zorunluluk kalkar ve firma seçimine yönlendirir
+    upd = client.post(
+        "/auth/sifre-degistir",
+        data={
+            "mevcut_sifre": "123456",
+            "yeni_sifre": "GucluSifre!2026",
+            "yeni_sifre_tekrar": "GucluSifre!2026",
+        },
+        follow_redirects=False,
+    )
+    assert upd.status_code == 302 and "/auth/firma-sec" in upd.headers["Location"]
+
+
+def test_production_env_aborts_startup_when_secret_key_missing_or_default(kur_env, monkeypatch):
+    from app import create_app
+    from core.config import Config
+
+    monkeypatch.setenv("ORTAM", "uretim")
+    monkeypatch.setenv("FLASK_SECRET_KEY", Config.DEFAULT_SECRET_KEY)
+    with pytest.raises(RuntimeError, match="FLASK_SECRET_KEY"):
+        create_app()
+
+    monkeypatch.setenv("FLASK_SECRET_KEY", "")
+    with pytest.raises(RuntimeError, match="FLASK_SECRET_KEY"):
+        create_app()
+
+    monkeypatch.delenv("ORTAM", raising=False)
+    monkeypatch.setenv("FLASK_ENV", "production")
+    monkeypatch.setenv("FLASK_SECRET_KEY", Config.DEFAULT_SECRET_KEY)
+    with pytest.raises(RuntimeError, match="FLASK_SECRET_KEY"):
+        create_app()
+
+    monkeypatch.setenv("FLASK_SECRET_KEY", "guclu-uretim-anahtari-" + ("a" * 40))
+    prod_app = create_app()
+    assert prod_app.config["ENV"] == "production"
+
+
+def test_fatura_and_gelen_fatura_http_kur_endpoints_and_ui(kur_env):
+    from app import create_app
+
+    app = create_app()
+    app.config["TESTING"] = True
+    client = app.test_client()
+
+    # Satış faturası kur API: alış vs satış ve bulunamayan tarih için 404
+    r_alis = client.get("/fatura/api/tcmb-kur?tarih=2026-12-14&para_birimi=USD&kur_turu=alis")
+    assert r_alis.status_code == 200 and r_alis.get_json()["kur"] == "39,8000"
+    r_satis = client.get("/fatura/api/tcmb-kur?tarih=2026-12-14&para_birimi=USD&kur_turu=satis")
+    assert r_satis.status_code == 200 and r_satis.get_json()["kur"] == "40,0000"
+    r_404 = client.get("/fatura/api/tcmb-kur?tarih=2026-06-01&para_birimi=USD&kur_turu=satis")
+    assert r_404.status_code == 404 and "TCMB kuru bulunamadı" in r_404.get_json()["hata"]
+
+    form_html = client.get("/fatura/yeni").get_data(as_text=True)
+    assert "TCMB Döviz Alış" in form_html
+    assert "TCMB Döviz Satış" in form_html
+
+    gf_form_html = client.get("/gelen-faturalar/yeni").get_data(as_text=True)
+    assert 'name="gumruk_beyanname_tarihi"' in gf_form_html
+    assert 'name="gumruk_beyanname_kuru"' in gf_form_html
+
+
+def test_postgres_idempotent_schema_upgrade_includes_new_columns(monkeypatch):
+    executed: list[str] = []
+
+    class _FakeConn:
+        def execute(self, stmt):
+            executed.append(str(stmt))
+
+    class _FakeBegin:
+        def __enter__(self):
+            return _FakeConn()
+
+        def __exit__(self, *args):
+            return False
+
+    class _FakeDialect:
+        name = "postgresql"
+
+    class _FakeEngine:
+        dialect = _FakeDialect()
+
+        def begin(self):
+            return _FakeBegin()
+
+    monkeypatch.setattr(core_db, "engine", _FakeEngine())
+    core_db._upgrade_existing_postgres_schema()
+    joined = "\n".join(executed)
+    assert "ALTER TABLE faturalar ADD COLUMN IF NOT EXISTS kur_turu VARCHAR(10)" in joined
+    assert "ALTER TABLE gelen_faturalar ADD COLUMN IF NOT EXISTS gumruk_beyanname_tarihi DATE" in joined
+    assert "ALTER TABLE gelen_faturalar ADD COLUMN IF NOT EXISTS gumruk_beyanname_kuru NUMERIC(12, 4)" in joined
+    assert "ALTER TABLE kullanicilar ADD COLUMN IF NOT EXISTS sifre_degistir_zorunlu BOOLEAN" in joined
+
+

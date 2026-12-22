@@ -35,7 +35,7 @@ from core.models import (
 )
 from core.params import list_active_gtip_kodlari
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
-from core.tcmb import get_usd_conversion_rate
+from core.tcmb import KurBulunamadiError, get_usd_conversion_rate
 from core.utils import (
     flash_error,
     flash_success,
@@ -1450,7 +1450,10 @@ def api_usd_kur():
     except ValueError:
         target = date.today()
 
-    rate, rate_date = get_usd_conversion_rate(db, target, pb)
+    try:
+        rate, rate_date = get_usd_conversion_rate(db, target, pb)
+    except (KurBulunamadiError, ValueError) as exc:
+        return jsonify({"hata": str(exc)}), 404
     mode = "divide" if pb == "TRY" else ("multiply" if pb == "EUR" else "identity")
     return jsonify(
         {

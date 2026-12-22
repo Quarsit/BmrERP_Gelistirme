@@ -25,7 +25,7 @@ from core.models import (
     KdvOranlari,
     TevkifatOranlari,
 )
-from core.tcmb import get_tcmb_rate_for_date
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date
 from core.utils import (
     code_upper,
     code_upper_opt,
@@ -361,9 +361,11 @@ def _validate_and_parse_form(
         para_birimi = "TRY"
 
     raw_kur = str(form.get("kur") or "").strip()
+    kur = Decimal("1.0000")
     if para_birimi == "TRY":
         kur = Decimal("1.0000")
     elif raw_kur:
+        # Faturanın üzerindeki kur birincil kaynaktır
         try:
             kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
             if kur <= Decimal("0.0000"):
@@ -371,8 +373,30 @@ def _validate_and_parse_form(
         except (ValueError, TypeError) as exc:
             errors.append(f"Kur değeri geçersiz: {exc}")
             kur = Decimal("1.0000")
-    else:
-        kur, _ = get_tcmb_rate_for_date(session, fatura_tarihi, para_birimi)
+    elif para_birimi in PARA_BIRIMLERI:
+        # Kur boş bırakıldıysa TCMB'den çek; kur yoksa işlem durur (sessiz 1.0 yazılmaz)
+        try:
+            kur, _ = get_tcmb_rate_for_date(session, fatura_tarihi, para_birimi, "satis")
+        except KurBulunamadiError as exc:
+            errors.append(str(exc))
+
+    gumruk_tarihi: date | None = None
+    raw_gtarih = str(form.get("gumruk_beyanname_tarihi") or "").strip()
+    if raw_gtarih:
+        try:
+            gumruk_tarihi = date.fromisoformat(raw_gtarih)
+        except ValueError:
+            errors.append("Geçersiz gümrük beyanname tarihi.")
+    gumruk_kuru: Decimal | None = None
+    raw_gkur = str(form.get("gumruk_beyanname_kuru") or "").strip()
+    if raw_gkur:
+        try:
+            gumruk_kuru = parse_decimal(raw_gkur, decimals=4, allow_negative=False)
+            if gumruk_kuru <= Decimal("0.0000"):
+                errors.append("Gümrük beyanname kuru sıfırdan büyük olmalıdır.")
+        except (ValueError, TypeError) as exc:
+            errors.append(f"Gümrük beyanname kuru geçersiz: {exc}")
+            gumruk_kuru = None
 
     try:
         matrah = parse_decimal(form.get("matrah"), decimals=2, allow_negative=False)
@@ -425,6 +449,10 @@ def _validate_and_parse_form(
         "gider_tipi": gider_tipi,
         "para_birimi": para_birimi,
         "kur": kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP),
+        "gumruk_beyanname_tarihi": gumruk_tarihi,
+        "gumruk_beyanname_kuru": (
+            gumruk_kuru.quantize(RATE_QUANT, rounding=ROUND_HALF_UP) if gumruk_kuru is not None else None
+        ),
         "matrah": totals["matrah"],
         "kdv_orani": totals["kdv_orani"],
         "kdv_tutari": totals["kdv_tutari"],

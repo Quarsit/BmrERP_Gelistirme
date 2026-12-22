@@ -36,7 +36,7 @@ from core.models import (
     KasaBanka,
 )
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
-from core.tcmb import get_tcmb_rate_for_date
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date, normalize_kur_turu
 from core.utils import (
     flash_error,
     flash_success,
@@ -92,13 +92,17 @@ def cari_detail(cari_id: int):
     ctx = services.get_cari_detail_context(db, cari, firma_id=firma_id)
     today_iso = date.today().isoformat()
     default_pb = (cari.para_birimi or "TRY").upper()
-    default_kur, default_kur_date = get_tcmb_rate_for_date(db, date.today(), default_pb)
+    try:
+        default_kur_val, default_kur_date = get_tcmb_rate_for_date(db, date.today(), default_pb)
+        default_kur_str = format_rate(default_kur_val)
+    except KurBulunamadiError:
+        default_kur_str, default_kur_date = "", None
 
     return render_template(
         "cari/cari_detail.html",
         cari=cari,
         today_iso=today_iso,
-        default_kur=format_rate(default_kur),
+        default_kur=default_kur_str,
         default_kur_date=format_tr_date(default_kur_date) if default_kur_date else "",
         para_birimleri=PARA_BIRIMLERI,
         temas_kanallari=TEMAS_KANALLARI,
@@ -142,7 +146,11 @@ def hareketler_list():
     hesaplar = list(db.scalars(kb_stmt).all())
 
     today_iso = date.today().isoformat()
-    default_kur, default_kur_date = get_tcmb_rate_for_date(db, date.today(), "USD")
+    try:
+        default_kur_val, default_kur_date = get_tcmb_rate_for_date(db, date.today(), "USD")
+        default_kur_str = format_rate(default_kur_val)
+    except KurBulunamadiError:
+        default_kur_str, default_kur_date = "", None
 
     return render_template(
         "cari/hareketler_list.html",
@@ -156,7 +164,7 @@ def hareketler_list():
         all_islem_gruplari=get_cari_islem_alt_tipi_groups(modal_only=False),
         islem_meta_map=CARI_ISLEM_ALT_TIPI_MAP,
         today_iso=today_iso,
-        default_kur=format_rate(default_kur),
+        default_kur=default_kur_str,
         default_kur_date=format_tr_date(default_kur_date) if default_kur_date else "",
     )
 
@@ -464,10 +472,15 @@ def api_tcmb_kur():
     except ValueError:
         target = date.today()
 
-    rate, rate_date = get_tcmb_rate_for_date(db, target, pb)
+    try:
+        turu = normalize_kur_turu(request.args.get("kur_turu"))
+        rate, rate_date = get_tcmb_rate_for_date(db, target, pb, turu)
+    except (KurBulunamadiError, ValueError) as exc:
+        return jsonify({"hata": str(exc)}), 404
     return jsonify(
         {
             "para_birimi": pb,
+            "kur_turu": turu,
             "kur": format_rate(rate),
             "kur_raw": str(rate),
             "kur_tarihi": format_tr_date(rate_date) if rate_date else "",

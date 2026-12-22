@@ -23,6 +23,11 @@
 </div>
 
 <form method="post" novalidate style="max-width: 640px;">
+  {% if current_user.sifre_degistir_zorunlu %}
+  <div class="fiori-msg fiori-msg--critical" style="margin-bottom: 0.75rem;">
+    <strong>İlk Giriş Güvenlik Uyarısı:</strong> Sistem yönetici hesabınızın başlangıç şifresini kullanmaya devam edemezsiniz. Devam etmek için en az 8 karakterli yeni bir şifre belirleyiniz.
+  </div>
+  {% endif %}
   <section class="fiori-card fiori-object-section">
     <h2 class="fiori-section-heading">Güvenlik Bilgileri</h2>
     <div class="fiori-form-grid" style="grid-template-columns: 1fr;">
@@ -33,8 +38,8 @@
 
       <div class="fiori-field">
         <label class="fiori-label" for="yeni_sifre">Yeni Şifre <span class="req">*</span></label>
-        <input id="yeni_sifre" name="yeni_sifre" type="password" data-no-uppercase="true" class="fiori-input" required minlength="4">
-        <span class="fiori-help">En az 4 karakter olmalıdır.</span>
+        <input id="yeni_sifre" name="yeni_sifre" type="password" data-no-uppercase="true" class="fiori-input" required minlength="{{ 8 if current_user.sifre_degistir_zorunlu else 4 }}">
+        <span class="fiori-help">En az {{ 8 if current_user.sifre_degistir_zorunlu else 4 }} karakter olmalıdır.</span>
       </div>
 
       <div class="fiori-field">

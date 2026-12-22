@@ -26,6 +26,7 @@ from core.reklamasyon import (
     list_mahsuplar_for_target,
 )
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date, normalize_kur_turu
 from core.utils import (
     flash_error,
     flash_success,
@@ -325,6 +326,19 @@ def fatura_create():
         cari_id=resolved_cari_id,
         siparis_id=resolved_sip_id,
     )
+    default_pb = prefill.get("para_birimi", "USD")
+    default_kur_turu = prefill.get("kur_turu", "satis")
+    default_kur = prefill.get("kur", "")
+    if not default_kur:
+        if default_pb == "TRY":
+            default_kur = "1,0000"
+        else:
+            try:
+                _kval, _ = get_tcmb_rate_for_date(db, date.today(), default_pb, default_kur_turu)
+                default_kur = format_rate(_kval)
+            except KurBulunamadiError:
+                default_kur = ""
+
     default_data = {
         "fatura_no": suggested_no,
         "fatura_tipi": prefill.get("fatura_tipi", "SATIS_IHRACAT"),
@@ -333,8 +347,9 @@ def fatura_create():
         "sevkiyat_id": prefill.get("sevkiyat_id", ""),
         "fatura_tarihi": date.today().isoformat(),
         "vade_tarihi": "",
-        "para_birimi": prefill.get("para_birimi", "USD"),
-        "kur": prefill.get("kur", "1,0000"),
+        "para_birimi": default_pb,
+        "kur": default_kur,
+        "kur_turu": default_kur_turu,
         "kdv_orani": prefill.get("kdv_orani", "0"),
         "banka_hesap_id": prefill.get("banka_hesap_id", ""),
         "yukleme_limani": prefill.get("yukleme_limani", ""),
@@ -456,6 +471,7 @@ def fatura_edit(fatura_id: int):
         "vade_tarihi": fatura.vade_tarihi.isoformat() if fatura.vade_tarihi else "",
         "para_birimi": fatura.para_birimi,
         "kur": format_rate(fatura.kur),
+        "kur_turu": fatura.kur_turu or "satis",
         "kdv_orani": str(int(fatura.kdv_orani)) if fatura.kdv_orani is not None else "0",
         "banka_hesap_id": str(fatura.banka_hesap_id) if fatura.banka_hesap_id else "",
         "yukleme_limani": fatura.yukleme_limani or "",
@@ -506,6 +522,33 @@ def fatura_edit(fatura_id: int):
         suggested_no=fatura.fatura_no,
         available_reklamasyon_credits=avail_credits,
         **picker_ctx,
+    )
+
+
+@fatura_bp.route("/api/tcmb-kur")
+@require_permission("finans", "okuma")
+def api_tcmb_kur():
+    """Seçilen tarih, para birimi ve kur türüne (alis/satis) göre TCMB kurunu JSON döndürür."""
+    db = get_db()
+    pb = (request.args.get("para_birimi") or "USD").strip().upper()
+    raw_date = (request.args.get("tarih") or "").strip()
+    try:
+        dt = date.fromisoformat(raw_date) if raw_date else date.today()
+    except ValueError:
+        dt = date.today()
+    try:
+        turu = normalize_kur_turu(request.args.get("kur_turu"))
+        kur, kur_tarihi = get_tcmb_rate_for_date(db, dt, pb, turu)
+    except (KurBulunamadiError, ValueError) as exc:
+        return jsonify({"hata": str(exc)}), 404
+    return jsonify(
+        {
+            "para_birimi": pb,
+            "kur_turu": turu,
+            "kur": format_rate(kur),
+            "kur_raw": str(kur),
+            "kur_tarihi": format_tr_date(kur_tarihi) if kur_tarihi else "",
+        }
     )
 
 

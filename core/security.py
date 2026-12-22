@@ -19,7 +19,7 @@ from flask import (
 )
 from werkzeug.exceptions import InternalServerError, NotFound, RequestEntityTooLarge
 
-from core.config import Config
+from core.config import Config, is_production_env
 
 CSRF_SESSION_KEY = "_csrf"
 CSRF_HEADER_NAME = "X-CSRF-Token"
@@ -249,19 +249,26 @@ def apply_security_headers(response: Response) -> Response:
     return response
 
 
-def warn_if_default_secret_key(app: Flask) -> None:
-    """Üretim ortamında varsayılan geliştirme SECRET_KEY kullanılıyorsa belirgin uyarı basar."""
-    secret_key = str(app.config.get("SECRET_KEY") or "")
-    is_default = (not secret_key) or (secret_key == Config.DEFAULT_SECRET_KEY)
-    is_prod_like = (not app.config.get("DEBUG")) or (
-        str(app.config.get("ENV", Config.ENV)).strip().lower() == "production"
-    )
-    if is_default and is_prod_like:
-        app.logger.warning(
-            "GÜVENLİK UYARISI: Varsayılan geliştirme FLASK_SECRET_KEY değeri üretim "
-            "ortamında (DEBUG=False / ENV=production) kullanılıyor! "
-            "Lütfen .env dosyasında güçlü ve rastgele bir FLASK_SECRET_KEY tanımlayınız."
+def validate_secret_key(app: Flask) -> None:
+    """SECRET_KEY güvenlik denetimi.
+
+    Üretim ortamında (`ORTAM=uretim` / `FLASK_ENV=production`) boş veya varsayılan anahtar ile
+    uygulama **açılmaz** (`RuntimeError`). Geliştirme ortamında yalnızca uyarı verilir.
+    """
+    secret_key = str(app.config.get("SECRET_KEY") or "").strip()
+    is_weak = (not secret_key) or (secret_key == Config.DEFAULT_SECRET_KEY)
+    if not is_weak:
+        return
+    if is_production_env(str(app.config.get("ENV", "") or "")):
+        raise RuntimeError(
+            "GÜVENLİK HATASI: Üretim ortamında FLASK_SECRET_KEY boş veya varsayılan geliştirme değerinde. "
+            "Uygulama başlatılmadı. Lütfen .env dosyasında güçlü ve rastgele bir FLASK_SECRET_KEY tanımlayınız "
+            "(python -c \"import secrets; print(secrets.token_hex(32))\")."
         )
+    app.logger.warning(
+        "GÜVENLİK UYARISI: Varsayılan geliştirme FLASK_SECRET_KEY değeri kullanılıyor. "
+        "Üretime geçmeden önce .env dosyasında güçlü bir FLASK_SECRET_KEY tanımlayınız."
+    )
 
 
 def _render_error_response(
@@ -287,7 +294,7 @@ def init_app_security(app: Flask) -> None:
     """Flask uygulamasına CSRF, güvenlik başlıkları ve merkezi hata sayfalarını bağlar."""
     app.jinja_env.globals["csrf_token"] = get_csrf_token
 
-    warn_if_default_secret_key(app)
+    validate_secret_key(app)
 
     @app.before_request
     def enforce_csrf_protection():

@@ -47,9 +47,11 @@ def create_app() -> Flask:
         template_folder="templates",
         static_folder="static",
     )
-    app.config["SECRET_KEY"] = Config.SECRET_KEY
+    app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY", Config.SECRET_KEY)
     app.config["DEBUG"] = Config.DEBUG
-    app.config["ENV"] = Config.ENV
+    app.config["ENV"] = (
+        os.getenv("ORTAM") or os.getenv("FLASK_ENV") or os.getenv("ENV") or Config.ENV
+    ).strip().lower()
     app.config["SESSION_COOKIE_HTTPONLY"] = Config.SESSION_COOKIE_HTTPONLY
     app.config["SESSION_COOKIE_SAMESITE"] = Config.SESSION_COOKIE_SAMESITE
     app.config["SESSION_COOKIE_SECURE"] = Config.SESSION_COOKIE_SECURE
