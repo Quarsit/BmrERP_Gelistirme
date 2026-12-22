@@ -16,6 +16,7 @@ from core.auth import (
     verify_record_company,
 )
 from core.database import get_db
+from core.gcb import get_company_gcb, list_company_gcb_records
 from core.i18n_docs import get_active_countries, resolve_doc_lang
 from core.idempotency import idempotent_post
 from core.models import MONEY_QUANT, PARA_BIRIMLERI
@@ -108,6 +109,7 @@ def _build_stock_picker_context(
         "pod_limanlar": list_active_limanlar(db, bosaltma_only=True),
         "gtip_kodlari": list_active_gtip_kodlari(db),
         "ulkeler": get_active_countries(db),
+        "gcb_kayitlari": list_company_gcb_records(db, firma_id),
     }
 
 
@@ -304,6 +306,7 @@ def fatura_create():
     pre_svk = request.args.get("sevkiyat_id", type=int)
     pre_sip = request.args.get("siparis_id", type=int)
     pre_cari = request.args.get("cari_id", type=int)
+    pre_gcb = request.args.get("gcb_id", type=int)
     prefill, pre_lines = services.build_prefill_from_source(
         db,
         sevkiyat_id=pre_svk,
@@ -326,25 +329,47 @@ def fatura_create():
         cari_id=resolved_cari_id,
         siparis_id=resolved_sip_id,
     )
+    default_ftip = prefill.get("fatura_tipi", "SATIS_IHRACAT")
+    resolved_gcb_id_str = prefill.get("gcb_id", "") or (str(pre_gcb) if pre_gcb else "")
+    selected_gcb = (
+        get_company_gcb(db, int(resolved_gcb_id_str), firma_id)
+        if resolved_gcb_id_str.isdigit()
+        else None
+    )
+    if selected_gcb is None:
+        resolved_gcb_id_str = ""
+
     default_pb = prefill.get("para_birimi", "USD")
-    default_kur_turu = prefill.get("kur_turu", "satis")
-    default_kur = prefill.get("kur", "")
+    default_kur_turu = (
+        "alis" if default_ftip == "SATIS_IHRACAT" else prefill.get("kur_turu", "satis")
+    )
+    default_kur = "" if default_ftip == "SATIS_IHRACAT" else prefill.get("kur", "")
     if not default_kur:
         if default_pb == "TRY":
             default_kur = "1,0000"
         else:
+            rate_date = (
+                selected_gcb.fiili_ihrac_tarihi
+                if (
+                    default_ftip == "SATIS_IHRACAT"
+                    and selected_gcb is not None
+                    and selected_gcb.fiili_ihrac_tarihi is not None
+                )
+                else date.today()
+            )
             try:
-                _kval, _ = get_tcmb_rate_for_date(db, date.today(), default_pb, default_kur_turu)
+                _kval, _ = get_tcmb_rate_for_date(db, rate_date, default_pb, default_kur_turu)
                 default_kur = format_rate(_kval)
             except KurBulunamadiError:
                 default_kur = ""
 
     default_data = {
         "fatura_no": suggested_no,
-        "fatura_tipi": prefill.get("fatura_tipi", "SATIS_IHRACAT"),
+        "fatura_tipi": default_ftip,
         "cari_id": prefill.get("cari_id", str(pre_cari) if pre_cari else ""),
         "siparis_id": prefill.get("siparis_id", ""),
         "sevkiyat_id": prefill.get("sevkiyat_id", ""),
+        "gcb_id": resolved_gcb_id_str,
         "fatura_tarihi": date.today().isoformat(),
         "vade_tarihi": "",
         "para_birimi": default_pb,
@@ -467,11 +492,12 @@ def fatura_edit(fatura_id: int):
         "cari_id": str(fatura.cari_id),
         "siparis_id": str(fatura.siparis_id) if fatura.siparis_id else "",
         "sevkiyat_id": str(fatura.sevkiyat_id) if fatura.sevkiyat_id else "",
+        "gcb_id": str(fatura.gcb_id) if fatura.gcb_id else "",
         "fatura_tarihi": fatura.fatura_tarihi.isoformat(),
         "vade_tarihi": fatura.vade_tarihi.isoformat() if fatura.vade_tarihi else "",
         "para_birimi": fatura.para_birimi,
         "kur": format_rate(fatura.kur),
-        "kur_turu": fatura.kur_turu or "satis",
+        "kur_turu": "alis" if fatura.fatura_tipi == "SATIS_IHRACAT" else (fatura.kur_turu or "satis"),
         "kdv_orani": str(int(fatura.kdv_orani)) if fatura.kdv_orani is not None else "0",
         "banka_hesap_id": str(fatura.banka_hesap_id) if fatura.banka_hesap_id else "",
         "yukleme_limani": fatura.yukleme_limani or "",
@@ -528,16 +554,31 @@ def fatura_edit(fatura_id: int):
 @fatura_bp.route("/api/tcmb-kur")
 @require_permission("finans", "okuma")
 def api_tcmb_kur():
-    """Seçilen tarih, para birimi ve kur türüne (alis/satis) göre TCMB kurunu JSON döndürür."""
+    """Seçilen tarih, para birimi ve kur türüne (alis/satis) göre TCMB kurunu JSON döndürür.
+
+    İhracat faturalarında (`fatura_tipi=SATIS_IHRACAT`) kur türü mevzuat gereği otomatik `alis`
+    olarak kilitlenir ve bağlı GÇB'nin `fiili_ihrac_tarihi` varsa o tarih esas alınır.
+    """
     db = get_db()
+    firma_id = get_active_firma_id()
     pb = (request.args.get("para_birimi") or "USD").strip().upper()
+    ftip = (request.args.get("fatura_tipi") or "").strip().upper()
+    raw_gcb_id = (request.args.get("gcb_id") or "").strip()
     raw_date = (request.args.get("tarih") or "").strip()
     try:
         dt = date.fromisoformat(raw_date) if raw_date else date.today()
     except ValueError:
         dt = date.today()
+
+    kaynak = "FATURA_TARIHI"
+    if ftip == "SATIS_IHRACAT" and raw_gcb_id.isdigit():
+        gcb = get_company_gcb(db, int(raw_gcb_id), firma_id)
+        if gcb is not None and gcb.fiili_ihrac_tarihi is not None:
+            dt = gcb.fiili_ihrac_tarihi
+            kaynak = "GCB_KAPANIS"
+
     try:
-        turu = normalize_kur_turu(request.args.get("kur_turu"))
+        turu = "alis" if ftip == "SATIS_IHRACAT" else normalize_kur_turu(request.args.get("kur_turu"))
         kur, kur_tarihi = get_tcmb_rate_for_date(db, dt, pb, turu)
     except (KurBulunamadiError, ValueError) as exc:
         return jsonify({"hata": str(exc)}), 404
@@ -548,6 +589,7 @@ def api_tcmb_kur():
             "kur": format_rate(kur),
             "kur_raw": str(kur),
             "kur_tarihi": format_tr_date(kur_tarihi) if kur_tarihi else "",
+            "kaynak": kaynak,
         }
     )
 

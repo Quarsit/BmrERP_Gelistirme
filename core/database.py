@@ -419,6 +419,36 @@ def _upgrade_existing_postgres_schema() -> None:
         "CREATE INDEX IF NOT EXISTS ix_istek_izleri_kullanici_id ON istek_izleri (kullanici_id)",
         "CREATE INDEX IF NOT EXISTS ix_istek_izleri_anahtar ON istek_izleri (anahtar)",
         "CREATE INDEX IF NOT EXISTS ix_istek_izleri_olusturma_zamani ON istek_izleri (olusturma_zamani)",
+        # GÇB (Gümrük Çıkış Beyannamesi) Takip Tablosu ve Fatura / Sevkiyat bağlantıları (idempotent)
+        """CREATE TABLE IF NOT EXISTS gcb_kayitlari (
+            id SERIAL PRIMARY KEY,
+            firma_id INTEGER NOT NULL REFERENCES firmalar(id) ON DELETE RESTRICT,
+            gcb_no VARCHAR(60) NOT NULL,
+            tescil_tarihi DATE,
+            fiili_ihrac_tarihi DATE,
+            gumruk_idaresi VARCHAR(160),
+            gtip_ozet VARCHAR(240),
+            teslim_sekli VARCHAR(24),
+            doviz VARCHAR(3) NOT NULL DEFAULT 'USD',
+            toplam_tutar NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
+            kapanis_kuru NUMERIC(12, 4),
+            durum VARCHAR(24) NOT NULL DEFAULT 'TASLAK',
+            notlar TEXT,
+            olusturan_id INTEGER REFERENCES kullanicilar(id) ON DELETE SET NULL,
+            olusturma_tarihi TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_gcb_firma_no UNIQUE (firma_id, gcb_no)
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_gcb_kayitlari_firma_id ON gcb_kayitlari (firma_id)",
+        "CREATE INDEX IF NOT EXISTS ix_gcb_kayitlari_gcb_no ON gcb_kayitlari (gcb_no)",
+        "CREATE INDEX IF NOT EXISTS ix_gcb_kayitlari_tescil_tarihi ON gcb_kayitlari (tescil_tarihi)",
+        "CREATE INDEX IF NOT EXISTS ix_gcb_kayitlari_fiili_ihrac_tarihi ON gcb_kayitlari (fiili_ihrac_tarihi)",
+        "CREATE INDEX IF NOT EXISTS ix_gcb_kayitlari_durum ON gcb_kayitlari (durum)",
+        "CREATE INDEX IF NOT EXISTS ix_gcb_kayitlari_olusturan_id ON gcb_kayitlari (olusturan_id)",
+        "ALTER TABLE faturalar ADD COLUMN IF NOT EXISTS gcb_id INTEGER REFERENCES gcb_kayitlari(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS ix_faturalar_gcb_id ON faturalar (gcb_id)",
+        "ALTER TABLE sevkiyatlar ADD COLUMN IF NOT EXISTS gcb_id INTEGER REFERENCES gcb_kayitlari(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS ix_sevkiyatlar_gcb_id ON sevkiyatlar (gcb_id)",
     ]
     with engine.begin() as conn:
         for stmt in ddl_statements:

@@ -9,11 +9,12 @@ from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core.database import Base
-from core.models import Cariler, Firmalar, KasaBanka, Kullanicilar, TimestampMixin
+from core.models import Cariler, Firmalar, GcbKayitlari, KasaBanka, Kullanicilar, TimestampMixin
 
 FATURA_TIPLERI: tuple[tuple[str, str], ...] = (
     ("SATIS_IHRACAT", "İhracat Satış Faturası (%0 KDV)"),
     ("SATIS_YURTICI", "Yurt İçi Satış Faturası (KDV'li)"),
+    ("SATIS_IHRAC_KAYITLI", "İhraç Kayıtlı Satış Faturası (3065/11-1c)"),
     ("KUR_FARKI", "Kur Farkı Faturası"),
 )
 FATURA_TIPI_KODLARI: tuple[str, ...] = tuple(k for k, _ in FATURA_TIPLERI)
@@ -58,6 +59,11 @@ class Faturalar(TimestampMixin, Base):
     )
     sevkiyat_id: Mapped[int | None] = mapped_column(
         ForeignKey("sevkiyatlar.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    gcb_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gcb_kayitlari.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -129,6 +135,7 @@ class Faturalar(TimestampMixin, Base):
 
     firma: Mapped[Firmalar] = relationship(Firmalar)
     cari: Mapped[Cariler] = relationship(Cariler)
+    gcb: Mapped[GcbKayitlari | None] = relationship(GcbKayitlari)
     banka_hesabi: Mapped[KasaBanka | None] = relationship(KasaBanka)
     olusturan: Mapped[Kullanicilar | None] = relationship(Kullanicilar)
     kalemler: Mapped[list[FaturaKalemleri]] = relationship(

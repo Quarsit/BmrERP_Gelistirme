@@ -130,16 +130,24 @@
     });
 
     araToplam = Math.round(araToplam * 100) / 100;
-    const isIhracat = faturaTipiSelect && faturaTipiSelect.value === "SATIS_IHRACAT";
+    const tipVal = faturaTipiSelect ? faturaTipiSelect.value : "SATIS_IHRACAT";
+    const isIhracat = tipVal === "SATIS_IHRACAT";
+    const isIhracKayitli = tipVal === "SATIS_IHRAC_KAYITLI";
     const kdvOran = isIhracat ? 0 : parseTrNum(kdvOraniSelect && kdvOraniSelect.value);
     const kdvTutari = Math.round(araToplam * (kdvOran / 100) * 100) / 100;
-    const genelToplam = Math.round((araToplam + kdvTutari) * 100) / 100;
+    const genelToplam = isIhracKayitli
+      ? araToplam
+      : Math.round((araToplam + kdvTutari) * 100) / 100;
 
     if (kdvWrap) {
       kdvWrap.style.display = isIhracat ? "none" : "";
     }
     if (liveAraEl) liveAraEl.textContent = formatTrMoney(araToplam, pb);
-    if (liveKdvLabelEl) liveKdvLabelEl.textContent = `KDV (%${formatTrNumber(kdvOran, 0)})`;
+    if (liveKdvLabelEl) {
+      liveKdvLabelEl.textContent = isIhracKayitli
+        ? `Tecil KDV (%${formatTrNumber(kdvOran, 0)})`
+        : `KDV (%${formatTrNumber(kdvOran, 0)})`;
+    }
     if (liveKdvEl) liveKdvEl.textContent = formatTrMoney(kdvTutari, pb);
     if (liveGenelEl) liveGenelEl.textContent = formatTrMoney(genelToplam, pb);
   }

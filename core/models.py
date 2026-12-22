@@ -1382,6 +1382,7 @@ DENETIM_MODULLERI: tuple[str, ...] = (
     "URETIM",
     "SIPARIS",
     "SEVKIYAT",
+    "GCB",
     "FATURA",
     "CARI",
     "KASA_BANKA",
@@ -1711,6 +1712,7 @@ class CekKocanZayileri(Base):
 
 BELGE_KAYNAK_TIPLERI: tuple[str, ...] = (
     "SEVKIYAT",
+    "GCB",
     "SIPARIS",
     "PROFORMA",
     "FATURA",
@@ -2549,3 +2551,94 @@ class IstekIzi(Base):
 
     def __repr__(self) -> str:
         return f"<IstekIzi {self.uc_nokta} {self.anahtar[:8]} durum={self.durum_kodu}>"
+
+
+# ============================================================================
+# GÇB (GÜMRÜK ÇIKIŞ BEYANNAMESİ) TAKİP MODELİ
+# ============================================================================
+
+GCB_DURUMLARI: tuple[tuple[str, str], ...] = (
+    ("TASLAK", "Taslak"),
+    ("TESCIL_EDILDI", "Tescil Edildi"),
+    ("KAPANDI", "Kapandı (İntaç)"),
+)
+GCB_DURUM_KODLARI: tuple[str, ...] = tuple(k for k, _ in GCB_DURUMLARI)
+GCB_DURUM_ETIKETLERI: dict[str, str] = dict(GCB_DURUMLARI)
+
+
+class GcbKayitlari(Base):
+    """Firma bazlı Gümrük Çıkış Beyannamesi (GÇB) ve fiili ihraç kapanış kuru takip tablosu."""
+
+    __tablename__ = "gcb_kayitlari"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "gcb_no", name="uq_gcb_firma_no"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    firma_id: Mapped[int] = mapped_column(
+        ForeignKey("firmalar.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    gcb_no: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    tescil_tarihi: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    fiili_ihrac_tarihi: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    gumruk_idaresi: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    gtip_ozet: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    teslim_sekli: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    doviz: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
+    toplam_tutar: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+    )
+    kapanis_kuru: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 4),
+        nullable=True,
+    )
+    durum: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="TASLAK",
+        index=True,
+    )
+    notlar: Mapped[str | None] = mapped_column(Text, nullable=True)
+    olusturan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("kullanicilar.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    olusturma_tarihi: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    firma: Mapped[Firmalar] = relationship(Firmalar)
+    olusturan: Mapped[Kullanicilar | None] = relationship(Kullanicilar)
+
+    @property
+    def durum_etiketi(self) -> str:
+        return GCB_DURUM_ETIKETLERI.get(self.durum, self.durum)
+
+    @property
+    def tl_tutari(self) -> Decimal | None:
+        tutar = Decimal(self.toplam_tutar or Decimal("0.00")).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+        if (self.doviz or "USD").upper() == "TRY":
+            return tutar
+        if self.kapanis_kuru is None:
+            return None
+        return (tutar * Decimal(self.kapanis_kuru)).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+
+    def __repr__(self) -> str:
+        return f"<GcbKayitlari {self.gcb_no} {self.toplam_tutar} {self.doviz} [{self.durum}]>"

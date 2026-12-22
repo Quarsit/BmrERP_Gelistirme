@@ -734,6 +734,7 @@ def list_active_orders_for_cutting(
         sip_tbl.c.durum,
         sip_tbl.c.siparis_tarihi,
         sip_tbl.c.para_birimi,
+        sip_tbl.c.satis_turu,
     ]
     join_from = sip_tbl
     if cari_tbl is not None:
@@ -768,6 +769,7 @@ def get_order_snapshot(session: Session, siparis_id: int) -> dict[str, Any] | No
         sip_tbl.c.durum,
         sip_tbl.c.siparis_tarihi,
         sip_tbl.c.para_birimi,
+        sip_tbl.c.satis_turu,
     ]
     join_from = sip_tbl
     if cari_tbl is not None:

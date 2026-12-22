@@ -20,9 +20,11 @@
     <p class="fiori-page-subtitle">Onaylı satış ve gelen faturalardan {{ active_donem }} dönemi için salt-okunur KDV hesabı (TRY).</p>
   </div>
   <div class="fiori-page-actions">
-    <form method="get" action="{{ url_for('kdv_iade.kdv_iade_list') }}" style="display:flex; gap:0.4rem; align-items:center;">
+    <form method="get" action="{{ url_for('kdv_iade.kdv_iade_list') }}" style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
       <input type="month" name="donem" class="fiori-input" value="{{ active_donem }}" aria-label="Dönem">
       <button type="submit" class="fiori-btn">Dönemi Göster</button>
+      <a class="fiori-btn fiori-btn--export fiori-btn--excel" href="{{ url_for('kdv_iade.kdv_iade_export', donem=active_donem, format='excel') }}">Excel İndir</a>
+      <a class="fiori-btn fiori-btn--export fiori-btn--pdf" href="{{ url_for('kdv_iade.kdv_iade_export', donem=active_donem, format='pdf') }}">PDF İndir</a>
       <a class="fiori-btn" href="{{ url_for('kdv_iade.api_kdv_ozet', donem=active_donem) }}">JSON</a>
     </form>
   </div>
@@ -137,6 +139,94 @@
   </div>
   {% else %}
   <div class="fiori-empty">KDV iade dosyası bulunamadı.</div>
+  {% endif %}
+</section>
+
+<section class="fiori-card" style="margin-top:0.85rem;">
+  <div class="fiori-toolbar" style="justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
+    <h2 class="fiori-toolbar-title">
+      İhracat &amp; İhraç Kayıtlı Faturalar — Bağlı GÇB ve TL Matrah Dökümü
+      <span class="fiori-count-badge">{{ kdv_ozet.gcb_faturalar|length }}</span>
+    </h2>
+    <span class="muted-cell" style="font-size:12px;">
+      Toplam TL Matrah: <strong>{{ kdv_ozet.gcb_toplam_tl_matrah|tr_money('TRY') }}</strong>
+    </span>
+  </div>
+  {% if kdv_ozet.gcb_faturalar %}
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th>Fatura No / Tarih</th>
+          <th>Müşteri</th>
+          <th>GÇB No</th>
+          <th>Tescil / Fiili İhraç</th>
+          <th class="num">GÇB Kapanış Kuru</th>
+          <th class="num">Döviz Matrah</th>
+          <th class="num">TL Matrah</th>
+          <th>İhraç Kayıtlı Süre</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in kdv_ozet.gcb_faturalar %}
+        <tr>
+          <td>
+            <div class="code-cell">
+              <a href="{{ url_for('fatura.fatura_detail', fatura_id=item.fatura_id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ item.fatura_no }}</a>
+            </div>
+            <div class="cell-sub">{{ item.fatura_tarihi|tr_date }} &bull; {{ 'İhraç Kayıtlı' if item.ihrac_kayitli_mi else 'İhracat' }}</div>
+          </td>
+          <td class="primary-cell">{{ item.cari_unvan }}</td>
+          <td>
+            {% if item.gcb_id and item.gcb_no %}
+              <a href="{{ url_for('gcb.gcb_detail', gcb_id=item.gcb_id) }}" class="code-cell" style="color:var(--fiori-brand-hover); text-decoration:none;">{{ item.gcb_no }}</a>
+              <div class="cell-sub">{{ item.gcb_durum or '' }}</div>
+            {% else %}
+              <span class="muted-cell">GÇB Bağlanmadı</span>
+            {% endif %}
+          </td>
+          <td>
+            <div class="primary-cell">Tescil: {{ item.tescil_tarihi|tr_date if item.tescil_tarihi else '—' }}</div>
+            <div class="cell-sub">Fiili İhraç: {{ item.fiili_ihrac_tarihi|tr_date if item.fiili_ihrac_tarihi else 'Bekliyor' }}</div>
+          </td>
+          <td class="num">
+            {% if item.kapanis_kuru is not none %}
+              <div class="primary-cell">{{ item.kapanis_kuru|tr_rate }}</div>
+              <div class="cell-sub">TCMB Alış</div>
+            {% else %}
+              <span class="muted-cell">—</span>
+            {% endif %}
+          </td>
+          <td class="num">{{ item.doviz_matrah|tr_money(item.para_birimi) }}</td>
+          <td class="num primary-cell">
+            {{ item.tl_matrah|tr_money('TRY') }}
+            {% if item.kur_farki_tl != 0 %}
+              <div class="cell-sub">Fark: {{ '+' if item.kur_farki_tl > 0 else '' }}{{ item.kur_farki_tl|tr_money('TRY') }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if item.ihrac_kayitli_sure %}
+              {% if item.ihrac_kayitli_sure.kapandi_mi %}
+                <span class="fiori-status fiori-status--positive">Kapandı</span>
+              {% elif item.ihrac_kayitli_sure.kalan_gun < 0 %}
+                <span class="fiori-status fiori-status--negative">{{ (-item.ihrac_kayitli_sure.kalan_gun) }} gün geçti</span>
+              {% else %}
+                <span class="fiori-status {{ 'fiori-status--critical' if item.ihrac_kayitli_sure.kalan_gun <= 15 else 'fiori-status--info' }}">
+                  {{ item.ihrac_kayitli_sure.kalan_gun }} gün kaldı
+                </span>
+              {% endif %}
+              <div class="cell-sub">Son: {{ item.ihrac_kayitli_sure.yasal_son_tarih|tr_date }}</div>
+            {% else %}
+              <span class="muted-cell">Doğrudan İhracat</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="fiori-empty">Bu dönemde onaylı ihracat veya ihraç kayıtlı satış faturası bulunmuyor.</div>
   {% endif %}
 </section>
 {% endblock %}

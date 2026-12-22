@@ -13,6 +13,11 @@ from core.accounting import cancel_cari_hareket, create_cari_hareket
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
+from core.gcb import (
+    calculate_invoice_gcb_kur_farki_info,
+    compute_ihrac_kayitli_sure_bilgisi,
+    get_company_gcb,
+)
 from core.inventory import (
     get_lots_by_ids,
     get_order_detail_for_shipment,
@@ -31,6 +36,7 @@ from core.models import (
     Cariler,
     Depolar,
     Firmalar,
+    GcbKayitlari,
     KasaBanka,
     KdvOranlari,
     TasCinsleri,
@@ -56,28 +62,96 @@ from modules.fatura.models import (
 QTY_QUANT = Decimal("0.001")
 
 
+def _resolve_gcb_for_invoice(
+    session: Session,
+    raw_gcb_id: Any,
+    resolved_firma: int,
+    errors: list[str],
+) -> GcbKayitlari | None:
+    """Formdan gelen opsiyonel `gcb_id` değerini firma izolasyonunu doğrulayarak çözümler."""
+    clean = str(raw_gcb_id or "").strip()
+    if not clean:
+        return None
+    if not clean.isdigit():
+        errors.append("Geçersiz GÇB seçimi.")
+        return None
+    gcb = get_company_gcb(session, int(clean), resolved_firma)
+    if gcb is None:
+        errors.append("Seçilen GÇB kaydı bulunamadı veya aktif firmaya ait değil.")
+        return None
+    return gcb
+
+
 def _resolve_fatura_kur(
     session: Session,
     form: dict[str, Any],
     para_birimi: str,
     fatura_tarihi: date,
     errors: list[str],
+    *,
+    fatura_tipi: str = "SATIS_YURTICI",
+    gcb: GcbKayitlari | None = None,
+    force_refetch: bool = False,
 ) -> tuple[Decimal, str]:
     """Fatura kurunu ve kur türünü (``alis`` / ``satis``) belirler.
 
-    Kur formda girilmişse o değer (manuel/otomatik gelen) dondurulur; boşsa seçilen kur türüne göre
-    fatura tarihinin TCMB kuru çekilir. TCMB kuru yoksa hata eklenir (sessiz ``1.0`` yazılmaz).
+    - İhracat faturalarında (``SATIS_IHRACAT``) formdan ne gelirse gelsin ``kur_turu = "alis"`` zorlanır.
+    - İhracat faturasına bağlı GÇB'nin ``fiili_ihrac_tarihi`` (kapanış tarihi) varsa o tarihin
+      TCMB Döviz Alış Kuru esas alınır; yoksa fatura tarihinin TCMB Döviz Alış Kuru çekilip dondurulur.
+    - Kur bulunamazsa ``KurBulunamadiError`` ile işlem durdurulur (sessiz ``1.0`` yazılmaz).
+    - İhracat dışı satışlarda kullanıcının seçtiği ``alis`` / ``satis`` kur türü korunur.
     """
-    try:
-        kur_turu = normalize_kur_turu(str(form.get("kur_turu") or "satis"))
-    except ValueError as exc:
-        errors.append(str(exc))
-        kur_turu = "satis"
+    is_ihracat = (fatura_tipi or "").upper() == "SATIS_IHRACAT"
+    raw_submitted_turu = str(form.get("kur_turu") or "").strip().lower()
 
-    raw_kur = str(form.get("kur") or "").strip()
+    if is_ihracat:
+        kur_turu = "alis"
+    else:
+        try:
+            kur_turu = normalize_kur_turu(str(form.get("kur_turu") or "satis"))
+        except ValueError as exc:
+            errors.append(str(exc))
+            kur_turu = "satis"
+
     if para_birimi == "TRY":
         return Decimal("1.0000"), kur_turu
-    if raw_kur:
+    if para_birimi not in PARA_BIRIMLERI:
+        return Decimal("1.0000"), kur_turu
+
+    if is_ihracat:
+        # 1) Bağlı GÇB kapanış tarihi (fiili_ihrac_tarihi) varsa her zaman o günün TCMB Döviz Alış Kuru
+        if gcb is not None and gcb.fiili_ihrac_tarihi is not None:
+            try:
+                kur, _ = get_tcmb_rate_for_date(
+                    session, gcb.fiili_ihrac_tarihi, para_birimi, "alis"
+                )
+            except KurBulunamadiError as exc:
+                errors.append(str(exc))
+                return Decimal("1.0000"), "alis"
+            return kur, "alis"
+
+        # 2) GÇB kapanışı henüz yoksa: kur_turu="satis" ile müdahale edildiyse veya kur boşsa TCMB Alış çek
+        tampered_satis = raw_submitted_turu in ("satis", "satış", "döviz satış")
+        raw_kur = str(form.get("kur") or "").strip()
+        if raw_kur and not tampered_satis and not force_refetch:
+            try:
+                kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
+            except ValueError as exc:
+                errors.append(f"Döviz Kuru: {exc}")
+                return Decimal("1.0000"), "alis"
+            if kur <= Decimal("0.0000"):
+                errors.append("Döviz kuru sıfırdan büyük olmalıdır.")
+            return kur, "alis"
+
+        try:
+            kur, _ = get_tcmb_rate_for_date(session, fatura_tarihi, para_birimi, "alis")
+        except KurBulunamadiError as exc:
+            errors.append(str(exc))
+            return Decimal("1.0000"), "alis"
+        return kur, "alis"
+
+    raw_kur = str(form.get("kur") or "").strip()
+    if raw_kur and not force_refetch:
         try:
             kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
         except ValueError as exc:
@@ -86,8 +160,6 @@ def _resolve_fatura_kur(
         if kur <= Decimal("0.0000"):
             errors.append("Döviz kuru sıfırdan büyük olmalıdır.")
         return kur, kur_turu
-    if para_birimi not in PARA_BIRIMLERI:
-        return Decimal("1.0000"), kur_turu
     try:
         kur, _ = get_tcmb_rate_for_date(session, fatura_tarihi, para_birimi, kur_turu)
     except KurBulunamadiError as exc:
@@ -135,6 +207,7 @@ def list_faturalar(
         .join(Cariler, Faturalar.cari_id == Cariler.id)
         .options(
             joinedload(Faturalar.cari),
+            joinedload(Faturalar.gcb),
             joinedload(Faturalar.olusturan),
             joinedload(Faturalar.kalemler),
         )
@@ -334,7 +407,17 @@ def create_sales_invoice(
     if para_birimi not in PARA_BIRIMLERI:
         errors.append("Geçerli bir para birimi seçiniz (USD, EUR, TRY).")
 
-    kur, kur_turu = _resolve_fatura_kur(session, form, para_birimi, fatura_tarihi, errors)
+    gcb = _resolve_gcb_for_invoice(session, form.get("gcb_id"), resolved_firma, errors)
+
+    kur, kur_turu = _resolve_fatura_kur(
+        session,
+        form,
+        para_birimi,
+        fatura_tarihi,
+        errors,
+        fatura_tipi=fatura_tipi,
+        gcb=gcb,
+    )
 
     # İhracat faturalarında KDV otomatik %0
     if fatura_tipi == "SATIS_IHRACAT":
@@ -351,6 +434,7 @@ def create_sales_invoice(
 
     siparis_id = int(form["siparis_id"]) if str(form.get("siparis_id") or "").isdigit() else None
     sevkiyat_id = int(form["sevkiyat_id"]) if str(form.get("sevkiyat_id") or "").isdigit() else None
+    gcb_id = gcb.id if gcb is not None else None
 
     parsed_lines: list[dict[str, Any]] = []
     seen_lot_ids: set[int] = set()
@@ -411,7 +495,11 @@ def create_sales_invoice(
     kdv_tutari = (ara_toplam * kdv_orani / Decimal("100")).quantize(
         MONEY_QUANT, rounding=ROUND_HALF_UP
     )
-    genel_toplam = (ara_toplam + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    # 3065/11-1c İhraç Kayıtlı satışta KDV hesaplanır (tecil edilir) fakat alıcıdan tahsil edilmez
+    if fatura_tipi == "SATIS_IHRAC_KAYITLI":
+        genel_toplam = ara_toplam
+    else:
+        genel_toplam = (ara_toplam + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
     fatura_no = code_upper_opt(form.get("fatura_no")) or generate_next_fatura_no(
         session,
@@ -451,6 +539,7 @@ def create_sales_invoice(
         cari_id=cari.id,
         siparis_id=siparis_id,
         sevkiyat_id=sevkiyat_id,
+        gcb_id=gcb_id,
         banka_hesap_id=banka_hesap_id,
         fatura_tarihi=fatura_tarihi,
         vade_tarihi=vade_tarihi,
@@ -577,7 +666,22 @@ def update_sales_invoice(
     if para_birimi not in PARA_BIRIMLERI:
         errors.append("Geçerli bir para birimi seçiniz (USD, EUR, TRY).")
 
-    kur, kur_turu = _resolve_fatura_kur(session, form, para_birimi, fatura_tarihi, errors)
+    if "gcb_id" in form:
+        gcb = _resolve_gcb_for_invoice(session, form.get("gcb_id"), resolved_firma, errors)
+    else:
+        gcb = get_company_gcb(session, fatura.gcb_id, resolved_firma)
+
+    switched_to_ihracat = fatura_tipi == "SATIS_IHRACAT" and fatura.kur_turu != "alis"
+    kur, kur_turu = _resolve_fatura_kur(
+        session,
+        form,
+        para_birimi,
+        fatura_tarihi,
+        errors,
+        fatura_tipi=fatura_tipi,
+        gcb=gcb,
+        force_refetch=switched_to_ihracat,
+    )
 
     if fatura_tipi == "SATIS_IHRACAT":
         kdv_orani = Decimal("0.00")
@@ -593,6 +697,7 @@ def update_sales_invoice(
 
     siparis_id = int(form["siparis_id"]) if str(form.get("siparis_id") or "").isdigit() else None
     sevkiyat_id = int(form["sevkiyat_id"]) if str(form.get("sevkiyat_id") or "").isdigit() else None
+    gcb_id = gcb.id if gcb is not None else None
 
     parsed_lines: list[dict[str, Any]] = []
     seen_lot_ids: set[int] = set()
@@ -653,7 +758,10 @@ def update_sales_invoice(
     kdv_tutari = (ara_toplam * kdv_orani / Decimal("100")).quantize(
         MONEY_QUANT, rounding=ROUND_HALF_UP
     )
-    genel_toplam = (ara_toplam + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    if fatura_tipi == "SATIS_IHRAC_KAYITLI":
+        genel_toplam = ara_toplam
+    else:
+        genel_toplam = (ara_toplam + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
     fatura_no = code_upper_opt(form.get("fatura_no")) or fatura.fatura_no
     prev_total = fatura.genel_toplam
@@ -678,6 +786,7 @@ def update_sales_invoice(
     fatura.cari_id = cari.id
     fatura.siparis_id = siparis_id
     fatura.sevkiyat_id = sevkiyat_id
+    fatura.gcb_id = gcb_id
     fatura.banka_hesap_id = banka_hesap_id
     fatura.fatura_tarihi = fatura_tarihi
     fatura.vade_tarihi = vade_tarihi
@@ -772,7 +881,12 @@ def create_draft_invoice_from_shipment(
         ]
 
     satis_turu = str(svk.get("siparis_satis_turu") or "IHRACAT").upper()
-    fatura_tipi = "SATIS_IHRACAT" if satis_turu == "IHRACAT" else "SATIS_YURTICI"
+    if satis_turu == "IHRACAT":
+        fatura_tipi = "SATIS_IHRACAT"
+    elif satis_turu == "IHRAC_KAYITLI":
+        fatura_tipi = "SATIS_IHRAC_KAYITLI"
+    else:
+        fatura_tipi = "SATIS_YURTICI"
     kdv_orani = (
         Decimal("0.00")
         if fatura_tipi == "SATIS_IHRACAT"
@@ -781,9 +895,13 @@ def create_draft_invoice_from_shipment(
     para_birimi = str(svk.get("siparis_para_birimi") or "USD").upper()
     raw_sip_kur = svk.get("siparis_tcmb_kuru")
     kur_str = (
-        str(Decimal(raw_sip_kur))
-        if raw_sip_kur is not None and Decimal(raw_sip_kur) > Decimal("0")
-        else ""
+        ""
+        if fatura_tipi == "SATIS_IHRACAT"
+        else (
+            str(Decimal(raw_sip_kur))
+            if raw_sip_kur is not None and Decimal(raw_sip_kur) > Decimal("0")
+            else ""
+        )
     )
 
     lines: list[dict[str, Any]] = []
@@ -811,9 +929,11 @@ def create_draft_invoice_from_shipment(
             "cari_id": str(svk["cari_id"]),
             "siparis_id": str(svk["siparis_id"]) if svk.get("siparis_id") else "",
             "sevkiyat_id": str(svk["id"]),
+            "gcb_id": str(svk["gcb_id"]) if svk.get("gcb_id") else "",
             "fatura_tarihi": date.today().isoformat(),
             "para_birimi": para_birimi,
             "kur": kur_str,
+            "kur_turu": "alis" if fatura_tipi == "SATIS_IHRACAT" else "satis",
             "kdv_orani": str(kdv_orani),
             "aciklama": note,
         },
@@ -1048,6 +1168,7 @@ def get_fatura_detail(session: Session, fatura_id: int) -> dict[str, Any] | None
         .options(
             joinedload(Faturalar.firma),
             joinedload(Faturalar.cari),
+            joinedload(Faturalar.gcb),
             joinedload(Faturalar.banka_hesabi),
             joinedload(Faturalar.olusturan),
             joinedload(Faturalar.kalemler),
@@ -1067,10 +1188,35 @@ def get_fatura_detail(session: Session, fatura_id: int) -> dict[str, Any] | None
         hedef_tip="FATURA",
         hedef_id=fatura.id,
     )
+    gcb_kur_farki = (
+        calculate_invoice_gcb_kur_farki_info(
+            doviz_tutari=Decimal(fatura.ara_toplam or Decimal("0.00")),
+            fatura_para_birimi=fatura.para_birimi,
+            fatura_kuru=Decimal(fatura.kur or Decimal("1.0000")),
+            gcb_doviz=fatura.gcb.doviz,
+            gcb_kapanis_kuru=fatura.gcb.kapanis_kuru,
+        )
+        if fatura.gcb is not None
+        else None
+    )
+    is_ihrac_kayitli = fatura.fatura_tipi == "SATIS_IHRAC_KAYITLI" or (
+        siparis is not None and str(siparis.get("satis_turu") or "").upper() == "IHRAC_KAYITLI"
+    )
+    ihrac_kayitli_sure = (
+        compute_ihrac_kayitli_sure_bilgisi(
+            fatura.fatura_tarihi,
+            fiili_ihrac_tarihi=fatura.gcb.fiili_ihrac_tarihi if fatura.gcb is not None else None,
+        )
+        if is_ihrac_kayitli
+        else None
+    )
     return {
         "fatura": fatura,
         "siparis": siparis,
         "sevkiyat": sevkiyat,
+        "gcb": fatura.gcb,
+        "gcb_kur_farki": gcb_kur_farki,
+        "ihrac_kayitli_sure": ihrac_kayitli_sure,
         "reklamasyon_mahsuplari": mahsuplar,
         "reklamasyon_indirim_satirlari_tr": build_mahsup_display_rows(
             mahsuplar, fatura.para_birimi, lang="tr"
@@ -1093,7 +1239,12 @@ def build_prefill_from_source(
         svk = get_shipment_detail_for_invoice(session, sevkiyat_id)
         if svk and (firma_id is None or svk.get("firma_id") == firma_id):
             satis_turu = str(svk.get("siparis_satis_turu") or "IHRACAT").upper()
-            ftip = "SATIS_IHRACAT" if satis_turu == "IHRACAT" else "SATIS_YURTICI"
+            if satis_turu == "IHRACAT":
+                ftip = "SATIS_IHRACAT"
+            elif satis_turu == "IHRAC_KAYITLI":
+                ftip = "SATIS_IHRAC_KAYITLI"
+            else:
+                ftip = "SATIS_YURTICI"
             kdv = (
                 "0"
                 if ftip == "SATIS_IHRACAT"
@@ -1116,12 +1267,18 @@ def build_prefill_from_source(
                     "cari_id": str(svk["cari_id"]),
                     "siparis_id": str(svk["siparis_id"]) if svk.get("siparis_id") else "",
                     "sevkiyat_id": str(svk["id"]),
+                    "gcb_id": str(svk["gcb_id"]) if svk.get("gcb_id") else "",
                     "para_birimi": str(svk.get("siparis_para_birimi") or "USD").upper(),
                     "kur": (
-                        str(svk["siparis_tcmb_kuru"]).replace(".", ",")
-                        if svk.get("siparis_tcmb_kuru")
-                        else ""
+                        ""
+                        if ftip == "SATIS_IHRACAT"
+                        else (
+                            str(svk["siparis_tcmb_kuru"]).replace(".", ",")
+                            if svk.get("siparis_tcmb_kuru")
+                            else ""
+                        )
                     ),
+                    "kur_turu": "alis" if ftip == "SATIS_IHRACAT" else "satis",
                     "kdv_orani": kdv,
                     "aciklama": f"SEVKİYAT: {svk['sevkiyat_no']}",
                 },
@@ -1132,7 +1289,12 @@ def build_prefill_from_source(
         ord_d = get_order_detail_for_shipment(session, siparis_id)
         if ord_d and (firma_id is None or ord_d.get("firma_id") == firma_id):
             satis_turu = str(ord_d.get("satis_turu") or "IHRACAT").upper()
-            ftip = "SATIS_IHRACAT" if satis_turu == "IHRACAT" else "SATIS_YURTICI"
+            if satis_turu == "IHRACAT":
+                ftip = "SATIS_IHRACAT"
+            elif satis_turu == "IHRAC_KAYITLI":
+                ftip = "SATIS_IHRAC_KAYITLI"
+            else:
+                ftip = "SATIS_YURTICI"
             kdv = (
                 "0"
                 if ftip == "SATIS_IHRACAT"
@@ -1154,12 +1316,18 @@ def build_prefill_from_source(
                     "cari_id": str(ord_d["cari_id"]),
                     "siparis_id": str(ord_d["id"]),
                     "sevkiyat_id": "",
+                    "gcb_id": "",
                     "para_birimi": str(ord_d.get("para_birimi") or "USD").upper(),
                     "kur": (
-                        str(ord_d["tcmb_kuru"]).replace(".", ",")
-                        if ord_d.get("tcmb_kuru")
-                        else ""
+                        ""
+                        if ftip == "SATIS_IHRACAT"
+                        else (
+                            str(ord_d["tcmb_kuru"]).replace(".", ",")
+                            if ord_d.get("tcmb_kuru")
+                            else ""
+                        )
                     ),
+                    "kur_turu": "alis" if ftip == "SATIS_IHRACAT" else "satis",
                     "kdv_orani": kdv,
                     "aciklama": f"SİPARİŞ: {ord_d['siparis_no']}",
                 },

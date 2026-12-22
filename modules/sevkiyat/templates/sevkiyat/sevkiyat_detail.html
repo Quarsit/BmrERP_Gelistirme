@@ -99,11 +99,30 @@
     {% endif %}
   </div>
   <form method="post" action="{{ url_for('sevkiyat.sevkiyat_operasyon_update', sevkiyat_id=sevkiyat.id) }}" class="fiori-compact">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     {% set op_disabled = (sevkiyat.durum == 'İPTAL') or (not can_write('sevkiyat')) %}
     <div class="fiori-form-grid fiori-form-grid--4">
       <div class="fiori-field">
         <label class="fiori-label" for="op_bl_no">Konşimento No (B/L No)</label>
         <input id="op_bl_no" name="bl_no" type="text" class="fiori-input fiori-input--code" value="{{ sevkiyat.bl_no or '' }}" placeholder="MEDU12345678" {% if op_disabled %}disabled{% endif %}>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="op_gcb_id">
+          Kayıtlı GÇB Seç
+          {% if sevkiyat.gcb %}
+            &bull; <a href="{{ url_for('gcb.gcb_detail', gcb_id=sevkiyat.gcb.id) }}" style="font-weight:600;">Detay &rarr;</a>
+          {% elif can_write('gcb') %}
+            &bull; <a href="{{ url_for('gcb.gcb_create', sevkiyat_id=sevkiyat.id, gcb_no=sevkiyat.gcb_no or '') }}" style="font-weight:600;">+ Yeni GÇB</a>
+          {% endif %}
+        </label>
+        <select id="op_gcb_id" name="gcb_id" class="fiori-select" {% if op_disabled %}disabled{% endif %} onchange="if(this.selectedOptions[0] && this.selectedOptions[0].dataset.gcbNo){ document.getElementById('op_gcb_no').value = this.selectedOptions[0].dataset.gcbNo; }">
+          <option value="">— Serbest GÇB No / Seçilmedi —</option>
+          {% for g in (gcb_kayitlari or []) %}
+            <option value="{{ g.id }}" data-gcb-no="{{ g.gcb_no }}" {% if sevkiyat.gcb_id == g.id %}selected{% endif %}>
+              {{ g.gcb_no }} ({{ g.durum_etiketi }})
+            </option>
+          {% endfor %}
+        </select>
       </div>
       <div class="fiori-field">
         <label class="fiori-label" for="op_gcb_no">Gümrük Beyanname No (GÇB)</label>

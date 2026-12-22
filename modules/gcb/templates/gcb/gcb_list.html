@@ -1,0 +1,209 @@
+{% extends 'base.html' %}
+
+{% block title %}GÇB Takip &amp; İntaç{% endblock %}
+{% block current_app_label %}GÇB Takip &amp; İntaç{% endblock %}
+
+{% block breadcrumb %}
+<nav class="fiori-breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <a href="{{ url_for('launchpad.hub_view', hub_kodu='muhasebe-finans') }}">Muhasebe &amp; Finans</a>
+  <span class="fiori-breadcrumb-sep">/</span>
+  <span>GÇB Takip &amp; İntaç</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="fiori-page-header">
+  <div>
+    <h1 class="fiori-page-title">Gümrük Çıkış Beyannameleri (GÇB)</h1>
+    <p class="fiori-page-subtitle">GÇB tescil, fiili ihraç (intaç/kapanış) tarihi, otomatik TCMB Döviz Alış kapanış kuru ve fatura/sevkiyat bağlantıları.</p>
+  </div>
+  <div class="fiori-page-actions">
+    <a
+      href="{{ url_for('gcb.gcb_export', format='excel', q=filters.q or None, durum=filters.durum or None, doviz=filters.doviz or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--excel"
+    >Excel İndir</a>
+    <a
+      href="{{ url_for('gcb.gcb_export', format='pdf', q=filters.q or None, durum=filters.durum or None, doviz=filters.doviz or None, baslangic=filters.baslangic or None, bitis=filters.bitis or None) }}"
+      class="fiori-btn fiori-btn--export fiori-btn--pdf"
+    >PDF İndir</a>
+    {% if can_write('gcb') %}
+      <a href="{{ url_for('gcb.gcb_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni GÇB Kaydı</a>
+    {% endif %}
+  </div>
+</div>
+
+<section class="fiori-kpi-strip" aria-label="GÇB Özeti">
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Toplam GÇB</span>
+    <span class="fiori-kpi-value">{{ kpi.toplam_count }}</span>
+    <span class="fiori-kpi-sub">{{ kpi.tescil_count }} tescil &bull; {{ kpi.taslak_count }} taslak</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Kapandı (İntaçlı)</span>
+    <span class="fiori-kpi-value" style="color:var(--fiori-pos-text);">{{ kpi.kapandi_count }}</span>
+    <span class="fiori-kpi-sub">TCMB alış kuru donmuş</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Kapanan TL Matrah</span>
+    <span class="fiori-kpi-value" style="font-size:1.05rem;">{{ kpi.kapandi_tl_toplam|tr_money('TRY') }}</span>
+    <span class="fiori-kpi-sub">KDV iadesine esas TL tutar</span>
+  </div>
+  <div class="fiori-kpi-card">
+    <span class="fiori-kpi-label">Beyanname Döviz Toplamı</span>
+    {% if kpi.totals_by_pb %}
+      {% for pb, tutar in kpi.totals_by_pb.items() %}
+        <span class="fiori-kpi-value" style="font-size:1.05rem;">{{ tutar|tr_money(pb) }}</span>
+      {% endfor %}
+    {% else %}
+      <span class="fiori-kpi-value">0,00 USD</span>
+    {% endif %}
+    <span class="fiori-kpi-sub">Döviz bazlı GÇB hacmi</span>
+  </div>
+</section>
+
+{% set has_active_filters = filters.q or filters.durum or filters.doviz or filters.baslangic or filters.bitis %}
+<section class="fiori-card fiori-filterbar">
+  <form method="get" action="{{ url_for('gcb.gcb_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
+    <div class="fiori-field">
+      <label class="fiori-label" for="g_q">Arama</label>
+      <input id="g_q" name="q" type="text" class="fiori-input" value="{{ filters.q }}" placeholder="GÇB No, gümrük idaresi, GTİP, not...">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="g_durum">Durum</label>
+      <select id="g_durum" name="durum" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for kod, lbl in durumlar %}
+          <option value="{{ kod }}" {% if filters.durum == kod %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="g_pb">Döviz</label>
+      <select id="g_pb" name="doviz" class="fiori-select">
+        <option value="">Tümü</option>
+        {% for pb in para_birimleri %}
+          <option value="{{ pb }}" {% if filters.doviz == pb %}selected{% endif %}>{{ pb }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="g_bas">Başlangıç</label>
+      <input id="g_bas" name="baslangic" type="date" class="fiori-input" value="{{ filters.baslangic }}">
+    </div>
+    <div class="fiori-field">
+      <label class="fiori-label" for="g_bit">Bitiş</label>
+      <input id="g_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
+    </div>
+    {% if has_active_filters %}
+      <div class="fiori-filterbar-actions">
+        <a href="{{ url_for('gcb.gcb_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="fiori-card">
+  <div class="fiori-toolbar">
+    <h2 class="fiori-toolbar-title">GÇB Kayıtları <span class="fiori-count-badge">{{ rows|length }}</span></h2>
+  </div>
+
+  {% if rows %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th>GÇB No / Tescil</th>
+            <th>Gümrük İdaresi &amp; GTİP</th>
+            <th>Fiili İhraç (Kapanış)</th>
+            <th class="num">Beyanname Tutarı</th>
+            <th class="num">Kapanış Kuru</th>
+            <th class="num">TL Karşılığı</th>
+            <th>Bağlantılar</th>
+            <th>Durum</th>
+            <th class="actions-col">İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in rows %}
+            {% set g = entry.gcb %}
+            <tr>
+              <td>
+                <div class="code-cell">
+                  <a href="{{ url_for('gcb.gcb_detail', gcb_id=g.id) }}" style="color:var(--fiori-brand-hover); text-decoration:none;">
+                    {{ g.gcb_no }}
+                  </a>
+                </div>
+                <div class="cell-sub">Tescil: {{ g.tescil_tarihi|tr_date if g.tescil_tarihi else '—' }}{% if g.teslim_sekli %} &bull; {{ g.teslim_sekli }}{% endif %}</div>
+              </td>
+              <td>
+                <div class="primary-cell">{{ g.gumruk_idaresi or '—' }}</div>
+                <div class="cell-sub">{{ g.gtip_ozet or 'GTİP belirtilmedi' }}</div>
+              </td>
+              <td>
+                {% if g.fiili_ihrac_tarihi %}
+                  <div class="primary-cell">{{ g.fiili_ihrac_tarihi|tr_date }}</div>
+                  <div class="cell-sub">İntaç tamamlandı</div>
+                {% else %}
+                  <span class="muted-cell">Kapanış bekliyor</span>
+                {% endif %}
+              </td>
+              <td class="num primary-cell">{{ g.toplam_tutar|tr_money(g.doviz) }}</td>
+              <td class="num">
+                {% if g.kapanis_kuru is not none %}
+                  <div class="primary-cell">{{ g.kapanis_kuru|tr_rate }}</div>
+                  <div class="cell-sub">TCMB Alış</div>
+                {% else %}
+                  <span class="muted-cell">—</span>
+                {% endif %}
+              </td>
+              <td class="num">
+                {% if g.tl_tutari is not none %}
+                  {{ g.tl_tutari|tr_money('TRY') }}
+                {% else %}
+                  <span class="muted-cell">—</span>
+                {% endif %}
+              </td>
+              <td>
+                <span class="fiori-status {{ 'fiori-status--info' if entry.fatura_sayisi > 0 else 'fiori-status--neutral' }}">
+                  {{ entry.fatura_sayisi }} Fatura
+                </span>
+                {% if entry.sevkiyat_sayisi > 0 %}
+                  <span class="fiori-status fiori-status--neutral">{{ entry.sevkiyat_sayisi }} Sevkiyat</span>
+                {% endif %}
+                {% if entry.evrak_sayisi > 0 %}
+                  <span class="fiori-status fiori-status--info">{{ entry.evrak_sayisi }} Evrak</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if g.durum == 'KAPANDI' %}
+                  <span class="fiori-status fiori-status--positive">{{ g.durum_etiketi }}</span>
+                {% elif g.durum == 'TESCIL_EDILDI' %}
+                  <span class="fiori-status fiori-status--info">{{ g.durum_etiketi }}</span>
+                {% else %}
+                  <span class="fiori-status fiori-status--neutral">{{ g.durum_etiketi }}</span>
+                {% endif %}
+              </td>
+              <td class="actions-col">
+                <a href="{{ url_for('gcb.gcb_detail', gcb_id=g.id) }}" class="fiori-btn fiori-btn--sm">Detay</a>
+                {% if can_write('gcb') %}
+                  <a href="{{ url_for('gcb.gcb_edit', gcb_id=g.id) }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">Düzenle</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty">
+      <p class="fiori-empty-title">Kayıtlı GÇB bulunamadı</p>
+      <p class="fiori-empty-desc">İhracat faturaları ve sevkiyatlarınız için Gümrük Çıkış Beyannamesi kaydı açarak intaç tarihini ve TCMB Döviz Alış kapanış kurunu takip edebilirsiniz.</p>
+      {% if can_write('gcb') %}
+        <a href="{{ url_for('gcb.gcb_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni GÇB Kaydı</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

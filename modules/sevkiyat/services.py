@@ -14,6 +14,7 @@ from core.attachments import count_attachments_by_source, list_attachments
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
+from core.gcb import get_company_gcb
 from core.inventory import (
     SHIPPABLE_ORDER_STATUSES,
     get_already_shipped_lot_ids,
@@ -92,6 +93,7 @@ def list_sevkiyatlar(
         .join(Cariler, Sevkiyatlar.cari_id == Cariler.id)
         .options(
             joinedload(Sevkiyatlar.cari),
+            joinedload(Sevkiyatlar.gcb),
             joinedload(Sevkiyatlar.olusturan),
             joinedload(Sevkiyatlar.kalemler),
         )
@@ -229,6 +231,7 @@ def get_sevkiyat_detail(session: Session, sevkiyat_id: int) -> dict[str, Any] | 
         .options(
             joinedload(Sevkiyatlar.firma),
             joinedload(Sevkiyatlar.cari),
+            joinedload(Sevkiyatlar.gcb),
             joinedload(Sevkiyatlar.olusturan),
             joinedload(Sevkiyatlar.kalemler),
         )
@@ -352,6 +355,16 @@ def create_shipment(
     eta_tarihi = _parse_optional_date(form.get("eta_tarihi"), "ETA", errors)
     free_time_bitis = _parse_optional_date(form.get("free_time_bitis"), "Free Time Bitiş", errors)
 
+    linked_gcb = None
+    raw_gcb_id = str(form.get("gcb_id") or "").strip()
+    if raw_gcb_id:
+        if not raw_gcb_id.isdigit():
+            errors.append("Geçersiz GÇB seçimi.")
+        else:
+            linked_gcb = get_company_gcb(session, int(raw_gcb_id), resolved_firma)
+            if linked_gcb is None:
+                errors.append("Seçilen GÇB kaydı bulunamadı veya aktif firmaya ait değil.")
+
     if errors:
         return None, errors
 
@@ -378,7 +391,8 @@ def create_shipment(
         arac_plaka=code_upper_opt(form.get("arac_plaka")),
         sofor_bilgisi=tr_upper_opt(form.get("sofor_bilgisi")),
         gemi_acente=tr_upper_opt(form.get("gemi_acente")),
-        gcb_no=code_upper_opt(form.get("gcb_no")),
+        gcb_id=linked_gcb.id if linked_gcb is not None else None,
+        gcb_no=linked_gcb.gcb_no if linked_gcb is not None else code_upper_opt(form.get("gcb_no")),
         bl_no=code_upper_opt(form.get("bl_no")),
         gemi_adi=tr_upper_opt(form.get("gemi_adi")),
         sefer_no=code_upper_opt(form.get("sefer_no")),
@@ -609,6 +623,18 @@ def update_shipment_export_info(
     if etd_tarihi and eta_tarihi and eta_tarihi < etd_tarihi:
         errors.append("ETA (Tahmini Varış) tarihi, ETD (Tahmini Kalkış) tarihinden önce olamaz.")
 
+    has_gcb_id_field = "gcb_id" in form
+    linked_gcb = None
+    if has_gcb_id_field:
+        raw_gcb_id = str(form.get("gcb_id") or "").strip()
+        if raw_gcb_id:
+            if not raw_gcb_id.isdigit():
+                errors.append("Geçersiz GÇB seçimi.")
+            else:
+                linked_gcb = get_company_gcb(session, int(raw_gcb_id), sevkiyat.firma_id)
+                if linked_gcb is None:
+                    errors.append("Seçilen GÇB kaydı bulunamadı veya aktif firmaya ait değil.")
+
     if errors:
         return False, errors
 
@@ -626,7 +652,14 @@ def update_shipment_export_info(
     }
 
     sevkiyat.bl_no = code_upper_opt(form.get("bl_no"))
-    sevkiyat.gcb_no = code_upper_opt(form.get("gcb_no"))
+    if has_gcb_id_field:
+        sevkiyat.gcb_id = linked_gcb.id if linked_gcb is not None else None
+        if linked_gcb is not None:
+            sevkiyat.gcb_no = linked_gcb.gcb_no
+        else:
+            sevkiyat.gcb_no = code_upper_opt(form.get("gcb_no"))
+    else:
+        sevkiyat.gcb_no = code_upper_opt(form.get("gcb_no"))
     sevkiyat.gemi_adi = tr_upper_opt(form.get("gemi_adi"))
     sevkiyat.sefer_no = code_upper_opt(form.get("sefer_no"))
     sevkiyat.yukleme_limani = normalize_port_input(session, form.get("yukleme_limani"))

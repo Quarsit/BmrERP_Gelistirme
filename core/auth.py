@@ -162,6 +162,8 @@ def has_permission(module_key: str, action: str = "okuma") -> bool:
         return can_delete_stock()
     if module_key == "stok_maliyet":
         return can_edit_stock_cost() if action == "yazma" else can_view_stock_cost()
+    if module_key == "gcb":
+        return has_permission("finans", action) or has_permission("sevkiyat", action)
 
     if explicit_cards is not None and cards_grant_module_permission(explicit_cards, module_key):
         if action == "okuma":

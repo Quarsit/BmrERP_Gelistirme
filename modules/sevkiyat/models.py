@@ -9,7 +9,7 @@ from sqlalchemy import Date, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core.database import Base
-from core.models import Cariler, Firmalar, Kullanicilar, TimestampMixin
+from core.models import Cariler, Firmalar, GcbKayitlari, Kullanicilar, TimestampMixin
 
 TASIMA_TIPLERI: tuple[tuple[str, str], ...] = (
     ("KONTEYNER", "Konteyner (Denizyolu / İhracat)"),
@@ -70,6 +70,11 @@ class Sevkiyatlar(TimestampMixin, Base):
     gemi_acente: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     # İhracat Operasyon & Gümrük Alanları
+    gcb_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gcb_kayitlari.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     gcb_no: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     bl_no: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     gemi_adi: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -108,6 +113,7 @@ class Sevkiyatlar(TimestampMixin, Base):
 
     firma: Mapped[Firmalar] = relationship(Firmalar)
     cari: Mapped[Cariler] = relationship(Cariler)
+    gcb: Mapped[GcbKayitlari | None] = relationship(GcbKayitlari)
     olusturan: Mapped[Kullanicilar | None] = relationship(Kullanicilar)
     kalemler: Mapped[list[SevkiyatKalemleri]] = relationship(
         "SevkiyatKalemleri",

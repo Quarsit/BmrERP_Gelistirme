@@ -32,6 +32,7 @@
       &bull; Fatura Tarihi: {{ fatura.fatura_tarihi|tr_date }}
       {% if sevkiyat %} &bull; Sevkiyat: <a href="{{ url_for('sevkiyat.sevkiyat_detail', sevkiyat_id=sevkiyat.id) }}">{{ sevkiyat.sevkiyat_no }}</a>{% endif %}
       {% if siparis %} &bull; Sipariş: <a href="{{ url_for('siparis.siparis_detail', siparis_id=siparis.id) }}">{{ siparis.siparis_no }}</a>{% endif %}
+      {% if gcb %} &bull; GÇB: <a href="{{ url_for('gcb.gcb_detail', gcb_id=gcb.id) }}">{{ gcb.gcb_no }}</a> ({{ gcb.durum_etiketi }}){% endif %}
     </p>
   </div>
 
@@ -39,6 +40,7 @@
     {% if fatura.durum == 'TASLAK' and can_write('finans') %}
       <a href="{{ url_for('fatura.fatura_edit', fatura_id=fatura.id) }}" class="fiori-btn">Düzenle</a>
       <form method="post" action="{{ url_for('fatura.fatura_approve', fatura_id=fatura.id) }}" data-idempotent="true" style="display:inline;" onsubmit="return confirm('Faturayı onaylamak istediğinizden emin misiniz? Müşteri cari hesabına borç kaydı işlenecektir.');">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
         <button type="submit" class="fiori-btn fiori-btn--emphasized">Faturayı Onayla (Cariye İşle)</button>
       </form>
     {% endif %}
@@ -76,7 +78,7 @@
     <div class="lot-metric">
       <span class="lot-metric-label">KDV (%{{ fatura.kdv_orani|tr_num(0) }})</span>
       <span class="lot-metric-val">{{ fatura.kdv_tutari|tr_money(fatura.para_birimi) }}</span>
-      <span class="lot-metric-sub">{{ 'İhracat İstisnası' if fatura.fatura_tipi == 'SATIS_IHRACAT' else 'Yurt İçi KDV' }}</span>
+      <span class="lot-metric-sub">{{ 'İhracat İstisnası' if fatura.fatura_tipi == 'SATIS_IHRACAT' else ('Tecil-Terkin (3065/11-1c)' if fatura.fatura_tipi == 'SATIS_IHRAC_KAYITLI' else 'Yurt İçi KDV') }}</span>
     </div>
     <div class="lot-metric lot-metric--highlight">
       <span class="lot-metric-label">Genel Toplam</span>
@@ -91,6 +93,41 @@
       <span class="lot-metric-sub">Ödenen: {{ odenen_tutar|tr_money(fatura.para_birimi) }}{% if fatura.cari_hareket_id %} &bull; CH #{{ fatura.cari_hareket_id }}{% endif %}</span>
     </div>
   </div>
+  {% if gcb %}
+    <div class="fiori-callout" style="margin-top:0.65rem; margin-bottom:0;">
+      <strong>Bağlı GÇB:</strong>
+      <a href="{{ url_for('gcb.gcb_detail', gcb_id=gcb.id) }}">{{ gcb.gcb_no }}</a>
+      &bull; Durum: <strong>{{ gcb.durum_etiketi }}</strong>
+      {% if gcb.tescil_tarihi %} &bull; Tescil: {{ gcb.tescil_tarihi|tr_date }}{% endif %}
+      {% if gcb.fiili_ihrac_tarihi %} &bull; Fiili İhraç (Kapanış): {{ gcb.fiili_ihrac_tarihi|tr_date }}{% endif %}
+      {% if gcb.kapanis_kuru %} &bull; GÇB Kapanış Kuru: {{ gcb.kapanis_kuru|tr_rate }} (TCMB Döviz Alış){% endif %}
+      {% if gcb_kur_farki and gcb_kur_farki.hesaplandi and gcb_kur_farki.fark_var %}
+        <div style="margin-top:0.3rem; font-size:0.82rem;">
+          <strong>GÇB Kur Farkı Bilgisi:</strong>
+          Kesim TL: {{ gcb_kur_farki.kesim_tl|tr_money('TRY') }}
+          &rarr; Kapanış TL: {{ gcb_kur_farki.kapanis_tl|tr_money('TRY') }}
+          &bull; Fark:
+          <strong style="color:{{ 'var(--fiori-pos-text)' if gcb_kur_farki.fark_tl > 0 else 'var(--fiori-neg-text)' }};">
+            {{ '+' if gcb_kur_farki.fark_tl > 0 else '' }}{{ gcb_kur_farki.fark_tl|tr_money('TRY') }}
+          </strong>
+          <span class="muted-cell">(Bilgi amaçlıdır; fatura geçmiş kaydı değiştirilmez)</span>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+  {% if ihrac_kayitli_sure %}
+    <div class="fiori-callout" style="margin-top:0.55rem; margin-bottom:0;">
+      <strong>İhraç Kayıtlı Süre Takibi (3065/11-1c):</strong>
+      Yasal Son Tarih: <strong>{{ ihrac_kayitli_sure.yasal_son_tarih|tr_date }}</strong>
+      {% if ihrac_kayitli_sure.kapandi_mi %}
+        &bull; <span class="fiori-status fiori-status--positive">GÇB Kapandı ({{ ihrac_kayitli_sure.fiili_ihrac_tarihi|tr_date }})</span>
+      {% elif ihrac_kayitli_sure.kalan_gun < 0 %}
+        &bull; <span class="fiori-status fiori-status--negative">Süresi {{ (-ihrac_kayitli_sure.kalan_gun) }} gün geçti (+{{ ihrac_kayitli_sure.ek_sure_hakki_gun }} gün ek süre hakkı kontrol edilmeli)</span>
+      {% else %}
+        &bull; <span class="fiori-status {{ 'fiori-status--critical' if ihrac_kayitli_sure.kalan_gun <= 15 else 'fiori-status--info' }}">Kalan Süre: {{ ihrac_kayitli_sure.kalan_gun }} gün (+{{ ihrac_kayitli_sure.ek_sure_hakki_gun }} gün ek süre hakkı)</span>
+      {% endif %}
+    </div>
+  {% endif %}
   {% if fatura.aciklama %}
     <div class="fiori-callout" style="margin-top:0.65rem; margin-bottom:0;">
       <strong>Açıklama:</strong> {{ fatura.aciklama }}
@@ -164,6 +201,7 @@
   <section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
     <h2 class="fiori-section-heading" style="color:var(--fiori-neg-text);">Faturayı İptal Et</h2>
     <form method="post" action="{{ url_for('fatura.fatura_cancel', fatura_id=fatura.id) }}" style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <div class="fiori-field" style="flex:1 1 320px;">
         <label class="fiori-label" for="ftr_iptal_gerekce">İptal Gerekçesi <span class="req">*</span></label>
         <input id="ftr_iptal_gerekce" name="gerekce" type="text" class="fiori-input" minlength="5" required placeholder="Örn: Hatalı fiyat/miktar veya müşteri mutabakat düzeltmesi...">

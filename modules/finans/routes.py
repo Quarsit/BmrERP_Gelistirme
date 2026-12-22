@@ -721,6 +721,93 @@ def kdv_iade_delete(dosya_id: int):
     return redirect(url_for("kdv_iade.kdv_iade_list", donem=donem))
 
 
+@kdv_iade_bp.route("/kdv-iade/export", methods=["GET"])
+@require_permission("finans", "okuma")
+def kdv_iade_export():
+    """Seçili dönemin KDV İade & Bağlı GÇB TL Matrah Dökümünü Excel/PDF olarak dışa aktarır."""
+    db = get_db()
+    firma_id = get_active_firma_id()
+    fmt = request.args.get("format", "excel").strip().lower()
+    raw_donem = request.args.get("donem", "").strip()
+    try:
+        active_donem, _, _ = parse_donem(raw_donem or None)
+    except ValueError:
+        active_donem, _, _ = parse_donem(None)
+
+    kdv_ozet = calculate_monthly_kdv_summary(db, firma_id=firma_id, donem=active_donem)
+    gcb_rows = kdv_ozet.get("gcb_faturalar", [])
+
+    columns = [
+        ReportColumn("Fatura No", align="left", weight=13),
+        ReportColumn("Fatura Tarihi", align="center", weight=9),
+        ReportColumn("Müşteri", align="left", weight=17),
+        ReportColumn("GÇB No", align="left", weight=14),
+        ReportColumn("Tescil Tarihi", align="center", weight=9),
+        ReportColumn("Fiili İhraç (Kapanış)", align="center", weight=10),
+        ReportColumn("Kapanış Kuru", align="right", num_format="#,##0.0000", pdf_decimals=4, weight=9),
+        ReportColumn("Döviz Matrah", align="right", num_format="#,##0.00", pdf_decimals=2, weight=10),
+        ReportColumn("Döviz", align="center", weight=5),
+        ReportColumn("TL Matrah", align="right", num_format="#,##0.00", pdf_decimals=2, weight=12),
+        ReportColumn("İhraç Kayıtlı Süre", align="center", weight=11),
+    ]
+
+    export_rows: list[list[object]] = []
+    for item in gcb_rows:
+        sure = item.get("ihrac_kayitli_sure")
+        if sure is None:
+            sure_txt = "Doğrudan İhracat"
+        elif sure["kapandi_mi"]:
+            sure_txt = "Kapandı"
+        else:
+            sure_txt = f"{sure['kalan_gun']} gün kaldı"
+
+        export_rows.append(
+            [
+                item["fatura_no"],
+                format_tr_date(item["fatura_tarihi"]),
+                item["cari_unvan"],
+                item["gcb_no"] or "-",
+                format_tr_date(item["tescil_tarihi"]) if item["tescil_tarihi"] else "-",
+                format_tr_date(item["fiili_ihrac_tarihi"]) if item["fiili_ihrac_tarihi"] else "-",
+                item["kapanis_kuru"] if item["kapanis_kuru"] is not None else "-",
+                item["doviz_matrah"],
+                item["para_birimi"],
+                item["tl_matrah"],
+                sure_txt,
+            ]
+        )
+
+    totals_row = [
+        "TOPLAM",
+        f"{len(gcb_rows)} Fatura",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "TRY",
+        kdv_ozet.get("gcb_toplam_tl_matrah", Decimal("0.00")),
+        "",
+    ]
+
+    return send_table_export(
+        fmt=fmt,
+        filename_prefix=f"kdv_iade_gcb_ozeti_{active_donem}",
+        title=f"KDV İADE & BAĞLI GÇB TL MATRAH ÖZETİ ({active_donem})",
+        columns=columns,
+        rows=export_rows,
+        totals_row=totals_row,
+        filter_summary=build_filter_summary(
+            [
+                ("Dönem", active_donem),
+                ("Devreden/İade KDV", f"{format_tr_number(kdv_ozet['devreden_iade_kdv'], 2)} TRY"),
+            ]
+        ),
+        orientation="landscape",
+    )
+
+
 @kdv_iade_bp.route("/api/kdv-ozet", methods=["GET"])
 @require_permission("finans", "okuma")
 def api_kdv_ozet():

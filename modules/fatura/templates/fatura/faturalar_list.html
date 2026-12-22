@@ -137,7 +137,10 @@
                     {{ f.fatura_no }}
                   </a>
                 </div>
-                <div class="cell-sub">{{ f.fatura_tarihi|tr_date }}{% if f.vade_tarihi %} &bull; Vade: {{ f.vade_tarihi|tr_date }}{% endif %}</div>
+                <div class="cell-sub">
+                  {{ f.fatura_tarihi|tr_date }}{% if f.vade_tarihi %} &bull; Vade: {{ f.vade_tarihi|tr_date }}{% endif %}
+                  {% if f.gcb %} &bull; GÇB: {{ f.gcb.gcb_no }}{% endif %}
+                </div>
               </td>
               <td>
                 <div class="primary-cell">{{ f.cari.unvan if f.cari else '-' }}</div>

@@ -352,6 +352,18 @@ CARD_CATALOG: dict[str, HubCardSpec] = {
         footer="BL, GÇB, Free Time & Packing List",
         permission_key="sevkiyat",
     ),
+    "gcb-takip": HubCardSpec(
+        key="gcb-takip",
+        title="GÇB Takip & İntaç",
+        subtitle="Gümrük Çıkış Beyannamesi tescil/intaç takibi, TCMB alış kapanış kuru ve kur farkı",
+        endpoint="gcb.gcb_list",
+        fallback_url="/gcb/",
+        icon="document",
+        accent="indigo",
+        unit="Kayıtlı GÇB",
+        footer="Tescil • İntaç • Kapanış Kuru",
+        permission_key="gcb",
+    ),
     # --- Yönetim Panosu Kartları (Derin Linkli Tanım & Analiz Kartları) ---
     "tanim-kdv": HubCardSpec(
         key="tanim-kdv",
@@ -705,6 +717,7 @@ HUB_SPECS: tuple[HubSpec, ...] = (
             "sabit-giderler",
             "nakit-plan",
             "kdv-iade",
+            "gcb-takip",
             "cek-senetler",
             "iade-reklamasyon-konsinye",
             "stok-maliyetleri",
@@ -897,6 +910,7 @@ HUB_SPECS: tuple[HubSpec, ...] = (
             "depo-sahalar",
             "sevkiyat-konteyner",
             "ihracat-operasyon",
+            "gcb-takip",
         ),
         yonetim_cards=(
             "tanim-depolar",
@@ -1043,6 +1057,7 @@ CARD_TO_MODULE_PERMS: dict[str, tuple[str, ...]] = {
     "depo-sahalar": ("stok",),
     "sevkiyat-konteyner": ("sevkiyat", "siparis", "stok"),
     "ihracat-operasyon": ("sevkiyat", "siparis", "stok"),
+    "gcb-takip": ("finans", "sevkiyat"),
     "tanim-kdv": ("master_data",),
     "tanim-tevkifat": ("master_data",),
     "tanim-odeme-sekilleri": ("master_data",),
@@ -1168,6 +1183,8 @@ def resolve_endpoint_card_key(endpoint: str | None, args: dict[str, Any] | None 
         return "tanim-yuzey-islemleri"
     if ep.startswith("fatura."):
         return "satis-faturalari"
+    if ep.startswith("gcb."):
+        return "gcb-takip"
     if ep.startswith("gelen_fatura."):
         return "gelen-faturalar"
     if ep in ("finans.nakit_akisi", "finans.nakit_akisi_export"):
@@ -1271,6 +1288,7 @@ def resolve_parent_hub(
     elif (
         ep.startswith("cari.")
         or ep.startswith("fatura.")
+        or ep.startswith("gcb.")
         or ep.startswith("gelen_fatura.")
         or ep.startswith("finans.")
         or ep.startswith("kdv_iade.")
@@ -1361,6 +1379,10 @@ def resolve_back_fallback_url(endpoint: str | None) -> str:
         if ep == "fatura.faturalar_list":
             return _safe_url("launchpad.hub_view", "/hub/muhasebe-finans", hub_kodu="muhasebe-finans")
         return _safe_url("fatura.faturalar_list", "/fatura/")
+    if ep.startswith("gcb."):
+        if ep == "gcb.gcb_list":
+            return _safe_url("launchpad.hub_view", "/hub/muhasebe-finans", hub_kodu="muhasebe-finans")
+        return _safe_url("gcb.gcb_list", "/gcb/")
     if ep.startswith("gelen_fatura."):
         if ep == "gelen_fatura.gelen_faturalar_list":
             return _safe_url("launchpad.hub_view", "/hub/muhasebe-finans", hub_kodu="muhasebe-finans")
@@ -1591,7 +1613,12 @@ def build_context_subnav(
         ]
 
     # 4) Satış & Lojistik Grubu
-    elif ep.startswith("siparis.") or ep.startswith("sevkiyat.") or ep.startswith("fatura."):
+    elif (
+        ep.startswith("siparis.")
+        or ep.startswith("sevkiyat.")
+        or ep.startswith("fatura.")
+        or ep.startswith("gcb.")
+    ):
         group_label = "Satış & Lojistik"
         raw_tabs = [
             {
@@ -1611,6 +1638,12 @@ def build_context_subnav(
                 "url": _safe_url("sevkiyat.ihracat_operasyon_list", "/sevkiyat/ihracat-operasyon"),
                 "active": ep == "sevkiyat.ihracat_operasyon_list",
                 "visible": _allow_read("sevkiyat"),
+            },
+            {
+                "label": "GÇB Takip & İntaç",
+                "url": _safe_url("gcb.gcb_list", "/gcb/"),
+                "active": ep.startswith("gcb."),
+                "visible": _allow_read("gcb"),
             },
             {
                 "label": "Satış Faturaları",

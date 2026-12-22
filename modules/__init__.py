@@ -13,6 +13,7 @@ def register_all_modules() -> None:
     from modules.eposta import get_module_spec as get_eposta_spec
     from modules.fatura import get_module_spec as get_fatura_spec
     from modules.finans import get_module_spec as get_finans_spec
+    from modules.gcb import get_module_spec as get_gcb_spec
     from modules.gelen_fatura import get_module_spec as get_gelen_fatura_spec
     from modules.launchpad import get_module_spec as get_launchpad_spec
     from modules.master_data import get_module_spec as get_master_data_spec
@@ -32,6 +33,7 @@ def register_all_modules() -> None:
     module_registry.register(get_uretim_spec())
     module_registry.register(get_siparis_spec())
     module_registry.register(get_sevkiyat_spec())
+    module_registry.register(get_gcb_spec())
     module_registry.register(get_fatura_spec())
     module_registry.register(get_gelen_fatura_spec())
     module_registry.register(get_finans_spec())

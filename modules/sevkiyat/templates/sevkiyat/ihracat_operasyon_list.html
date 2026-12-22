@@ -20,6 +20,7 @@
     <p class="fiori-page-subtitle">Konşimento (BL), GÇB, gemi/liman takibi, Free Time (demurrage/detention) alarmı, Packing List ve merkezi dijital evrak arşivi.</p>
   </div>
   <div class="fiori-page-actions">
+    <a href="{{ url_for('gcb.gcb_list') }}" class="fiori-btn">GÇB Takip &amp; İntaç</a>
     <a href="{{ url_for('sevkiyat.sevkiyat_list') }}" class="fiori-btn">Sevkiyat Listesi</a>
     {% if can_write('sevkiyat') %}
       <a href="{{ url_for('sevkiyat.sevkiyat_create') }}" class="fiori-btn fiori-btn--emphasized">+ Yeni Sevkiyat</a>
@@ -130,7 +131,14 @@
               </td>
               <td>
                 <div class="primary-cell" style="font-size:12.5px;">BL: {{ svk.bl_no or '-' }}</div>
-                <div class="cell-sub">GÇB: {{ svk.gcb_no or '-' }}</div>
+                <div class="cell-sub">
+                  GÇB:
+                  {% if svk.gcb %}
+                    <a href="{{ url_for('gcb.gcb_detail', gcb_id=svk.gcb.id) }}" style="color:var(--fiori-brand-hover); text-decoration:none; font-weight:600;">{{ svk.gcb.gcb_no }}</a>
+                  {% else %}
+                    {{ svk.gcb_no or '-' }}
+                  {% endif %}
+                </div>
               </td>
               <td>
                 <div class="primary-cell" style="font-weight:500;">{{ svk.gemi_adi or svk.gemi_acente or '-' }}{% if svk.sefer_no %} / {{ svk.sefer_no }}{% endif %}</div>

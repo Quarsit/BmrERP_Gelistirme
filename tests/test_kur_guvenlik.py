@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 import core.database as core_db
 from core.database import Base, seed_default_company_and_admin, seed_default_definitions
-from core.models import Cariler, DovizKurlari, Firmalar, Kullanicilar
+from core.models import Cariler, DovizKurlari, Firmalar, GcbKayitlari, Kullanicilar
 from core.tcmb import (
     DesteklenmeyenParaBirimiError,
     KurBulunamadiError,
@@ -154,18 +154,36 @@ def _form(cari_id: int, **extra) -> dict:
 LINES = [{"aciklama": "TRAVERTEN PLAKA", "miktar": "10", "birim": "M2", "birim_fiyat": "20"}]
 
 
-def test_sales_invoice_freezes_selected_kur_turu(kur_env):
+def test_sales_invoice_freezes_selected_kur_turu_and_forces_alis_on_ihracat(kur_env):
     with kur_env() as s:
         firma = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
         cari = s.scalar(select(Cariler).where(Cariler.cari_kodu == "MUS-KUR-01"))
+
+        # 1) İhracat faturasında kur_turu="satis" (veya kur="40,0000" ile birlikte) gönderilse bile backend "alis" zorlar
+        ihr_forced, errs = create_sales_invoice(
+            s,
+            _form(cari.id, fatura_tipi="SATIS_IHRACAT", kur_turu="satis", kur="40,0000", fatura_no="KT-IHR-FORCE"),
+            lines=LINES,
+            firma_id=firma.id,
+        )
+        assert not errs and ihr_forced is not None
+        assert ihr_forced.kur_turu == "alis" and ihr_forced.kur == Decimal("39.8000")
+
+        # 2) İhracat dışı (SATIS_YURTICI) faturada kullanıcının seçtiği "satis" ve "alis" kur türü korunur
         satis, errs = create_sales_invoice(
-            s, _form(cari.id, kur_turu="satis", fatura_no="KT-SATIS"), lines=LINES, firma_id=firma.id
+            s,
+            _form(cari.id, fatura_tipi="SATIS_YURTICI", kur_turu="satis", fatura_no="KT-SATIS"),
+            lines=LINES,
+            firma_id=firma.id,
         )
         assert not errs and satis is not None
         assert satis.kur == Decimal("40.0000") and satis.kur_turu == "satis"
 
         alis, errs = create_sales_invoice(
-            s, _form(cari.id, kur_turu="alis", fatura_no="KT-ALIS"), lines=LINES, firma_id=firma.id
+            s,
+            _form(cari.id, fatura_tipi="SATIS_YURTICI", kur_turu="alis", fatura_no="KT-ALIS"),
+            lines=LINES,
+            firma_id=firma.id,
         )
         assert not errs and alis is not None
         assert alis.kur == Decimal("39.8000") and alis.kur_turu == "alis"
@@ -176,13 +194,95 @@ def test_sales_invoice_freezes_selected_kur_turu(kur_env):
         s.commit()
         s.refresh(alis)
         assert alis.kur == Decimal("39.8000")
+        row.usd_alis = Decimal("39.8000")
+        s.commit()
 
-        # Düzenlemede kur boşsa seçilen türe göre yeniden getirilir
+        # Yurt içi düzenlemede kur boşsa seçilen türe ("satis") göre yeniden getirilir
         ok_fatura, errs = update_sales_invoice(
-            s, alis, _form(cari.id, kur_turu="satis", fatura_no="KT-ALIS", kur=""), lines=LINES
+            s,
+            alis,
+            _form(cari.id, fatura_tipi="SATIS_YURTICI", kur_turu="satis", fatura_no="KT-ALIS", kur=""),
+            lines=LINES,
         )
         assert not errs
         assert ok_fatura.kur_turu == "satis" and ok_fatura.kur == Decimal("40.0000")
+
+        # Yurt içi (satis=40,0000) taslak fatura İhracata çevrilirse otomatik TCMB Döviz Alış'a (39,8000) kilitlenir
+        ok_ihr, errs = update_sales_invoice(
+            s,
+            ok_fatura,
+            _form(cari.id, fatura_tipi="SATIS_IHRACAT", kur_turu="satis", fatura_no="KT-ALIS", kur="40,0000"),
+            lines=LINES,
+        )
+        assert not errs
+        assert ok_ihr.kur_turu == "alis" and ok_ihr.kur == Decimal("39.8000")
+
+        # 3) Bağlı GÇB kapanış tarihi (fiili_ihrac_tarihi) varsa o günün TCMB Döviz Alış Kuru esas alınır
+        s.add(
+            DovizKurlari(
+                tarih=date(2026, 12, 18),
+                usd_alis=Decimal("41.1500"),
+                usd_satis=Decimal("41.3500"),
+                eur_alis=Decimal("44.9000"),
+                eur_satis=Decimal("45.1000"),
+            )
+        )
+        gcb_kapali = GcbKayitlari(
+            firma_id=firma.id,
+            gcb_no="26350100EX111111",
+            tescil_tarihi=date(2026, 12, 14),
+            fiili_ihrac_tarihi=date(2026, 12, 18),
+            doviz="USD",
+            toplam_tutar=Decimal("200.00"),
+            kapanis_kuru=Decimal("41.1500"),
+            durum="KAPANDI",
+        )
+        gcb_acik = GcbKayitlari(
+            firma_id=firma.id,
+            gcb_no="26350100EX222222",
+            tescil_tarihi=date(2026, 12, 14),
+            fiili_ihrac_tarihi=None,
+            doviz="USD",
+            toplam_tutar=Decimal("200.00"),
+            durum="TESCIL_EDILDI",
+        )
+        s.add_all([gcb_kapali, gcb_acik])
+        s.commit()
+
+        ftr_gcb_kapali, errs = create_sales_invoice(
+            s,
+            _form(
+                cari.id,
+                fatura_tipi="SATIS_IHRACAT",
+                fatura_tarihi="2026-12-14",
+                gcb_id=str(gcb_kapali.id),
+                kur_turu="satis",
+                fatura_no="KT-GCB-KAPALI",
+            ),
+            lines=LINES,
+            firma_id=firma.id,
+        )
+        assert not errs and ftr_gcb_kapali is not None
+        assert ftr_gcb_kapali.kur_turu == "alis"
+        assert ftr_gcb_kapali.kur == Decimal("41.1500")
+
+        # GÇB kapanışı henüz yoksa fatura tarihinin TCMB Döviz Alış Kuru (39.8000) dondurulur
+        ftr_gcb_acik, errs = create_sales_invoice(
+            s,
+            _form(
+                cari.id,
+                fatura_tipi="SATIS_IHRACAT",
+                fatura_tarihi="2026-12-14",
+                gcb_id=str(gcb_acik.id),
+                kur_turu="satis",
+                fatura_no="KT-GCB-ACIK",
+            ),
+            lines=LINES,
+            firma_id=firma.id,
+        )
+        assert not errs and ftr_gcb_acik is not None
+        assert ftr_gcb_acik.kur_turu == "alis"
+        assert ftr_gcb_acik.kur == Decimal("39.8000")
 
 
 def test_sales_invoice_stops_when_no_tcmb_rate(kur_env):
@@ -320,15 +420,19 @@ def test_fatura_and_gelen_fatura_http_kur_endpoints_and_ui(kur_env):
     app.config["TESTING"] = True
     client = app.test_client()
 
-    # Satış faturası kur API: alış vs satış ve bulunamayan tarih için 404
+    # Satış faturası kur API: alış vs satış, ihracatta otomatik alış kilidi ve bulunamayan tarih için 404
     r_alis = client.get("/fatura/api/tcmb-kur?tarih=2026-12-14&para_birimi=USD&kur_turu=alis")
     assert r_alis.status_code == 200 and r_alis.get_json()["kur"] == "39,8000"
-    r_satis = client.get("/fatura/api/tcmb-kur?tarih=2026-12-14&para_birimi=USD&kur_turu=satis")
+    r_satis = client.get("/fatura/api/tcmb-kur?tarih=2026-12-14&para_birimi=USD&kur_turu=satis&fatura_tipi=SATIS_YURTICI")
     assert r_satis.status_code == 200 and r_satis.get_json()["kur"] == "40,0000"
+    r_ihr_lock = client.get("/fatura/api/tcmb-kur?tarih=2026-12-14&para_birimi=USD&kur_turu=satis&fatura_tipi=SATIS_IHRACAT")
+    assert r_ihr_lock.status_code == 200
+    assert r_ihr_lock.get_json()["kur_turu"] == "alis" and r_ihr_lock.get_json()["kur"] == "39,8000"
     r_404 = client.get("/fatura/api/tcmb-kur?tarih=2026-06-01&para_birimi=USD&kur_turu=satis")
     assert r_404.status_code == 404 and "TCMB kuru bulunamadı" in r_404.get_json()["hata"]
 
     form_html = client.get("/fatura/yeni").get_data(as_text=True)
+    assert "TCMB Döviz Alış — Mevzuat Gereği Otomatik" in form_html
     assert "TCMB Döviz Alış" in form_html
     assert "TCMB Döviz Satış" in form_html
 
@@ -367,5 +471,8 @@ def test_postgres_idempotent_schema_upgrade_includes_new_columns(monkeypatch):
     assert "ALTER TABLE gelen_faturalar ADD COLUMN IF NOT EXISTS gumruk_beyanname_tarihi DATE" in joined
     assert "ALTER TABLE gelen_faturalar ADD COLUMN IF NOT EXISTS gumruk_beyanname_kuru NUMERIC(12, 4)" in joined
     assert "ALTER TABLE kullanicilar ADD COLUMN IF NOT EXISTS sifre_degistir_zorunlu BOOLEAN" in joined
+    assert "CREATE TABLE IF NOT EXISTS gcb_kayitlari" in joined
+    assert "ALTER TABLE faturalar ADD COLUMN IF NOT EXISTS gcb_id INTEGER REFERENCES gcb_kayitlari(id)" in joined
+    assert "ALTER TABLE sevkiyatlar ADD COLUMN IF NOT EXISTS gcb_id INTEGER REFERENCES gcb_kayitlari(id)" in joined
 
 
