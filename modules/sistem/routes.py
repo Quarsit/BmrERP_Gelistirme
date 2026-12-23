@@ -372,6 +372,8 @@ def admin_yedekleme_bulut_esitle():
     )
     safe_commit(db)
     flash_success(f"Yerel yedekler bulutla başarıyla eşitlendi: {res['remote']}.")
+    if res.get("warning"):
+        flash_warning(str(res["warning"]))
     return redirect(url_for("sistem.admin_yedekleme", tab="bulut"))
 
 

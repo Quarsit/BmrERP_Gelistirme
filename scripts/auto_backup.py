@@ -45,8 +45,11 @@ def run_auto_backup(
 
     settings = load_backup_settings(backup_dir)
     cloud_status = get_cloud_status(backup_dir)
-    if upload_cloud and settings["cloud_enabled"] and not cloud_status["rclone_available"]:
-        warnings.append(cloud_status["warning"] or "rclone bulunamadı; yalnızca yerel yedek alındı.")
+    if upload_cloud and settings["cloud_enabled"]:
+        if not cloud_status["rclone_available"]:
+            warnings.append(cloud_status["warning"] or "rclone bulunamadı; yalnızca yerel yedek alındı.")
+        elif cloud_status.get("encryption_warning") and cloud_status["warning"] is None:
+            warnings.append(str(cloud_status["encryption_warning"]))
 
     system_info = None
     if include_system:

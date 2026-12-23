@@ -85,6 +85,10 @@ Doğal taş (mermer, traverten, blok/plaka/ebatlı) işletmeleri için **SAP Fio
 3. **Otomatik Gece Yedekleme:**
    - Windows Görev Zamanlayıcı: `.venv\Scripts\python.exe scripts\auto_backup.py`
    - Linux / Pardus `cron`: `.venv/bin/python scripts/auto_backup.py`
+4. **Şifreli Bulut Yedeği & `ERP_SMTP_KEY` Güvenliği:**
+   - `.env` dosyası ve kurumsal e-posta parolalarını çözen **`ERP_SMTP_KEY` anahtarı yedek arşivlerine dahil edilmez**; parola yöneticisinde ve çevrimdışı güvenli kasada ayrıca saklanmalıdır.
+   - `rclone crypt` veya `GPG` (`BACKUP_GPG_PASSPHRASE` / `BACKUP_GPG_RECIPIENT`) ile şifreli bulut yedeği kurulumu, geri yükleme adımları ve aylık tatbikat kontrol listesi için: **[docs/yedekleme_guvenligi.md](docs/yedekleme_guvenligi.md)**
+   - Alembic veritabanı şema göç (`stamp head`, `revision --autogenerate`, `upgrade head`, `downgrade -1`) rehberi için: **[docs/alembic_kullanim.md](docs/alembic_kullanim.md)**
 
 ---
 

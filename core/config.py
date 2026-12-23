@@ -68,5 +68,8 @@ class Config:
         "on",
     }
     BACKUP_RCLONE_REMOTE: str = os.getenv("BACKUP_RCLONE_REMOTE", "").strip()
+    BACKUP_RCLONE_CRYPT_MODE: bool = _parse_bool_env("BACKUP_RCLONE_CRYPT_MODE", False)
+    BACKUP_GPG_PASSPHRASE: str = os.getenv("BACKUP_GPG_PASSPHRASE", "").strip()
+    BACKUP_GPG_RECIPIENT: str = os.getenv("BACKUP_GPG_RECIPIENT", "").strip()
     BACKUP_RETENTION_DAYS: int = max(1, int(os.getenv("BACKUP_RETENTION_DAYS", "30") or "30"))
     MAX_ATTACHMENT_BYTES: int = 15 * 1024 * 1024  # 15 MB

@@ -47,6 +47,16 @@
 </div>
 {% endif %}
 
+{% if cloud_status.encryption_warning %}
+<div class="fiori-msg fiori-msg--critical" role="alert" style="margin-bottom: 0.75rem;">
+  <strong>Şifresiz Bulut Yedeği Uyarısı:</strong> {{ cloud_status.encryption_warning }}
+</div>
+{% endif %}
+
+<div class="fiori-msg fiori-msg--information" role="status" style="margin-bottom: 0.75rem;">
+  <strong>Anahtar Güvenliği Hatırlatması:</strong> <code>.env</code> dosyası ve kurumsal e-posta parolalarını çözen <code>ERP_SMTP_KEY</code> anahtarı güvenlik gereği sistem/veri yedeklerine <strong>dahil edilmez</strong>. Felaket kurtarma sonrasında SMTP parolalarının çözülebilmesi için <code>ERP_SMTP_KEY</code> değerini parola yöneticisinde veya çevrimdışı güvenli kasada ayrıca saklayın (ayrıntılar: <code>docs/yedekleme_guvenligi.md</code>).
+</div>
+
 <!-- Özet KPI Kartları -->
 <section class="fiori-card fiori-object-section fiori-compact">
   <div class="fiori-form-grid fiori-form-grid--4">
@@ -86,7 +96,7 @@
     </div>
 
     <div class="lot-metric">
-      <span class="lot-metric-label">Bulut (rclone) &amp; Saklama</span>
+      <span class="lot-metric-label">Bulut (rclone) &amp; Şifreleme</span>
       <span class="lot-metric-val">
         {% if cloud_status.ready %}
           <span class="fiori-status fiori-status--positive">Aktif</span>
@@ -95,9 +105,13 @@
         {% else %}
           <span class="fiori-status fiori-status--neutral">Pasif</span>
         {% endif %}
-        <span style="font-size:0.82rem;font-weight:500;margin-left:4px;">{{ settings.retention_days }} gün</span>
+        {% if cloud_status.encrypted %}
+          <span class="fiori-status fiori-status--positive">{{ cloud_status.encryption_label }}</span>
+        {% else %}
+          <span class="fiori-status fiori-status--critical">{{ cloud_status.encryption_label }}</span>
+        {% endif %}
       </span>
-      <span class="lot-metric-sub">{{ settings.rclone_remote or 'Uzak hedef tanımlı değil' }}</span>
+      <span class="lot-metric-sub">{{ settings.rclone_remote or 'Uzak hedef tanımlı değil' }} &middot; {{ settings.retention_days }} gün saklama</span>
     </div>
   </div>
 </section>

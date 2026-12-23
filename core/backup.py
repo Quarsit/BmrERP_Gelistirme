@@ -12,6 +12,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -26,16 +27,22 @@ from sqlalchemy.engine.url import make_url
 
 from core.config import BASE_DIR, Config
 
-ALLOWED_BACKUP_EXTENSIONS: frozenset[str] = frozenset({".sql", ".dump", ".backup", ".gz", ".zip"})
+ALLOWED_BACKUP_EXTENSIONS: frozenset[str] = frozenset(
+    {".sql", ".dump", ".backup", ".gz", ".zip", ".gpg"}
+)
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_BACKUP_INCLUDE_FILES: tuple[str, ...] = (
     "app.py",
     "requirements.txt",
+    "alembic.ini",
     "kur.ps1",
     "kur.sh",
     ".env.example",
 )
 SYSTEM_BACKUP_INCLUDE_DIRS: tuple[str, ...] = (
+    "alembic",
     "core",
     "modules",
     "templates",
@@ -331,13 +338,228 @@ def find_rclone_binary() -> str | None:
     return shutil.which("rclone")
 
 
+def find_gpg_binary() -> str | None:
+    """Sistemdeki gpg (GnuPG) çalıştırılabilir dosyasını bulur."""
+    explicit = os.getenv("GPG_PATH", "").strip()
+    if explicit and Path(explicit).is_file():
+        return explicit
+    found = shutil.which("gpg")
+    if found:
+        return found
+    if sys.platform == "win32":
+        candidates = (
+            Path(r"C:\Program Files (x86)\GnuPG\bin\gpg.exe"),
+            Path(r"C:\Program Files\GnuPG\bin\gpg.exe"),
+            Path(r"C:\Program Files\Git\usr\bin\gpg.exe"),
+        )
+        for cand in candidates:
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
+def get_backup_encryption_status(rclone_remote: str = "") -> dict[str, Any]:
+    """Bulut yedekleme şifreleme kancası (GPG veya rclone crypt) durumunu çözümler."""
+    gpg_passphrase = os.getenv("BACKUP_GPG_PASSPHRASE", "").strip()
+    gpg_recipient = os.getenv("BACKUP_GPG_RECIPIENT", "").strip()
+    gpg_requested = bool(gpg_passphrase or gpg_recipient)
+    gpg_bin = find_gpg_binary()
+    gpg_available = bool(gpg_bin)
+
+    remote_prefix = (rclone_remote or "").split(":", 1)[0].strip().lower()
+    rclone_crypt_env = _parse_bool(os.getenv("BACKUP_RCLONE_CRYPT_MODE", ""), default=False)
+    rclone_crypt_active = bool(rclone_crypt_env or "crypt" in remote_prefix)
+
+    encryption_warning: str | None = None
+    if gpg_requested:
+        if gpg_available:
+            mode = "gpg"
+            mode_label = (
+                f"GPG Alıcı Anahtarı ({gpg_recipient})"
+                if gpg_recipient
+                else "GPG Simetrik (AES-256)"
+            )
+            encrypted = True
+        else:
+            mode = "gpg_missing_binary"
+            mode_label = "GPG İsteniyor (gpg aracı eksik)"
+            encrypted = False
+            encryption_warning = (
+                "Bulut yedek şifrelemesi için BACKUP_GPG_PASSPHRASE / BACKUP_GPG_RECIPIENT "
+                "tanımlı ancak sistemde 'gpg' (GnuPG) bulunamadı!"
+            )
+    elif rclone_crypt_active:
+        mode = "rclone_crypt"
+        mode_label = "rclone crypt"
+        encrypted = True
+    else:
+        mode = "none"
+        mode_label = "Şifresiz"
+        encrypted = False
+        encryption_warning = (
+            "GÜVENLİK UYARISI: Bulut yedek şifrelemesi (GPG veya rclone crypt) tanımlı değil! "
+            "Yedekler bulut hedefine şifrelenmeden gönderiliyor. Üretim güvenliği için rclone crypt "
+            "(BACKUP_RCLONE_CRYPT_MODE=true) veya GPG (BACKUP_GPG_PASSPHRASE / BACKUP_GPG_RECIPIENT) "
+            "yapılandırmanız önerilir."
+        )
+
+    return {
+        "encrypted": encrypted,
+        "mode": mode,
+        "mode_label": mode_label,
+        "gpg_requested": gpg_requested,
+        "gpg_available": gpg_available,
+        "gpg_path": gpg_bin,
+        "gpg_has_passphrase": bool(gpg_passphrase),
+        "gpg_recipient": gpg_recipient,
+        "rclone_crypt_active": rclone_crypt_active,
+        "warning": encryption_warning,
+    }
+
+
+def encrypt_file_with_gpg(
+    source_path: Path,
+    *,
+    output_dir: Path | None = None,
+) -> tuple[Path | None, str | None]:
+    """Verilen yerel yedek dosyasını GPG (AES256 simetrik veya alıcı açık anahtarı) ile .gpg olarak şifreler."""
+    enc_status = get_backup_encryption_status()
+    if not enc_status["gpg_requested"]:
+        return source_path, None
+
+    gpg_bin = enc_status["gpg_path"]
+    if not gpg_bin:
+        return None, (
+            "GPG şifreleme ortam değişkeni tanımlı ancak sistemde 'gpg' aracı bulunamadı. "
+            "GnuPG kurun veya GPG_PATH ortam değişkenini tanımlayın."
+        )
+
+    dest_dir = output_dir if output_dir is not None else source_path.parent
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    encrypted_path = dest_dir / f"{source_path.name}.gpg"
+    encrypted_path.unlink(missing_ok=True)
+
+    recipient = os.getenv("BACKUP_GPG_RECIPIENT", "").strip()
+    passphrase = os.getenv("BACKUP_GPG_PASSPHRASE", "").strip()
+
+    cmd: list[str] = [
+        str(gpg_bin),
+        "--batch",
+        "--yes",
+        "--no-tty",
+        "--output",
+        str(encrypted_path),
+    ]
+    input_text: str | None = None
+    if recipient:
+        cmd.extend(["--trust-model", "always", "--recipient", recipient, "--encrypt", str(source_path)])
+    elif passphrase:
+        cmd.extend(
+            [
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase-fd",
+                "0",
+                "--cipher-algo",
+                "AES256",
+                "--symmetric",
+                str(source_path),
+            ]
+        )
+        input_text = passphrase
+    else:
+        return None, "GPG şifrelemesi için BACKUP_GPG_PASSPHRASE veya BACKUP_GPG_RECIPIENT tanımlı olmalıdır."
+
+    try:
+        res = subprocess.run(
+            cmd,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        encrypted_path.unlink(missing_ok=True)
+        return None, f"GPG şifreleme işlemi zaman aşımına uğradı ({source_path.name})."
+    except OSError as exc:
+        encrypted_path.unlink(missing_ok=True)
+        return None, f"gpg çalıştırılamadı: {exc}"
+
+    if res.returncode != 0 or not encrypted_path.is_file():
+        encrypted_path.unlink(missing_ok=True)
+        err_detail = (res.stderr or res.stdout or "").strip()
+        return None, f"GPG yedek şifrelemesi başarısız ({source_path.name}): {err_detail or f'çıkış kodu {res.returncode}'}"
+
+    return encrypted_path, None
+
+
+def decrypt_gpg_file(
+    encrypted_path: Path,
+    *,
+    output_path: Path | None = None,
+) -> tuple[Path | None, str | None]:
+    """Şifreli (.gpg) yedek dosyasını BACKUP_GPG_PASSPHRASE veya yerel GPG özel anahtarı ile çözer."""
+    if not encrypted_path.name.lower().endswith(".gpg"):
+        return encrypted_path, None
+
+    gpg_bin = find_gpg_binary()
+    if not gpg_bin:
+        return None, "Şifreli (.gpg) yedeği çözmek için sistemde 'gpg' (GnuPG) kurulu olmalıdır."
+
+    target_out = (
+        output_path
+        if output_path is not None
+        else encrypted_path.with_name(encrypted_path.name[: -len(".gpg")])
+    )
+    target_out.parent.mkdir(parents=True, exist_ok=True)
+    target_out.unlink(missing_ok=True)
+
+    passphrase = os.getenv("BACKUP_GPG_PASSPHRASE", "").strip()
+    cmd: list[str] = [
+        str(gpg_bin),
+        "--batch",
+        "--yes",
+        "--no-tty",
+    ]
+    input_text: str | None = None
+    if passphrase:
+        cmd.extend(["--pinentry-mode", "loopback", "--passphrase-fd", "0"])
+        input_text = passphrase
+    cmd.extend(["--output", str(target_out), "--decrypt", str(encrypted_path)])
+
+    try:
+        res = subprocess.run(
+            cmd,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        target_out.unlink(missing_ok=True)
+        return None, f"GPG şifre çözme zaman aşımına uğradı ({encrypted_path.name})."
+    except OSError as exc:
+        target_out.unlink(missing_ok=True)
+        return None, f"gpg çalıştırılamadı: {exc}"
+
+    if res.returncode != 0 or not target_out.is_file():
+        target_out.unlink(missing_ok=True)
+        err_detail = (res.stderr or res.stdout or "").strip()
+        return None, f"Şifreli (.gpg) yedek çözülemedi: {err_detail or f'çıkış kodu {res.returncode}'}"
+
+    return target_out, None
+
+
 def get_cloud_status(backup_dir: Path | str | None = None) -> dict[str, Any]:
-    """Bulut yedekleme (rclone) yapılandırma ve hazır olma durumunu döndürür."""
+    """Bulut yedekleme (rclone) ve şifreleme kancası yapılandırma durumunu döndürür."""
     settings = load_backup_settings(backup_dir)
     rclone_path = find_rclone_binary()
     rclone_available = bool(rclone_path)
     cloud_enabled = bool(settings["cloud_enabled"])
     remote = settings["rclone_remote"]
+    enc_status = get_backup_encryption_status(remote)
 
     warning: str | None = None
     if not rclone_available:
@@ -350,6 +572,8 @@ def get_cloud_status(backup_dir: Path | str | None = None) -> dict[str, Any]:
     elif not remote:
         warning = "Bulut senkronizasyonu açık ancak rclone uzak adresi (ör. gdrive:MermerERP_Backups) tanımlanmamış."
 
+    smtp_key_configured = bool((os.getenv("ERP_SMTP_KEY") or "").strip())
+
     return {
         "rclone_available": rclone_available,
         "rclone_path": rclone_path,
@@ -358,6 +582,12 @@ def get_cloud_status(backup_dir: Path | str | None = None) -> dict[str, Any]:
         "retention_days": settings["retention_days"],
         "ready": bool(rclone_available and cloud_enabled and remote),
         "warning": warning,
+        "encryption": enc_status,
+        "encrypted": enc_status["encrypted"],
+        "encryption_mode": enc_status["mode"],
+        "encryption_label": enc_status["mode_label"],
+        "encryption_warning": enc_status["warning"],
+        "smtp_key_configured": smtp_key_configured,
     }
 
 
@@ -369,6 +599,8 @@ def get_cloud_status(backup_dir: Path | str | None = None) -> dict[str, Any]:
 def classify_backup_filename(filename: str, subdir: str = "") -> tuple[str, str, bool]:
     """Dosya adına göre (backup_type, Türkçe etiket, geri yüklenebilir mi) döndürür."""
     low = filename.lower()
+    if low.endswith(".gpg"):
+        low = low[: -len(".gpg")]
     if low.startswith("sistem_") or subdir == "sistem":
         return "SISTEM", "Sistem", False
     if low.startswith("pre_restore_"):
@@ -821,7 +1053,7 @@ def upload_file_to_cloud(
     *,
     backup_dir: Path | str | None = None,
 ) -> tuple[bool, str | None]:
-    """Tek bir yedek dosyasını (ve varsa .sha256 dosyasını) rclone ile buluta kopyalar."""
+    """Tek bir yedek dosyasını (opsiyonel GPG şifreleme kancası + .sha256) rclone ile buluta kopyalar."""
     status = get_cloud_status(backup_dir)
     if not status["cloud_enabled"]:
         return False, None
@@ -830,74 +1062,166 @@ def upload_file_to_cloud(
     if not status["rclone_remote"]:
         return False, status["warning"]
 
+    enc_info = status["encryption"]
     rclone_bin = str(status["rclone_path"])
     remote_dest = f"{status['rclone_remote'].rstrip('/')}/{subdir.strip('/')}" if subdir else status["rclone_remote"]
+
+    temp_cleanup_paths: list[Path] = []
+    cloud_warning: str | None = None
+
+    if enc_info["gpg_requested"]:
+        with tempfile.TemporaryDirectory(prefix="mermer_gpg_up_") as tmp_dir_str:
+            tmp_dir = Path(tmp_dir_str)
+            enc_file, enc_err = encrypt_file_with_gpg(local_path, output_dir=tmp_dir)
+            if enc_err or enc_file is None:
+                logger.error("Bulut yedek GPG şifreleme hatası (%s): %s", local_path.name, enc_err)
+                return False, enc_err or "GPG şifreleme başarısız oldu; şifresiz bulut yüklemesi engellendi."
+            enc_sidecar, _ = write_sha256_file(enc_file)
+            for fpath in (enc_file, enc_sidecar):
+                try:
+                    res = subprocess.run(
+                        [rclone_bin, "copy", str(fpath), remote_dest],
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    return False, "Bulut yükleme işlemi zaman aşımına uğradı (300 sn)."
+                except OSError as exc:
+                    return False, f"rclone çalıştırılamadı: {exc}"
+
+                if res.returncode != 0:
+                    err = (res.stderr or res.stdout or "").strip()
+                    return False, f"Buluta yükleme başarısız ({fpath.name}): {err or f'çıkış kodu {res.returncode}'}"
+        return True, None
+
+    if not enc_info["encrypted"]:
+        cloud_warning = enc_info["warning"]
+        logger.warning("%s (Dosya: %s -> %s)", cloud_warning, local_path.name, remote_dest)
 
     files_to_copy = [local_path]
     sidecar = sha256_sidecar_path(local_path)
     if sidecar.is_file():
         files_to_copy.append(sidecar)
 
-    for fpath in files_to_copy:
-        try:
-            res = subprocess.run(
-                [rclone_bin, "copy", str(fpath), remote_dest],
-                capture_output=True,
-                text=True,
-                timeout=300,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return False, "Bulut yükleme işlemi zaman aşımına uğradı (300 sn)."
-        except OSError as exc:
-            return False, f"rclone çalıştırılamadı: {exc}"
+    try:
+        for fpath in files_to_copy:
+            try:
+                res = subprocess.run(
+                    [rclone_bin, "copy", str(fpath), remote_dest],
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return False, "Bulut yükleme işlemi zaman aşımına uğradı (300 sn)."
+            except OSError as exc:
+                return False, f"rclone çalıştırılamadı: {exc}"
 
-        if res.returncode != 0:
-            err = (res.stderr or res.stdout or "").strip()
-            return False, f"Buluta yükleme başarısız ({fpath.name}): {err or f'çıkış kodu {res.returncode}'}"
+            if res.returncode != 0:
+                err = (res.stderr or res.stdout or "").strip()
+                return False, f"Buluta yükleme başarısız ({fpath.name}): {err or f'çıkış kodu {res.returncode}'}"
+    finally:
+        for p in temp_cleanup_paths:
+            p.unlink(missing_ok=True)
 
-    return True, None
+    return True, cloud_warning
 
 
 def sync_backups_to_cloud(
     *,
     backup_dir: Path | str | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Yerel backups/sistem ve backups/veri klasörlerini rclone copy ile buluta eşitler."""
+    """Yerel backups/sistem ve backups/veri klasörlerini (opsiyonel GPG şifreleme ile) buluta eşitler."""
     status = get_cloud_status(backup_dir)
     if not status["rclone_available"]:
         return None, status["warning"] or "rclone sistemde kurulu değil."
     if not status["rclone_remote"]:
         return None, "rclone uzak adresi (BACKUP_RCLONE_REMOTE) tanımlı değil."
 
+    enc_info = status["encryption"]
     rclone_bin = str(status["rclone_path"])
     remote_base = status["rclone_remote"].rstrip("/")
     bdir = get_backup_dir(backup_dir)
 
+    cloud_warning: str | None = None
+    if not enc_info["encrypted"] and not enc_info["gpg_requested"]:
+        cloud_warning = enc_info["warning"]
+        logger.warning("%s (Hedef: %s)", cloud_warning, remote_base)
+
     synced_dirs: list[str] = []
+    encrypted_count = 0
+
     for sub in ("sistem", "veri"):
         local_sub = bdir / sub
         local_sub.mkdir(parents=True, exist_ok=True)
         remote_sub = f"{remote_base}/{sub}"
-        try:
-            res = subprocess.run(
-                [rclone_bin, "copy", str(local_sub), remote_sub],
-                capture_output=True,
-                text=True,
-                timeout=600,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return None, f"Bulut eşitleme zaman aşımına uğradı ({sub})."
-        except OSError as exc:
-            return None, f"rclone çalıştırılamadı: {exc}"
 
-        if res.returncode != 0:
-            err = (res.stderr or res.stdout or "").strip()
-            return None, f"Bulut eşitleme hatası ({sub}): {err or f'çıkış kodu {res.returncode}'}"
-        synced_dirs.append(sub)
+        if enc_info["gpg_requested"]:
+            with tempfile.TemporaryDirectory(prefix=f"mermer_gpg_sync_{sub}_") as tmp_dir_str:
+                stage_sub = Path(tmp_dir_str)
+                for entry in sorted(local_sub.iterdir()):
+                    if not entry.is_file() or not _is_backup_archive(entry):
+                        continue
+                    if entry.name.lower().endswith(".gpg"):
+                        staged_file = stage_sub / entry.name
+                        shutil.copy2(entry, staged_file)
+                        write_sha256_file(staged_file)
+                        encrypted_count += 1
+                    else:
+                        enc_file, enc_err = encrypt_file_with_gpg(entry, output_dir=stage_sub)
+                        if enc_err or enc_file is None:
+                            logger.error("Bulut eşitleme GPG hatası (%s): %s", entry.name, enc_err)
+                            return None, enc_err or f"GPG şifreleme hatası ({entry.name})."
+                        write_sha256_file(enc_file)
+                        encrypted_count += 1
 
-    return {"remote": remote_base, "synced_dirs": synced_dirs}, None
+                try:
+                    res = subprocess.run(
+                        [rclone_bin, "copy", str(stage_sub), remote_sub],
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    return None, f"Bulut eşitleme zaman aşımına uğradı ({sub})."
+                except OSError as exc:
+                    return None, f"rclone çalıştırılamadı: {exc}"
+
+                if res.returncode != 0:
+                    err = (res.stderr or res.stdout or "").strip()
+                    return None, f"Bulut eşitleme hatası ({sub}): {err or f'çıkış kodu {res.returncode}'}"
+                synced_dirs.append(sub)
+        else:
+            try:
+                res = subprocess.run(
+                    [rclone_bin, "copy", str(local_sub), remote_sub],
+                    capture_output=True,
+                    text=True,
+                    timeout=600,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return None, f"Bulut eşitleme zaman aşımına uğradı ({sub})."
+            except OSError as exc:
+                return None, f"rclone çalıştırılamadı: {exc}"
+
+            if res.returncode != 0:
+                err = (res.stderr or res.stdout or "").strip()
+                return None, f"Bulut eşitleme hatası ({sub}): {err or f'çıkış kodu {res.returncode}'}"
+            synced_dirs.append(sub)
+
+    return {
+        "remote": remote_base,
+        "synced_dirs": synced_dirs,
+        "encrypted": bool(enc_info["encrypted"]),
+        "encryption_mode": enc_info["mode"],
+        "encrypted_count": encrypted_count,
+        "warning": cloud_warning,
+    }, None
 
 
 def list_cloud_backups(
@@ -1221,13 +1545,18 @@ def restore_uploads_archive(
 
 
 def _find_matching_uploads_backup(db_filename: str, *, backup_dir: Path | str | None = None) -> Path | None:
-    """veri_db_YYYYMMDD_HHMMSS.sql.gz ile aynı zaman damgalı veri_uploads_*.zip dosyasını arar."""
-    low = db_filename.lower()
+    """veri_db_YYYYMMDD_HHMMSS.sql.gz(.gpg) ile aynı zaman damgalı veri_uploads_*.zip(.gpg) dosyasını arar."""
+    clean_name = db_filename[:-4] if db_filename.lower().endswith(".gpg") else db_filename
+    low = clean_name.lower()
     if not low.startswith("veri_db_") or not low.endswith(".sql.gz"):
         return None
-    stamp = db_filename[len("veri_db_") : -len(".sql.gz")]
-    candidate = get_data_backup_dir(backup_dir) / f"veri_uploads_{stamp}.zip"
-    return candidate if candidate.is_file() else None
+    stamp = clean_name[len("veri_db_") : -len(".sql.gz")]
+    data_dir = get_data_backup_dir(backup_dir)
+    for ext in (".zip", ".zip.gpg"):
+        candidate = data_dir / f"veri_uploads_{stamp}{ext}"
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def restore_backup(
@@ -1240,7 +1569,7 @@ def restore_backup(
     restore_matching_uploads: bool = True,
     require_sha256: bool = True,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Seçilen yerel veya bulut yedeğini SHA-256 doğrulama + pre_restore güvenlik yedeği ile geri yükler."""
+    """Seçilen yerel veya bulut yedeğini SHA-256 doğrulama + GPG çözme + pre_restore güvenlik yedeği ile geri yükler."""
     src_norm = (source or "local").strip().lower()
     if src_norm not in {"local", "cloud"}:
         return None, "Geçersiz yedek kaynağı."
@@ -1261,67 +1590,96 @@ def restore_backup(
             "sunucu üzerinde bare-metal kurulum (kur.ps1 / kur.sh) ile geri yüklenir."
         )
 
-    # 1. SHA-256 bütünlük doğrulaması
+    # 1. SHA-256 bütünlük doğrulaması (indirilen veya yerel dosya üzerinde)
     sha_status, sha_detail = verify_sha256(local_path)
     if sha_status == "invalid":
         return None, f"SHA-256 doğrulaması başarısız! Dosya bozulmuş olabilir ({sha_detail})."
     if require_sha256 and sha_status == "missing":
         return None, "Bu yedek için .sha256 doğrulama dosyası bulunamadı; güvenlik gereği geri yükleme iptal edildi."
 
-    # 2. Geri yükleme öncesi zorunlu pre_restore_*.sql.gz güvenlik yedeği al
-    safety_info, safety_err = create_db_gz_backup(
-        backup_dir=backup_dir,
-        database_url=database_url,
-        prefix="pre_restore",
-        upload_cloud=False,
-    )
-    if safety_err or safety_info is None:
-        return None, (
-            "Geri yükleme öncesi güvenlik yedeği (pre_restore) alınamadı; "
-            f"veri kaybını önlemek için işlem iptal edildi. Detay: {safety_err}"
+    # 1b. Şifreli (.gpg) arşiv ise geçici dosyaya çöz
+    temp_decrypted_files: list[Path] = []
+    work_path = local_path
+    try:
+        if local_path.name.lower().endswith(".gpg"):
+            tmp_dec_dir = Path(tempfile.mkdtemp(prefix="mermer_gpg_restore_"))
+            dec_target = tmp_dec_dir / local_path.name[: -len(".gpg")]
+            dec_path, dec_err = decrypt_gpg_file(local_path, output_path=dec_target)
+            if dec_err or dec_path is None:
+                shutil.rmtree(tmp_dec_dir, ignore_errors=True)
+                return None, dec_err or "Şifreli (.gpg) yedek çözülemedi."
+            temp_decrypted_files.append(tmp_dec_dir)
+            work_path = dec_path
+
+        # 2. Geri yükleme öncesi zorunlu pre_restore_*.sql.gz güvenlik yedeği al
+        safety_info, safety_err = create_db_gz_backup(
+            backup_dir=backup_dir,
+            database_url=database_url,
+            prefix="pre_restore",
+            upload_cloud=False,
         )
+        if safety_err or safety_info is None:
+            return None, (
+                "Geri yükleme öncesi güvenlik yedeği (pre_restore) alınamadı; "
+                f"veri kaybını önlemek için işlem iptal edildi. Detay: {safety_err}"
+            )
 
-    # 3. DB veya Uploads geri yükleme
-    db_restored = False
-    uploads_restored_count = 0
-    paired_uploads_name: str | None = None
+        # 3. DB veya Uploads geri yükleme
+        db_restored = False
+        uploads_restored_count = 0
+        paired_uploads_name: str | None = None
 
-    if btype in {"DB", "PRE_RESTORE"}:
-        ok_db, db_err = restore_database_file(local_path, database_url=database_url)
-        if not ok_db:
-            return None, db_err or "Veritabanı geri yüklenemedi."
-        db_restored = True
+        if btype in {"DB", "PRE_RESTORE"}:
+            ok_db, db_err = restore_database_file(work_path, database_url=database_url)
+            if not ok_db:
+                return None, db_err or "Veritabanı geri yüklenemedi."
+            db_restored = True
 
-        if restore_matching_uploads:
-            paired = _find_matching_uploads_backup(local_path.name, backup_dir=backup_dir)
-            if paired is not None:
-                p_sha_status, p_sha_detail = verify_sha256(paired)
-                if p_sha_status == "invalid":
-                    return None, f"Eşleşen uploads yedeğinin SHA-256 doğrulaması başarısız ({p_sha_detail})."
-                cnt, up_err = restore_uploads_archive(paired, uploads_dir=uploads_dir)
-                if up_err:
-                    return None, up_err
-                uploads_restored_count = cnt
-                paired_uploads_name = paired.name
-    elif btype == "UPLOADS":
-        cnt, up_err = restore_uploads_archive(local_path, uploads_dir=uploads_dir)
-        if up_err:
-            return None, up_err
-        uploads_restored_count = cnt
+            if restore_matching_uploads:
+                paired = _find_matching_uploads_backup(local_path.name, backup_dir=backup_dir)
+                if paired is not None:
+                    p_sha_status, p_sha_detail = verify_sha256(paired)
+                    if p_sha_status == "invalid":
+                        return None, f"Eşleşen uploads yedeğinin SHA-256 doğrulaması başarısız ({p_sha_detail})."
+                    paired_work = paired
+                    if paired.name.lower().endswith(".gpg"):
+                        tmp_up_dir = Path(tempfile.mkdtemp(prefix="mermer_gpg_up_restore_"))
+                        temp_decrypted_files.append(tmp_up_dir)
+                        dec_up, dec_up_err = decrypt_gpg_file(
+                            paired,
+                            output_path=tmp_up_dir / paired.name[: -len(".gpg")],
+                        )
+                        if dec_up_err or dec_up is None:
+                            return None, dec_up_err or "Şifreli uploads yedeği çözülemedi."
+                        paired_work = dec_up
+                    cnt, up_err = restore_uploads_archive(paired_work, uploads_dir=uploads_dir)
+                    if up_err:
+                        return None, up_err
+                    uploads_restored_count = cnt
+                    paired_uploads_name = paired.name
+        elif btype == "UPLOADS":
+            cnt, up_err = restore_uploads_archive(work_path, uploads_dir=uploads_dir)
+            if up_err:
+                return None, up_err
+            uploads_restored_count = cnt
 
-    return {
-        "restored_file": local_path.name,
-        "rel_path": rel_path,
-        "source": src_norm,
-        "backup_type": btype,
-        "type_label": type_label,
-        "sha256_status": sha_status,
-        "safety_backup": safety_info["filename"],
-        "safety_backup_path": safety_info["path"],
-        "db_restored": db_restored,
-        "uploads_restored_count": uploads_restored_count,
-        "paired_uploads_file": paired_uploads_name,
-    }, None
+        return {
+            "restored_file": local_path.name,
+            "rel_path": rel_path,
+            "source": src_norm,
+            "backup_type": btype,
+            "type_label": type_label,
+            "sha256_status": sha_status,
+            "gpg_decrypted": local_path.name.lower().endswith(".gpg"),
+            "safety_backup": safety_info["filename"],
+            "safety_backup_path": safety_info["path"],
+            "db_restored": db_restored,
+            "uploads_restored_count": uploads_restored_count,
+            "paired_uploads_file": paired_uploads_name,
+        }, None
+    finally:
+        for tmp_d in temp_decrypted_files:
+            shutil.rmtree(tmp_d, ignore_errors=True)
 
 
 # ============================================================================
