@@ -480,6 +480,19 @@ def create_gelen_fatura(
     """Yeni gelen (alış/gider) faturasını TASLAK durumunda oluşturur."""
     resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
     parsed, errors = _validate_and_parse_form(session, form, firma_id=resolved_firma)
+    raw_tarih = str(form.get("fatura_tarihi") or "").strip()
+    if raw_tarih:
+        try:
+            cand_tarih = date.fromisoformat(raw_tarih)
+            assert_kdv_donemi_acik(session, resolved_firma, cand_tarih)
+        except ValueError as exc:
+            if isinstance(exc, KdvDonemKilitliError):
+                if errors:
+                    if str(exc) not in errors:
+                        errors.append(str(exc))
+                else:
+                    return None, [str(exc)]
+
     if errors or parsed is None:
         return None, errors
 

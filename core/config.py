@@ -73,3 +73,8 @@ class Config:
     BACKUP_GPG_RECIPIENT: str = os.getenv("BACKUP_GPG_RECIPIENT", "").strip()
     BACKUP_RETENTION_DAYS: int = max(1, int(os.getenv("BACKUP_RETENTION_DAYS", "30") or "30"))
     MAX_ATTACHMENT_BYTES: int = 15 * 1024 * 1024  # 15 MB
+
+    # Türkiye KDV Beyanname Takvimi: Takip eden ayın 28'i geçildiğinde (gun >= 29) önceki ay otomatik kilitlenir
+    OTOMATIK_KDV_KILIT_GUNU: int = max(
+        1, min(31, int(os.getenv("OTOMATIK_KDV_KILIT_GUNU", "29") or "29"))
+    )

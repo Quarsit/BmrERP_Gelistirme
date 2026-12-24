@@ -13,10 +13,12 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from flask import current_app, has_app_context
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from core.audit import log_audit
+from core.config import Config
 from core.database import Base, get_db, safe_commit
 from core.gcb import (
     calculate_invoice_gcb_kur_farki_info,
@@ -34,6 +36,9 @@ from core.models import (
 from core.utils import format_tr_number, parse_decimal
 
 DONEM_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+# Türkiye KDV Beyanname Takvimi: Takip eden ayın 28'i geçildiğinde (gun >= 29) önceki ay otomatik kilitlenir
+OTOMATIK_KDV_KILIT_GUNU: int = Config.OTOMATIK_KDV_KILIT_GUNU
 
 
 class KdvDonemKilitliError(ValueError):
@@ -81,11 +86,50 @@ def parse_donem(donem_str: str | None, *, today: date | None = None) -> tuple[st
 # ============================================================================
 
 
+def _resolve_otomatik_kilit_gunu(kilit_gunu: int | None = None) -> int:
+    """Yapılandırılabilir otomatik KDV kilit gününü (varsayılan 29) çözümler."""
+    if kilit_gunu is not None:
+        return max(1, min(31, int(kilit_gunu)))
+    if has_app_context() and current_app.config.get("OTOMATIK_KDV_KILIT_GUNU") is not None:
+        return max(1, min(31, int(current_app.config["OTOMATIK_KDV_KILIT_GUNU"])))
+    if OTOMATIK_KDV_KILIT_GUNU != 29:
+        return max(1, min(31, int(OTOMATIK_KDV_KILIT_GUNU)))
+    return max(1, min(31, int(getattr(Config, "OTOMATIK_KDV_KILIT_GUNU", OTOMATIK_KDV_KILIT_GUNU))))
+
+
+def _shift_year_month(yil: int, ay: int, delta_months: int) -> tuple[int, int]:
+    idx = (int(yil) * 12 + (int(ay) - 1)) + int(delta_months)
+    return idx // 12, (idx % 12) + 1
+
+
+def is_donem_otomatik_kilit_kapsaminda(
+    yil: int,
+    ay: int,
+    *,
+    today: date | None = None,
+    kilit_gunu: int | None = None,
+) -> bool:
+    """Türkiye KDV Beyanname Takvimine göre dönemin otomatik kilit kapsamında olup olmadığını hesaplar.
+
+    - Cari aydan 1 ay önceki dönem: takip eden ayın 28'i geçildiğinde (`gun >= OTOMATIK_KDV_KILIT_GUNU`) kilitlidir.
+    - Cari aydan 2 ve daha fazla ay önceki tüm geçmiş dönemler: her zaman otomatik kilitlidir.
+    - Cari ay ve gelecek dönemler: otomatik kilit kapsamında değildir.
+    """
+    ref = today or date.today()
+    esik_gun = _resolve_otomatik_kilit_gunu(kilit_gunu)
+    months_diff = (ref.year * 12 + ref.month) - (int(yil) * 12 + int(ay))
+    if months_diff >= 2:
+        return True
+    if months_diff == 1:
+        return ref.day >= esik_gun
+    return False
+
+
 def format_kdv_donem_kilit_mesaji(yil: int, ay: int) -> str:
     """Kilitli KDV dönemi için standart Türkçe engelleme mesajını döndürür."""
     return (
-        f"Bu KDV dönemi ({ay:02d}/{yil:04d}) kilitlidir. "
-        "Kapalı dönemde değişiklik yapılamaz; düzeltmeyi açık dönemde karşı kayıt ile giriniz."
+        f"Kilitli döneme ({ay:02d}/{yil:04d}) kayıt yapmaya çalışıyorsunuz. "
+        "İşlem yapabilmek için önce KDV İadesi (/kdv-iade) ekranından dönem kilidini açın."
     )
 
 
@@ -107,21 +151,171 @@ def get_kdv_donem_kilidi(
     )
 
 
+def resolve_kdv_donem_kilit_durumu(
+    session: Session,
+    firma_id: int | None,
+    yil: int,
+    ay: int,
+    *,
+    today: date | None = None,
+    kilit_gunu: int | None = None,
+) -> dict[str, Any]:
+    """Dönemin efektif kilit durumunu (Otomatik / Manuel / kilidi_acildi / Açık) çözümler."""
+    if firma_id is None:
+        return {"kilitli": False, "kilit_tipi": None, "durum": "acik", "kayit": None}
+
+    rec = get_kdv_donem_kilidi(session, int(firma_id), int(yil), int(ay))
+    if rec is not None:
+        if rec.kilidi_acildi_mi:
+            return {
+                "kilitli": False,
+                "kilit_tipi": None,
+                "durum": "kilidi_acildi",
+                "kayit": rec,
+            }
+        return {
+            "kilitli": True,
+            "kilit_tipi": "OTOMATIK" if rec.otomatik_mi else "MANUEL",
+            "durum": "kilitli",
+            "kayit": rec,
+        }
+
+    if is_donem_otomatik_kilit_kapsaminda(
+        int(yil), int(ay), today=today, kilit_gunu=kilit_gunu
+    ):
+        return {
+            "kilitli": True,
+            "kilit_tipi": "OTOMATIK",
+            "durum": "kilitli",
+            "kayit": None,
+        }
+
+    return {"kilitli": False, "kilit_tipi": None, "durum": "acik", "kayit": None}
+
+
 def is_kdv_donemi_kilitli(
     session: Session,
     firma_id: int | None,
     tarih: date | None,
+    *,
+    today: date | None = None,
+    kilit_gunu: int | None = None,
 ) -> bool:
-    """Verilen tarihin ait olduğu KDV döneminin aktif firma için kilitli olup olmadığını döndürür."""
+    """Verilen tarihin ait olduğu KDV döneminin aktif firma için (otomatik veya manuel) kilitli olup olmadığını döndürür."""
     if firma_id is None or tarih is None:
         return False
-    rec = get_kdv_donem_kilidi(session, firma_id, tarih.year, tarih.month)
-    return bool(rec is not None and rec.kilitli)
+    info = resolve_kdv_donem_kilit_durumu(
+        session,
+        int(firma_id),
+        tarih.year,
+        tarih.month,
+        today=today,
+        kilit_gunu=kilit_gunu,
+    )
+    return bool(info["kilitli"])
+
+
+def sync_otomatik_kdv_donem_kilitleri(
+    session: Session,
+    *,
+    firma_id: int | None,
+    today: date | None = None,
+    kilit_gunu: int | None = None,
+    extra_periods: list[tuple[int, int]] | None = None,
+    include_invoice_history: bool = True,
+) -> list[KdvDonemKilitleri]:
+    """Otomatik kilit kapsamındaki geçmiş KDV dönemlerini idempotent olarak `kdv_donem_kilitleri` tablosuna yazar.
+
+    - Daha önce manuel kilitlenmiş (`MANUEL`) veya yetkili kullanıcı tarafından geçici olarak açılmış
+      (`durum == 'kilidi_acildi'` / `kilitli == False`) dönemlere kesinlikle dokunmaz.
+    """
+    if firma_id is None:
+        return []
+
+    fid = int(firma_id)
+    ref = today or date.today()
+    esik_gun = _resolve_otomatik_kilit_gunu(kilit_gunu)
+    cur_month_start = date(ref.year, ref.month, 1)
+
+    candidates: set[tuple[int, int]] = set()
+    candidates.add(_shift_year_month(ref.year, ref.month, -2))
+    if ref.day >= esik_gun:
+        candidates.add(_shift_year_month(ref.year, ref.month, -1))
+
+    if extra_periods:
+        for y, m in extra_periods:
+            candidates.add((int(y), int(m)))
+
+    if include_invoice_history:
+        for tbl_name in ("faturalar", "gelen_faturalar"):
+            tbl = Base.metadata.tables.get(tbl_name)
+            if tbl is not None and "fatura_tarihi" in tbl.c and "firma_id" in tbl.c:
+                dt_rows = session.scalars(
+                    select(tbl.c.fatura_tarihi)
+                    .distinct()
+                    .where(
+                        tbl.c.firma_id == fid,
+                        tbl.c.fatura_tarihi < cur_month_start,
+                    )
+                ).all()
+                for d_val in dt_rows:
+                    if isinstance(d_val, date):
+                        candidates.add((d_val.year, d_val.month))
+
+    target_periods = sorted(
+        (y, m)
+        for (y, m) in candidates
+        if 2000 <= y <= 2100
+        and 1 <= m <= 12
+        and is_donem_otomatik_kilit_kapsaminda(y, m, today=ref, kilit_gunu=esik_gun)
+    )
+    if not target_periods:
+        return []
+
+    existing_pairs = {
+        (int(y), int(m))
+        for y, m in session.execute(
+            select(KdvDonemKilitleri.yil, KdvDonemKilitleri.ay).where(
+                KdvDonemKilitleri.firma_id == fid
+            )
+        ).all()
+    }
+
+    now_ts = datetime.now()
+    created: list[KdvDonemKilitleri] = []
+    for y, m in target_periods:
+        if (y, m) in existing_pairs:
+            continue
+        rec = KdvDonemKilitleri(
+            firma_id=fid,
+            yil=y,
+            ay=m,
+            kilitli=True,
+            kilit_tipi="OTOMATIK",
+            durum="kilitli",
+            kilitleyen_kullanici_id=None,
+            kilit_tarihi=now_ts,
+            aciklama=(
+                f"KDV beyanname takvimi kuralı ({esik_gun}. gün) uyarınca sistem tarafından otomatik kilitlendi."
+            ),
+        )
+        session.add(rec)
+        created.append(rec)
+
+    if not created:
+        return []
+
+    ok, _ = safe_commit(session)
+    if not ok:
+        return []
+    return created
 
 
 def assert_kdv_donemi_acik(
     *args: Any,
     session: Session | None = None,
+    today: date | None = None,
+    kilit_gunu: int | None = None,
 ) -> None:
     """Verilen tarihin KDV dönemi kilitliyse `KdvDonemKilitliError` fırlatır.
 
@@ -160,7 +354,7 @@ def assert_kdv_donemi_acik(
         raise TypeError("Geçerli bir tarih (date) nesnesi bekleniyor.")
 
     db = resolved_session if resolved_session is not None else get_db()
-    if is_kdv_donemi_kilitli(db, int(firma_id), dt):
+    if is_kdv_donemi_kilitli(db, int(firma_id), dt, today=today, kilit_gunu=kilit_gunu):
         raise KdvDonemKilitliError(format_kdv_donem_kilit_mesaji(dt.year, dt.month))
 
 
@@ -179,7 +373,10 @@ def list_kdv_donem_kilitleri(
         .where(KdvDonemKilitleri.firma_id == int(firma_id))
     )
     if sadece_kilitli:
-        stmt = stmt.where(KdvDonemKilitleri.kilitli.is_(True))
+        stmt = stmt.where(
+            KdvDonemKilitleri.kilitli.is_(True),
+            KdvDonemKilitleri.durum != "kilidi_acildi",
+        )
     stmt = stmt.order_by(desc(KdvDonemKilitleri.yil), desc(KdvDonemKilitleri.ay))
     return list(session.scalars(stmt).all())
 
@@ -192,10 +389,11 @@ def set_kdv_donem_kilidi(
     ay: int | None = None,
     donem: str | None = None,
     kilitli: bool = True,
+    kilit_tipi: str = "MANUEL",
     kullanici_id: int | None = None,
     aciklama: str | None = None,
 ) -> tuple[KdvDonemKilitleri | None, list[str]]:
-    """Belirtilen ay/yıl KDV dönemini kilitler veya kilidini açar (idempotent upsert + denetim izi)."""
+    """Belirtilen ay/yıl KDV dönemini kilitler veya kilidini açar (`kilidi_acildi` istisnası + denetim izi)."""
     if firma_id is None:
         return None, ["Aktif firma seçimi bulunamadı."]
 
@@ -218,6 +416,9 @@ def set_kdv_donem_kilidi(
         return None, ["Geçerli bir ay giriniz (1–12)."]
 
     clean_note = (aciklama or "").strip() or None
+    resolved_tip = "OTOMATIK" if (kilit_tipi or "").strip().upper() == "OTOMATIK" else "MANUEL"
+    resolved_durum = "kilitli" if bool(kilitli) else "kilidi_acildi"
+
     rec = get_kdv_donem_kilidi(session, int(firma_id), int(resolved_yil), int(resolved_ay))
     now_ts = datetime.now()
     if rec is None:
@@ -226,6 +427,8 @@ def set_kdv_donem_kilidi(
             yil=int(resolved_yil),
             ay=int(resolved_ay),
             kilitli=bool(kilitli),
+            kilit_tipi=resolved_tip,
+            durum=resolved_durum,
             kilitleyen_kullanici_id=kullanici_id,
             kilit_tarihi=now_ts,
             aciklama=clean_note,
@@ -233,6 +436,9 @@ def set_kdv_donem_kilidi(
         session.add(rec)
     else:
         rec.kilitli = bool(kilitli)
+        rec.durum = resolved_durum
+        if kilitli:
+            rec.kilit_tipi = resolved_tip
         rec.kilitleyen_kullanici_id = kullanici_id
         rec.kilit_tarihi = now_ts
         if clean_note is not None or not kilitli:
@@ -250,6 +456,8 @@ def set_kdv_donem_kilidi(
         sonraki={
             "donem": rec.donem_str,
             "kilitli": rec.kilitli,
+            "kilit_tipi": rec.kilit_tipi,
+            "durum": rec.durum,
             "aciklama": rec.aciklama,
         },
         firma_id=int(firma_id),
@@ -382,8 +590,11 @@ def calculate_monthly_kdv_summary(
         elif d.durum in ("HAZIRLANIYOR", "VERGI_DAIRESINDE", "YMM_INCELEMEDE"):
             iade_bekleyen_toplam = _q2(iade_bekleyen_toplam + t)
 
-    donem_kilit_rec = get_kdv_donem_kilidi(session, firma_id, start_d.year, start_d.month)
-    donem_kilitli = bool(donem_kilit_rec is not None and donem_kilit_rec.kilitli)
+    kilit_info = resolve_kdv_donem_kilit_durumu(
+        session, firma_id, start_d.year, start_d.month, today=today
+    )
+    donem_kilit_rec = kilit_info["kayit"]
+    donem_kilitli = bool(kilit_info["kilitli"])
 
     yuklenilen_info = list_yuklenilen_kdv_kalemleri(
         session,
@@ -397,6 +608,8 @@ def calculate_monthly_kdv_summary(
         "baslangic": start_d,
         "bitis": end_d,
         "donem_kilitli": donem_kilitli,
+        "donem_kilit_tipi": kilit_info["kilit_tipi"],
+        "donem_kilit_durumu": kilit_info["durum"],
         "donem_kilidi": donem_kilit_rec,
         "para_birimi": "TRY",
         "hesaplanan_kdv": hesaplanan_kdv,
@@ -658,6 +871,37 @@ def list_ihrac_kayitli_uyarilar(
 # ============================================================================
 
 
+def resolve_kalan_kdv_durumu(
+    kalan_kdv_try: Decimal | None,
+    toplam_kdv_try: Decimal | None,
+) -> dict[str, str]:
+    """Alış/hizmet faturasının kalan dağıtılabilir KDV durumuna göre görsel önek ve CSS sonekini döndürür.
+
+    - Kalan KDV <= 0            -> TUKENDI / [TÜKENDİ] / tukendi
+    - 0 < Kalan KDV < Toplam    -> KISMEN  / [KISMEN]  / kismen
+    - Kalan KDV >= Toplam (> 0) -> TAM     / [TAM]     / tam
+    """
+    kalan = _q2(kalan_kdv_try)
+    toplam = _q2(toplam_kdv_try)
+    if kalan <= Decimal("0.00") or toplam <= Decimal("0.00"):
+        return {
+            "kod": "TUKENDI",
+            "onek": "[TÜKENDİ]",
+            "css_suffix": "tukendi",
+        }
+    if kalan < toplam:
+        return {
+            "kod": "KISMEN",
+            "onek": "[KISMEN]",
+            "css_suffix": "kismen",
+        }
+    return {
+        "kod": "TAM",
+        "onek": "[TAM]",
+        "css_suffix": "tam",
+    }
+
+
 def _fetch_company_gelen_fatura_row(
     session: Session,
     gelen_fatura_id: int,
@@ -781,6 +1025,7 @@ def list_yuklenilen_kdv_secilebilir_gelen_faturalar(
         toplam_kdv_try = _to_try(r["kdv_tutari"], r["para_birimi"], r["kur"])
         dagitilan = allocated_map.get(gid, Decimal("0.00"))
         kalan = max(Decimal("0.00"), _q2(toplam_kdv_try - dagitilan))
+        durum_info = resolve_kalan_kdv_durumu(kalan, toplam_kdv_try)
         out.append(
             {
                 "id": gid,
@@ -792,6 +1037,9 @@ def list_yuklenilen_kdv_secilebilir_gelen_faturalar(
                 "toplam_kdv_try": toplam_kdv_try,
                 "dagitilan_kdv_try": dagitilan,
                 "kalan_kdv_try": kalan,
+                "kalan_durum": durum_info["kod"],
+                "kalan_onek": durum_info["onek"],
+                "kalan_css_suffix": durum_info["css_suffix"],
             }
         )
     return out
@@ -890,6 +1138,7 @@ def list_yuklenilen_kdv_kalemleri(
         )
         toplam_dagitilan = total_alloc_by_gf.get(rec.gelen_fatura_id, tutar)
         kalan_kdv_try = max(Decimal("0.00"), _q2(fatura_toplam_kdv_try - toplam_dagitilan))
+        kalan_info = resolve_kalan_kdv_durumu(kalan_kdv_try, fatura_toplam_kdv_try)
 
         enriched.append(
             {
@@ -906,6 +1155,9 @@ def list_yuklenilen_kdv_kalemleri(
                 "fatura_matrah_try": fatura_matrah_try,
                 "fatura_toplam_kdv_try": fatura_toplam_kdv_try,
                 "fatura_kalan_kdv_try": kalan_kdv_try,
+                "fatura_kalan_durum": kalan_info["kod"],
+                "fatura_kalan_onek": kalan_info["onek"],
+                "fatura_kalan_css_suffix": kalan_info["css_suffix"],
                 "gcb_id": rec.gcb_id,
                 "gcb_no": rec.gcb.gcb_no if rec.gcb is not None else None,
                 "yuklenilen_kdv_tutari": tutar,
@@ -1089,6 +1341,8 @@ def serialize_kdv_summary_json(summary: dict[str, Any]) -> dict[str, Any]:
         "baslangic": summary["baslangic"].isoformat(),
         "bitis": summary["bitis"].isoformat(),
         "donem_kilitli": bool(summary.get("donem_kilitli", False)),
+        "donem_kilit_tipi": summary.get("donem_kilit_tipi"),
+        "donem_kilit_durumu": summary.get("donem_kilit_durumu", "acik"),
         "para_birimi": summary["para_birimi"],
         "hesaplanan_kdv": str(summary["hesaplanan_kdv"]),
         "indirilecek_kdv": str(summary["indirilecek_kdv"]),

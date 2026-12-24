@@ -20,8 +20,16 @@
       <h1 class="fiori-page-title">KDV İade Dosyaları &amp; Aylık KDV Özeti</h1>
       {% if kdv_ozet.donem_kilitli %}
         <span class="fiori-status fiori-status--negative">Dönem Kilitli ({{ active_donem }})</span>
+        {% if kdv_ozet.donem_kilit_tipi == 'OTOMATIK' %}
+          <span class="fiori-status fiori-status--info">Otomatik</span>
+        {% else %}
+          <span class="fiori-status fiori-status--neutral">Manuel</span>
+        {% endif %}
       {% else %}
         <span class="fiori-status fiori-status--positive">Dönem Açık ({{ active_donem }})</span>
+        {% if kdv_ozet.donem_kilit_durumu == 'kilidi_acildi' %}
+          <span class="fiori-status fiori-status--info">Geçici Açık</span>
+        {% endif %}
       {% endif %}
     </div>
     <p class="fiori-page-subtitle">Onaylı satış ve gelen faturalardan {{ active_donem }} dönemi için KDV özeti, dönem kilidi, 90+90 gün ihraç kayıtlı süre takibi ve yüklenilen KDV dağıtımı (TRY).</p>
@@ -146,15 +154,15 @@
         <span class="fiori-count-badge">{{ kilitli_donemler|length }} kilitli dönem</span>
       </h2>
       <p class="muted-cell" style="margin:0; font-size:12px;">
-        Kilitlenen KDV dönemlerine yeni satış veya gelen fatura girilemez, mevcut faturaların tarih/tutarları değiştirilemez ve silinemez.
+        Bir ayın KDV dönemi takip eden ayın 28'i geçildiğinde (ve önceki tüm geçmiş dönemlerde) otomatik kilitlenir. Kilitli dönemlere fatura eklenemez, güncellenemez ve silinemez.
       </p>
     </div>
-    {% if can_manage_system() %}
+    {% if can_manage_kdv_kilidi() %}
       {% if kdv_ozet.donem_kilitli %}
         <form method="post" action="{{ url_for('kdv_iade.kdv_donem_kilit_ac') }}" class="fiori-compact" style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
           <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
           <input type="hidden" name="donem" value="{{ active_donem }}">
-          <input type="text" name="aciklama" class="fiori-input" placeholder="Kilit açma notu (opsiyonel)" style="width:220px;">
+          <input type="text" name="aciklama" class="fiori-input" placeholder="Kilit açma gerekçe notu..." style="width:220px;">
           <button type="submit" class="fiori-btn fiori-btn--danger">Kilidi Aç ({{ active_donem }})</button>
         </form>
       {% else %}
@@ -175,10 +183,11 @@
         <tr>
           <th>Kilitli Dönem</th>
           <th>Durum</th>
+          <th>Kilit Tipi</th>
           <th>Kilitleyen Kullanıcı</th>
           <th>Kilit Tarihi</th>
           <th>Açıklama</th>
-          {% if can_manage_system() %}<th>İşlem</th>{% endif %}
+          {% if can_manage_kdv_kilidi() %}<th>İşlem</th>{% endif %}
         </tr>
       </thead>
       <tbody>
@@ -186,16 +195,24 @@
         <tr>
           <td class="code-cell">{{ kd.donem_etiketi }}</td>
           <td><span class="fiori-status fiori-status--negative">Kilitli</span></td>
-          <td>{{ kd.kilitleyen.ad_soyad if kd.kilitleyen else '—' }}</td>
+          <td>
+            {% if kd.otomatik_mi %}
+              <span class="fiori-status fiori-status--info">Otomatik</span>
+            {% else %}
+              <span class="fiori-status fiori-status--neutral">Manuel</span>
+            {% endif %}
+          </td>
+          <td>{{ kd.kilitleyen.ad_soyad if kd.kilitleyen else ('Sistem (Otomatik)' if kd.otomatik_mi else '—') }}</td>
           <td>{{ kd.kilit_tarihi|tr_date if kd.kilit_tarihi else '—' }}</td>
           <td>{{ kd.aciklama or '—' }}</td>
-          {% if can_manage_system() %}
+          {% if can_manage_kdv_kilidi() %}
           <td>
-            <form method="post" action="{{ url_for('kdv_iade.kdv_donem_kilit_ac') }}" style="display:inline;" onsubmit="return confirm({{ (kd.donem_etiketi ~ ' KDV döneminin kilidi açılsın mı?')|tojson }});">
+            <form method="post" action="{{ url_for('kdv_iade.kdv_donem_kilit_ac') }}" style="display:inline-flex; gap:0.35rem; align-items:center;" onsubmit="return confirm({{ (kd.donem_etiketi ~ ' KDV döneminin kilidi geçici olarak açılsın mı?')|tojson }});">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
               <input type="hidden" name="yil" value="{{ kd.yil }}">
               <input type="hidden" name="ay" value="{{ kd.ay }}">
               <input type="hidden" name="return_donem" value="{{ active_donem }}">
+              <input type="text" name="aciklama" class="fiori-input" placeholder="Gerekçe notu..." style="width:155px; height:28px; font-size:12px;">
               <button type="submit" class="fiori-btn fiori-btn--sm">Kilidi Aç</button>
             </form>
           </td>
@@ -230,11 +247,14 @@
       </div>
       <div class="fiori-field">
         <label class="fiori-label" for="yk_gelen_fatura_id">Alış / Hizmet Faturası <span class="req">*</span></label>
-        <select id="yk_gelen_fatura_id" name="gelen_fatura_id" class="fiori-select" required>
+        <select id="yk_gelen_fatura_id" name="gelen_fatura_id" class="fiori-select kdv-gf-select" required>
           <option value="">— Gelen Fatura Seçiniz —</option>
           {% for gf in secilebilir_gelen_faturalar %}
-            <option value="{{ gf.id }}" {% if gf.kalan_kdv_try <= 0 %}disabled{% endif %}>
-              {{ gf.fatura_no }} — {{ gf.cari_unvan }} (Kalan KDV: {{ gf.kalan_kdv_try|tr_num(2) }} / {{ gf.toplam_kdv_try|tr_num(2) }} TRY)
+            <option value="{{ gf.id }}"
+                    class="kdv-gf-opt kdv-gf-opt--{{ gf.kalan_css_suffix }}"
+                    data-kdv-state="{{ gf.kalan_css_suffix }}"
+                    {% if gf.kalan_kdv_try <= 0 %}disabled{% endif %}>
+              {{ gf.kalan_onek }} {{ gf.fatura_no }} — {{ gf.cari_unvan }} (Kalan KDV: {{ gf.kalan_kdv_try|tr_num(2) }} / {{ gf.toplam_kdv_try|tr_num(2) }} TRY)
             </option>
           {% endfor %}
         </select>
@@ -299,7 +319,9 @@
           </td>
           <td class="num">{{ yk.fatura_toplam_kdv_try|tr_money('TRY') }}</td>
           <td class="num primary-cell"><strong>{{ yk.yuklenilen_kdv_tutari|tr_money('TRY') }}</strong></td>
-          <td class="num">{{ yk.fatura_kalan_kdv_try|tr_money('TRY') }}</td>
+          <td class="num">
+            <span class="kdv-kalan-badge kdv-kalan-badge--{{ yk.fatura_kalan_css_suffix }}" title="{{ yk.fatura_kalan_onek }}">{{ yk.fatura_kalan_kdv_try|tr_money('TRY') }}</span>
+          </td>
           <td>
             {% if can_write('finans') %}
             <form method="post" action="{{ url_for('kdv_iade.kdv_yuklenilen_delete', kalem_id=yk.id) }}" style="display:inline;" onsubmit="return confirm({{ 'Yüklenilen KDV dağıtım satırı silinsin mi?'|tojson }});">

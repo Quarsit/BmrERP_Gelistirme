@@ -185,6 +185,21 @@ def can_manage_system() -> bool:
     return has_permission("sistem_yonetimi", "okuma")
 
 
+def can_manage_kdv_kilidi() -> bool:
+    """KDV dönem kilidi yönetme yetkisi: sistem yöneticisi, YÖNETİCİ veya MUHASEBE rolü."""
+    user = get_current_user()
+    if user is None or not user.aktif:
+        return False
+    if user.sistem_yoneticisi:
+        return True
+    if can_manage_system():
+        return True
+    yetki: KullaniciFirmaYetkileri | None = getattr(g, "active_yetki", None)
+    if yetki is None:
+        return False
+    return tr_upper(yetki.rol_adi) in ("YÖNETİCİ", "MUHASEBE")
+
+
 def can_access_hub(hub_key: str) -> bool:
     """Aktif kullanıcının belirtilen Ana Hub kartına erişim yetkisi olup olmadığını kontrol eder."""
     user = get_current_user()
@@ -399,6 +414,25 @@ def require_admin(fn: Callable) -> Callable:
     return wrapper
 
 
+def require_kdv_kilidi_manager(fn: Callable) -> Callable:
+    """KDV dönem kilitleme ve kilit açma işlemlerine yalnızca ADMIN / YÖNETİCİ / MUHASEBE rolüne izin verir."""
+
+    @wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any):
+        if not can_manage_kdv_kilidi():
+            return (
+                render_template(
+                    "403.html",
+                    required_module="finans",
+                    required_action="yazma",
+                ),
+                403,
+            )
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
 def _load_test_bypass_session(db: Session) -> tuple[Kullanicilar | None, Firmalar | None]:
     """TESTING=True ve TEST_BYPASS_AUTH=True modunda mevcut test istemcisi için varsayılan oturum."""
     admin = db.scalar(
@@ -446,6 +480,14 @@ def init_app_auth(app: Flask) -> None:
                     g.active_firma = default_firma
                     g.active_firma_id = default_firma.id
                     g.active_yetki = get_user_firma_yetki(db, user, default_firma.id)
+                    if request.blueprint in ("kdv_iade", "fatura", "gelen_fatura"):
+                        from core.kdv import sync_otomatik_kdv_donem_kilitleri
+
+                        sync_otomatik_kdv_donem_kilitleri(
+                            db,
+                            firma_id=default_firma.id,
+                            include_invoice_history=(request.blueprint == "kdv_iade"),
+                        )
                 return None
 
         if user is None or not user.aktif:
@@ -513,6 +555,15 @@ def init_app_auth(app: Flask) -> None:
         g.active_firma = selected
         g.active_firma_id = selected.id
         g.active_yetki = get_user_firma_yetki(db, user, selected.id)
+
+        if request.blueprint in ("kdv_iade", "fatura", "gelen_fatura"):
+            from core.kdv import sync_otomatik_kdv_donem_kilitleri
+
+            sync_otomatik_kdv_donem_kilitleri(
+                db,
+                firma_id=selected.id,
+                include_invoice_history=(request.blueprint == "kdv_iade"),
+            )
 
         # Kart bazlı açık yetkilendirme tanımlı kullanıcılar için doğrudan URL koruması
         if not user.sistem_yoneticisi and user.izinli_kartlar is not None:

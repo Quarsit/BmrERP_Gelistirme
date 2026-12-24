@@ -1304,6 +1304,71 @@ a:hover {
   border: 1px solid var(--fiori-crit-border);
 }
 
+/* Yüklenilen KDV Dağıtımı — Alış/Hizmet Faturası Kalan KDV Görsel Ayrımı */
+.kdv-gf-select option[value=""] {
+  color: var(--fiori-text);
+  background-color: var(--fiori-surface);
+  font-weight: 400;
+}
+
+.kdv-gf-opt--tukendi,
+.kdv-gf-select[data-kdv-state="tukendi"] {
+  color: #94a3b8;
+  background-color: #f8fafc;
+}
+
+.kdv-gf-opt--kismen,
+.kdv-gf-select[data-kdv-state="kismen"] {
+  color: #b45309;
+  background-color: #fffbeb;
+  font-weight: 600;
+}
+
+.kdv-gf-select[data-kdv-state="kismen"] {
+  border-color: #fde68a;
+}
+
+.kdv-gf-opt--tam,
+.kdv-gf-select[data-kdv-state="tam"] {
+  color: #15803d;
+  background-color: #f0fdf4;
+  font-weight: 600;
+}
+
+.kdv-gf-select[data-kdv-state="tam"] {
+  border-color: #bbf7d0;
+}
+
+.kdv-kalan-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kdv-kalan-badge--tukendi {
+  color: #94a3b8;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.kdv-kalan-badge--kismen {
+  color: #b45309;
+  background-color: #fffbeb;
+  border: 1px solid #fde68a;
+}
+
+.kdv-kalan-badge--tam {
+  color: #15803d;
+  background-color: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+
 /* KPI Özet Şeridi (List Report üst özet kartları) */
 .fiori-kpi-strip {
   display: grid;

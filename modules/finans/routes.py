@@ -11,7 +11,7 @@ from core.accounting import get_invoice_paid_amount
 from core.auth import (
     get_active_firma_id,
     get_current_user,
-    require_admin,
+    require_kdv_kilidi_manager,
     require_permission,
     verify_record_company,
 )
@@ -30,6 +30,7 @@ from core.kdv import (
     parse_donem,
     serialize_kdv_summary_json,
     set_kdv_donem_kilidi,
+    sync_otomatik_kdv_donem_kilitleri,
 )
 from core.models import (
     KDV_IADE_DURUMLARI,
@@ -650,10 +651,16 @@ def kdv_iade_list():
 
     raw_donem = request.args.get("donem", "").strip()
     try:
-        active_donem, _, _ = parse_donem(raw_donem or None)
+        active_donem, active_start, _ = parse_donem(raw_donem or None)
     except ValueError:
         flash_error("Geçersiz dönem formatı; geçerli ay gösteriliyor (YYYY-AA).")
-        active_donem, _, _ = parse_donem(None)
+        active_donem, active_start, _ = parse_donem(None)
+
+    sync_otomatik_kdv_donem_kilitleri(
+        db,
+        firma_id=firma_id,
+        extra_periods=[(active_start.year, active_start.month)],
+    )
 
     filters = {
         "donem": raw_donem,
@@ -745,9 +752,9 @@ def kdv_iade_delete(dosya_id: int):
 
 
 @kdv_iade_bp.route("/kdv-iade/donem-kilitle", methods=["POST"])
-@require_admin
+@require_kdv_kilidi_manager
 def kdv_donem_kilitle():
-    """Seçili KDV dönemini (ay/yıl) kilitler — yalnızca yetkili/admin kullanıcı."""
+    """Seçili KDV dönemini (ay/yıl) kilitler — yetkili admin / muhasebe kullanıcısı."""
     db = get_db()
     firma_id = get_active_firma_id()
     user = get_current_user()
@@ -763,6 +770,7 @@ def kdv_donem_kilitle():
         ay=int(raw_ay) if raw_ay.isdigit() else None,
         donem=raw_donem or None,
         kilitli=True,
+        kilit_tipi="MANUEL",
         kullanici_id=user.id if user is not None else None,
         aciklama=aciklama or None,
     )
@@ -775,9 +783,9 @@ def kdv_donem_kilitle():
 
 
 @kdv_iade_bp.route("/kdv-iade/donem-kilit-ac", methods=["POST"])
-@require_admin
+@require_kdv_kilidi_manager
 def kdv_donem_kilit_ac():
-    """Kilitli KDV döneminin kilidini açar — yalnızca yetkili/admin kullanıcı."""
+    """Kilitli KDV döneminin kilidini geçici olarak açar (`kilidi_acildi`) — yetkili admin / muhasebe kullanıcısı."""
     db = get_db()
     firma_id = get_active_firma_id()
     user = get_current_user()

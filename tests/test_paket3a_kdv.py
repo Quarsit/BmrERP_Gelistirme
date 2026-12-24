@@ -18,19 +18,26 @@ from core.config import Config
 from core.database import Base, seed_default_company_and_admin, seed_default_definitions
 from core.gcb import compute_ihrac_kayitli_sure_bilgisi
 from core.kdv import (
+    OTOMATIK_KDV_KILIT_GUNU,
     KdvDonemKilitliError,
     assert_kdv_donemi_acik,
     calculate_monthly_kdv_summary,
     create_yuklenilen_kdv_kalemi,
     delete_yuklenilen_kdv_kalemi,
+    format_kdv_donem_kilit_mesaji,
+    is_donem_otomatik_kilit_kapsaminda,
+    is_kdv_donemi_kilitli,
     list_ihrac_kayitli_uyarilar,
+    list_kdv_donem_kilitleri,
     list_yuklenilen_kdv_kalemleri,
     set_kdv_donem_kilidi,
+    sync_otomatik_kdv_donem_kilitleri,
 )
 from core.models import (
     Cariler,
     DovizKurlari,
     Firmalar,
+    KdvDonemKilitleri,
     KullaniciFirmaYetkileri,
     Kullanicilar,
     YuklenilenKdvKalemleri,
@@ -299,8 +306,8 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
         assert not k_errs and kilit_rec is not None and kilit_rec.kilitli is True
 
         expected_msg = (
-            "Bu KDV dönemi (11/2026) kilitlidir. Kapalı dönemde değişiklik yapılamaz; "
-            "düzeltmeyi açık dönemde karşı kayıt ile giriniz."
+            "Kilitli döneme (11/2026) kayıt yapmaya çalışıyorsunuz. "
+            "İşlem yapabilmek için önce KDV İadesi (/kdv-iade) ekranından dönem kilidini açın."
         )
 
         # Merkezi yardımcı doğrulaması (her iki çağrı imzası)
@@ -593,6 +600,18 @@ def test_ihrac_kayitli_90_plus_90_counter_tiers_and_dashboard_alerts(p3a_env) ->
             firma_id=fid,
         )
         assert gcb_open is not None
+
+        # 5 ay önceki otomatik kilitli geçmiş döneme test faturası girebilmek için önce kilidi geçici aç
+        unlocked_old, un_old_errs = set_kdv_donem_kilidi(
+            s,
+            firma_id=fid,
+            yil=gecikmis_tarih.year,
+            ay=gecikmis_tarih.month,
+            kilitli=False,
+            kullanici_id=ids["admin_id"],
+            aciklama="Geçmiş ihraç kayıtlı test kaydı için geçici açıldı",
+        )
+        assert not un_old_errs and unlocked_old is not None and unlocked_old.durum == "kilidi_acildi"
 
         ftr_ik, ik_errs = create_sales_invoice(
             s,
@@ -889,3 +908,362 @@ def test_yuklenilen_kdv_split_across_two_gcbs_cap_validation_isolation_and_expor
         assert len(kalemler) == 2
         ok_del_svc, _ = delete_yuklenilen_kdv_kalemi(s, kalemler[0])
         assert ok_del_svc
+
+
+def test_yuklenilen_kdv_select_and_table_kalan_kdv_visual_states(p3a_env) -> None:
+    """Alış/Hizmet Faturası <select> ve Yüklenilen KDV tablosundaki KALAN KDV renk/önek kodlamasını doğrular."""
+    app, Session, ids = p3a_env
+    fid = ids["firma1_id"]
+
+    with Session() as s:
+        # 1) Tükendi faturası: 1.000,00 TRY KDV -> 1.000,00 TRY dağıtılmış (Kalan = 0)
+        gf_tukendi, _ = create_gelen_fatura(
+            s,
+            {
+                "cari_id": str(ids["tedarikci1_id"]),
+                "fatura_no": "GF-VIS-TUKENDI",
+                "fatura_tarihi": "2026-12-02",
+                "gider_tipi": "HAMMADDE_BLOK",
+                "para_birimi": "TRY",
+                "matrah": "5.000,00",
+                "kdv_orani": "20",
+            },
+            firma_id=fid,
+        )
+        assert gf_tukendi is not None
+        approve_gelen_fatura(s, gf_tukendi)
+
+        # 2) Kısmen kullanılmış fatura: 2.000,00 TRY KDV -> 750,00 TRY dağıtılmış (Kalan = 1.250,00)
+        gf_kismen, _ = create_gelen_fatura(
+            s,
+            {
+                "cari_id": str(ids["tedarikci1_id"]),
+                "fatura_no": "GF-VIS-KISMEN",
+                "fatura_tarihi": "2026-12-03",
+                "gider_tipi": "NAKLIYE",
+                "para_birimi": "TRY",
+                "matrah": "10.000,00",
+                "kdv_orani": "20",
+            },
+            firma_id=fid,
+        )
+        assert gf_kismen is not None
+        approve_gelen_fatura(s, gf_kismen)
+
+        # 3) Hiç kullanılmamış fatura: 3.000,00 TRY KDV -> 0,00 TRY dağıtılmış (Kalan = Toplam)
+        gf_tam, _ = create_gelen_fatura(
+            s,
+            {
+                "cari_id": str(ids["tedarikci1_id"]),
+                "fatura_no": "GF-VIS-TAM",
+                "fatura_tarihi": "2026-12-04",
+                "gider_tipi": "FASON_KESIM",
+                "para_birimi": "TRY",
+                "matrah": "15.000,00",
+                "kdv_orani": "20",
+            },
+            firma_id=fid,
+        )
+        assert gf_tam is not None
+        approve_gelen_fatura(s, gf_tam)
+
+        yk_full, e_full = create_yuklenilen_kdv_kalemi(
+            s,
+            {
+                "donem": "2026-12",
+                "gelen_fatura_id": str(gf_tukendi.id),
+                "yuklenilen_kdv_tutari": "1.000,00",
+            },
+            firma_id=fid,
+        )
+        assert not e_full and yk_full is not None
+
+        yk_part, e_part = create_yuklenilen_kdv_kalemi(
+            s,
+            {
+                "donem": "2026-12",
+                "gelen_fatura_id": str(gf_kismen.id),
+                "yuklenilen_kdv_tutari": "750,00",
+            },
+            firma_id=fid,
+        )
+        assert not e_part and yk_part is not None
+
+    client = app.test_client()
+    _login(client, "ADMIN", "123456", fid)
+
+    resp = client.get("/kdv-iade?donem=2026-12")
+    assert resp.status_code == 200
+    html = resp.text
+
+    # <select> seçeneklerindeki önek, CSS sınıfı ve disabled kontrolleri
+    assert "[TÜKENDİ] GF-VIS-TUKENDI" in html
+    assert 'class="kdv-gf-opt kdv-gf-opt--tukendi"' in html
+    assert 'data-kdv-state="tukendi"' in html
+    assert "disabled" in html
+
+    assert "[KISMEN] GF-VIS-KISMEN" in html
+    assert 'class="kdv-gf-opt kdv-gf-opt--kismen"' in html
+    assert 'data-kdv-state="kismen"' in html
+
+    assert "[TAM] GF-VIS-TAM" in html
+    assert 'class="kdv-gf-opt kdv-gf-opt--tam"' in html
+    assert 'data-kdv-state="tam"' in html
+
+    # Tablo "KALAN KDV" sütunu rozet/renk sınıfı kontrolleri
+    assert 'class="kdv-kalan-badge kdv-kalan-badge--tukendi"' in html
+    assert 'class="kdv-kalan-badge kdv-kalan-badge--kismen"' in html
+
+    # CSS dosyasındaki renk kodlarının doğrulaması (#b45309/#fffbeb ve #15803d/#f0fdf4)
+    css_resp = client.get("/static/css/fiori.css")
+    assert css_resp.status_code == 200
+    css_text = css_resp.get_data(as_text=True).lower()
+    assert "#b45309" in css_text and "#fffbeb" in css_text
+    assert "#15803d" in css_text and "#f0fdf4" in css_text
+
+
+# ============================================================================
+# 4. OTOMATİK KDV DÖNEM KİLİDİ (BEYANNAME TAKVİMİ, kilidi_acildi İSTİSNASI & ROZETLER)
+# ============================================================================
+
+
+def test_automatic_kdv_period_lock_calendar_rule_and_configurable_cutoff_day(
+    p3a_env, monkeypatch
+) -> None:
+    _, Session, ids = p3a_env
+    fid = ids["firma1_id"]
+
+    assert OTOMATIK_KDV_KILIT_GUNU == 29
+
+    # 1) Takip eden ayın 28'inde (gun == 28 < 29) önceki ay (11/2026) AÇIK, 2+ ay önceki dönemler (10/2026, 06/2025) OTOMATİK KİLİTLİ
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 12, today=date(2026, 12, 28)) is False
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 11, today=date(2026, 12, 28)) is False
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 10, today=date(2026, 12, 28)) is True
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 10, today=date(2026, 12, 1)) is True
+    assert is_donem_otomatik_kilit_kapsaminda(2025, 6, today=date(2026, 12, 1)) is True
+
+    # 2) Takip eden ayın 28'i geçildiğinde (29 Aralık -> gun >= 29) önceki ay (11/2026) OTOMATİK KİLİTLİ
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 11, today=date(2026, 12, 29)) is True
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 12, today=date(2027, 1, 28)) is False
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 12, today=date(2027, 1, 29)) is True
+
+    # 3) Yapılandırılabilir OTOMATIK_KDV_KILIT_GUNU desteği (ör. 27)
+    import core.kdv as kdv_mod
+
+    monkeypatch.setattr(kdv_mod, "OTOMATIK_KDV_KILIT_GUNU", 27)
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 11, today=date(2026, 12, 26)) is False
+    assert is_donem_otomatik_kilit_kapsaminda(2026, 11, today=date(2026, 12, 27)) is True
+    monkeypatch.setattr(kdv_mod, "OTOMATIK_KDV_KILIT_GUNU", 29)
+
+    with Session() as s:
+        # Veritabanında hiç kilit satırı yokken bile 2+ ay önceki dönemler otomatik kilitli kabul edilir
+        assert is_kdv_donemi_kilitli(s, fid, date(2026, 10, 15), today=date(2026, 12, 23)) is True
+        assert is_kdv_donemi_kilitli(s, fid, date(2025, 8, 10), today=date(2026, 12, 23)) is True
+        assert is_kdv_donemi_kilitli(s, fid, date(2026, 11, 15), today=date(2026, 12, 28)) is False
+        assert is_kdv_donemi_kilitli(s, fid, date(2026, 11, 15), today=date(2026, 12, 29)) is True
+
+        # İdempotent otomatik kilitleme yardımcısı: 29 Aralık'ta 10/2026 ve 11/2026 için OTOMATIK kayıt oluşturur
+        created_first = sync_otomatik_kdv_donem_kilitleri(
+            s, firma_id=fid, today=date(2026, 12, 29)
+        )
+        created_months = {(r.yil, r.ay) for r in created_first}
+        assert (2026, 11) in created_months and (2026, 10) in created_months
+        assert all(r.otomatik_mi and r.kilitli and r.durum == "kilitli" for r in created_first)
+
+        # Tekrar çağrıldığında idempotenttir, yeni satır üretmez
+        created_second = sync_otomatik_kdv_donem_kilitleri(
+            s, firma_id=fid, today=date(2026, 12, 29)
+        )
+        assert created_second == []
+
+        locked_rows = list_kdv_donem_kilitleri(s, firma_id=fid, sadece_kilitli=True)
+        assert {(r.yil, r.ay): r.kilit_tipi_etiketi for r in locked_rows} == {
+            (2026, 11): "Otomatik",
+            (2026, 10): "Otomatik",
+        }
+
+
+def test_auto_locked_period_blocks_invoices_with_exact_warning_and_respects_muhasebe_unlock_exception(
+    p3a_env,
+) -> None:
+    app, Session, ids = p3a_env
+    fid = ids["firma1_id"]
+
+    with Session() as s:
+        # Yetkili MUHASEBE rolüne sahip kullanıcı oluştur (`rol_adi="MUHASEBE"`)
+        muh_yetkili = Kullanicilar(
+            kullanici_adi="MUHASEBE_YETKILI",
+            ad_soyad="Baş Muhasebeci",
+            eposta="basmuhasebe@mermererp.local",
+            sifre_hash="",
+            birim="MUHASEBE_FINANS",
+            sistem_yoneticisi=False,
+            aktif=True,
+        )
+        muh_yetkili.set_password("GucluSifre!2026")
+        s.add(muh_yetkili)
+        s.flush()
+
+        muh_perm = KullaniciFirmaYetkileri(
+            kullanici_id=muh_yetkili.id,
+            firma_id=fid,
+            rol_adi="MUHASEBE",
+        )
+        muh_perm.set_yetkiler(build_default_permissions("MUHASEBE"))
+        s.add(muh_perm)
+        s.add(
+            DovizKurlari(
+                tarih=date(2026, 10, 15),
+                usd_alis=Decimal("38.9000"),
+                usd_satis=Decimal("39.1000"),
+                eur_alis=Decimal("42.1000"),
+                eur_satis=Decimal("42.3000"),
+            )
+        )
+        s.commit()
+
+        expected_oct_msg = format_kdv_donem_kilit_mesaji(2026, 10)
+        assert expected_oct_msg == (
+            "Kilitli döneme (10/2026) kayıt yapmaya çalışıyorsunuz. "
+            "İşlem yapabilmek için önce KDV İadesi (/kdv-iade) ekranından dönem kilidini açın."
+        )
+
+        # 1) 10/2026 dönemi otomatik kilitli olduğu için yeni satış ve gelen fatura engellenir
+        sf_blocked, sf_errs = create_sales_invoice(
+            s,
+            {
+                "fatura_tipi": "SATIS_YURTICI",
+                "cari_id": str(ids["musteri1_id"]),
+                "fatura_tarihi": "2026-10-15",
+                "para_birimi": "TRY",
+                "kdv_orani": "20",
+                "fatura_no": "SF-EKIM-OTOKILIT-01",
+            },
+            lines=LINES,
+            firma_id=fid,
+        )
+        assert sf_blocked is None and expected_oct_msg in sf_errs
+
+        gf_blocked, gf_errs = create_gelen_fatura(
+            s,
+            {
+                "cari_id": str(ids["tedarikci1_id"]),
+                "fatura_no": "GF-EKIM-OTOKILIT-01",
+                "fatura_tarihi": "2026-10-15",
+                "gider_tipi": "GENEL_GIDER",
+                "para_birimi": "TRY",
+                "matrah": "4.000,00",
+                "kdv_orani": "20",
+            },
+            firma_id=fid,
+        )
+        assert gf_blocked is None and expected_oct_msg in gf_errs
+
+    # 2) UI doğrulaması: /faturalar/yeni üzerinden otomatik kilitli döneme kayıt denendiğinde flash uyarı gösterilir
+    muh_client = app.test_client()
+    _login(muh_client, "MUHASEBE_YETKILI", "GucluSifre!2026", fid)
+
+    r_blocked_ui = muh_client.post(
+        "/gelen-faturalar/yeni",
+        data={
+            "cari_id": str(ids["tedarikci1_id"]),
+            "fatura_no": "GF-UI-EKIM-FAIL",
+            "fatura_tarihi": "2026-10-15",
+            "gider_tipi": "GENEL_GIDER",
+            "para_birimi": "TRY",
+            "kur": "1,0000",
+            "matrah": "1.500,00",
+            "kdv_orani": "20",
+        },
+        follow_redirects=True,
+    )
+    assert r_blocked_ui.status_code == 200
+    assert (
+        "Kilitli döneme (10/2026) kayıt yapmaya çalışıyorsunuz. "
+        "İşlem yapabilmek için önce KDV İadesi (/kdv-iade) ekranından dönem kilidini açın."
+    ) in r_blocked_ui.text
+
+    # 3) /kdv-iade ekranında 10/2026 otomatik kilidi "Otomatik" rozetiyle, manuel kilit "Manuel" rozetiyle görünür
+    r_manual_lock = muh_client.post(
+        "/kdv-iade/donem-kilitle",
+        data={"donem": "2026-11", "aciklama": "Kasım KDV beyannamesi manuel kapatıldı"},
+        follow_redirects=True,
+    )
+    assert r_manual_lock.status_code == 200
+    kdv_page = muh_client.get("/kdv-iade?donem=2026-10")
+    assert kdv_page.status_code == 200
+    assert "Dönem Kilitli (2026-10)" in kdv_page.text
+    assert ">Otomatik<" in kdv_page.text
+    assert ">Manuel<" in kdv_page.text
+
+    # 4) İstisna: Muhasebe kullanıcısı gerekçe notuyla 10/2026 dönemini `kilidi_acildi` (geçici açık) durumuna alır
+    r_unlock_oct = muh_client.post(
+        "/kdv-iade/donem-kilit-ac",
+        data={
+            "donem": "2026-10",
+            "aciklama": "Unutulan Ekim alış faturası düzeltme girişi",
+        },
+        follow_redirects=True,
+    )
+    assert r_unlock_oct.status_code == 200
+    assert "Dönem Açık (2026-10)" in r_unlock_oct.text
+    assert "Geçici Açık" in r_unlock_oct.text
+
+    # Otomatik kilit senkronizasyonu tekrar çalışsa bile `kilidi_acildi` dönemini tekrar kilitlemez!
+    with Session() as s:
+        rec_oct = s.scalar(
+            select(KdvDonemKilitleri).where(
+                KdvDonemKilitleri.firma_id == fid,
+                KdvDonemKilitleri.yil == 2026,
+                KdvDonemKilitleri.ay == 10,
+            )
+        )
+        assert rec_oct is not None
+        assert rec_oct.kilitli is False
+        assert rec_oct.durum == "kilidi_acildi"
+        assert rec_oct.aciklama == "Unutulan Ekim alış faturası düzeltme girişi"
+
+        sync_otomatik_kdv_donem_kilitleri(s, firma_id=fid, today=date(2026, 12, 30))
+        assert is_kdv_donemi_kilitli(s, fid, date(2026, 10, 15), today=date(2026, 12, 30)) is False
+
+        # Geçici açık dönemde fatura ekleme, güncelleme ve silme serbesttir
+        gf_ok, gf_ok_errs = create_gelen_fatura(
+            s,
+            {
+                "cari_id": str(ids["tedarikci1_id"]),
+                "fatura_no": "GF-EKIM-GECICI-ACIK",
+                "fatura_tarihi": "2026-10-15",
+                "gider_tipi": "GENEL_GIDER",
+                "para_birimi": "TRY",
+                "matrah": "4.000,00",
+                "kdv_orani": "20",
+            },
+            firma_id=fid,
+        )
+        assert not gf_ok_errs and gf_ok is not None
+
+        gf_upd, gf_upd_errs = update_gelen_fatura(
+            s,
+            gf_ok,
+            {
+                "cari_id": str(ids["tedarikci1_id"]),
+                "fatura_no": "GF-EKIM-GECICI-ACIK",
+                "fatura_tarihi": "2026-10-16",
+                "gider_tipi": "GENEL_GIDER",
+                "para_birimi": "TRY",
+                "matrah": "4.500,00",
+                "kdv_orani": "20",
+            },
+        )
+        assert not gf_upd_errs and gf_upd is not None
+        ok_del, del_errs = delete_gelen_fatura(s, gf_upd, gerekce="Test temizliği")
+        assert ok_del and not del_errs
+
+    # İşlem bittikten sonra muhasebe/admin dönemi tekrar manuel kilitleyebilir
+    r_relock = muh_client.post(
+        "/kdv-iade/donem-kilitle",
+        data={"donem": "2026-10", "aciklama": "Düzeltme tamamlandı, dönem yeniden kapatıldı"},
+        follow_redirects=True,
+    )
+    assert r_relock.status_code == 200
+    assert "Dönem Kilitli (2026-10)" in r_relock.text

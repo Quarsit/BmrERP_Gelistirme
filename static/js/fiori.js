@@ -913,4 +913,21 @@
       }
     });
   }
+
+  // KDV İadesi — Yüklenilen KDV "Alış / Hizmet Faturası" select görsel durum senkronizasyonu
+  function syncKdvGfSelectState(sel) {
+    if (!sel) return;
+    const opt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    const state = opt ? (opt.getAttribute("data-kdv-state") || "").trim() : "";
+    if (state) {
+      sel.setAttribute("data-kdv-state", state);
+    } else {
+      sel.removeAttribute("data-kdv-state");
+    }
+  }
+
+  document.querySelectorAll("select.kdv-gf-select").forEach((sel) => {
+    syncKdvGfSelectState(sel);
+    sel.addEventListener("change", () => syncKdvGfSelectState(sel));
+  });
 })();

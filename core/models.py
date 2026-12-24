@@ -2650,7 +2650,7 @@ class GcbKayitlari(Base):
 
 
 class KdvDonemKilitleri(Base):
-    """Firma ve ay/yıl bazlı KDV dönem kilidi kayıtları."""
+    """Firma ve ay/yıl bazlı KDV dönem kilidi kayıtları (Manuel / Otomatik + kilidi_acildi istisnası)."""
 
     __tablename__ = "kdv_donem_kilitleri"
     __table_args__ = (
@@ -2671,6 +2671,20 @@ class KdvDonemKilitleri(Base):
     yil: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     ay: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     kilitli: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    kilit_tipi: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="MANUEL",
+        server_default="MANUEL",
+        index=True,
+    )
+    durum: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="kilitli",
+        server_default="kilitli",
+        index=True,
+    )
     kilitleyen_kullanici_id: Mapped[int | None] = mapped_column(
         ForeignKey("kullanicilar.id", ondelete="SET NULL"),
         nullable=True,
@@ -2694,8 +2708,20 @@ class KdvDonemKilitleri(Base):
     def donem_etiketi(self) -> str:
         return f"{self.ay:02d}/{self.yil:04d}"
 
+    @property
+    def otomatik_mi(self) -> bool:
+        return (self.kilit_tipi or "MANUEL").strip().upper() == "OTOMATIK"
+
+    @property
+    def kilit_tipi_etiketi(self) -> str:
+        return "Otomatik" if self.otomatik_mi else "Manuel"
+
+    @property
+    def kilidi_acildi_mi(self) -> bool:
+        return (not self.kilitli) or (self.durum or "").strip().lower() == "kilidi_acildi"
+
     def __repr__(self) -> str:
-        durum = "KİLİTLİ" if self.kilitli else "AÇIK"
+        durum = "AÇIK (kilidi_acildi)" if self.kilidi_acildi_mi else f"KİLİTLİ/{self.kilit_tipi_etiketi}"
         return f"<KdvDonemKilitleri firma={self.firma_id} {self.donem_etiketi} [{durum}]>"
 
 
