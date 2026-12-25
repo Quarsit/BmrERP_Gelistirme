@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import and_, desc, or_, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.audit import log_audit
@@ -432,29 +432,112 @@ def validate_and_save_urun(
 # 4. DÖVİZ KURLARI
 # ============================================================================
 
+DEFAULT_DOVIZ_PER_PAGE: int = 100
+DOVIZ_PER_PAGE_OPTIONS: tuple[int, ...] = (50, 100, 250, 500)
+
+
+def _parse_doviz_filter_date(raw: str | None) -> date | None:
+    txt = (raw or "").strip()
+    if not txt:
+        return None
+    try:
+        return date.fromisoformat(txt)
+    except ValueError:
+        pass
+    try:
+        return datetime.strptime(txt, "%d.%m.%Y").date()
+    except ValueError:
+        return None
+
+
+def _build_doviz_filter_conditions(baslangic: str = "", bitis: str = "") -> list[Any]:
+    conds: list[Any] = []
+    start_dt = _parse_doviz_filter_date(baslangic)
+    end_dt = _parse_doviz_filter_date(bitis)
+    if start_dt is not None:
+        conds.append(DovizKurlari.tarih >= start_dt)
+    if end_dt is not None:
+        conds.append(DovizKurlari.tarih <= end_dt)
+    return conds
+
+
+def _build_page_window(current_page: int, total_pages: int, radius: int = 2) -> list[int | None]:
+    if total_pages <= 1:
+        return [1]
+    pages: list[int | None] = []
+    last_added = 0
+    for p in range(1, total_pages + 1):
+        if p == 1 or p == total_pages or (current_page - radius <= p <= current_page + radius):
+            if last_added and p - last_added > 1:
+                pages.append(None)
+            pages.append(p)
+            last_added = p
+    return pages
+
+
 def list_doviz_kurlari(
     session: Session,
     *,
     baslangic: str = "",
     bitis: str = "",
-    limit: int = 200,
 ) -> list[DovizKurlari]:
+    """Döviz kurlarını yapay satır sınırı olmaksızın en yeniden en eskiye (tarih DESC) döndürür."""
+    conds = _build_doviz_filter_conditions(baslangic=baslangic, bitis=bitis)
     stmt = select(DovizKurlari)
-    if baslangic:
-        try:
-            stmt = stmt.where(DovizKurlari.tarih >= date.fromisoformat(baslangic))
-        except ValueError:
-            pass
-    if bitis:
-        try:
-            stmt = stmt.where(DovizKurlari.tarih <= date.fromisoformat(bitis))
-        except ValueError:
-            pass
-
-    stmt = stmt.order_by(desc(DovizKurlari.tarih))
-    if not baslangic and not bitis and limit > 0:
-        stmt = stmt.limit(limit)
+    if conds:
+        stmt = stmt.where(*conds)
+    stmt = stmt.order_by(desc(DovizKurlari.tarih), desc(DovizKurlari.id))
     return list(session.scalars(stmt).all())
+
+
+def paginate_doviz_kurlari(
+    session: Session,
+    *,
+    baslangic: str = "",
+    bitis: str = "",
+    page: int = 1,
+    per_page: int = DEFAULT_DOVIZ_PER_PAGE,
+) -> dict[str, Any]:
+    """Döviz kurlarını tarih aralığı filtresi ve sayfalama ile en yeniden en eskiye (tarih DESC) listeler."""
+    safe_per_page = DEFAULT_DOVIZ_PER_PAGE if per_page <= 0 else min(per_page, 1000)
+    conds = _build_doviz_filter_conditions(baslangic=baslangic, bitis=bitis)
+
+    count_stmt = select(func.count(DovizKurlari.id))
+    if conds:
+        count_stmt = count_stmt.where(*conds)
+    total_count = int(session.scalar(count_stmt) or 0)
+
+    total_pages = max(1, (total_count + safe_per_page - 1) // safe_per_page)
+    current_page = min(max(1, page), total_pages)
+    offset = (current_page - 1) * safe_per_page
+
+    stmt = select(DovizKurlari)
+    if conds:
+        stmt = stmt.where(*conds)
+    stmt = (
+        stmt.order_by(desc(DovizKurlari.tarih), desc(DovizKurlari.id))
+        .offset(offset)
+        .limit(safe_per_page)
+    )
+    items = list(session.scalars(stmt).all())
+
+    start_index = (offset + 1) if total_count > 0 and items else 0
+    end_index = (offset + len(items)) if total_count > 0 and items else 0
+
+    return {
+        "items": items,
+        "page": current_page,
+        "per_page": safe_per_page,
+        "total_count": total_count,
+        "total_pages": total_pages,
+        "has_prev": current_page > 1,
+        "has_next": current_page < total_pages,
+        "prev_page": current_page - 1 if current_page > 1 else 1,
+        "next_page": current_page + 1 if current_page < total_pages else total_pages,
+        "start_index": start_index,
+        "end_index": end_index,
+        "page_numbers": _build_page_window(current_page, total_pages),
+    }
 
 
 def validate_and_save_doviz(

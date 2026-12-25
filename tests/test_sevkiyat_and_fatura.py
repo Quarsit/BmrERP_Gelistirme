@@ -63,15 +63,16 @@ def faz4a_env(monkeypatch):
         firma.kisa_kod = "MLS"
         tas_trv.ozgul_agirlik = Decimal("2.50")
 
-        s.add(
-            DovizKurlari(
-                tarih=date(2026, 12, 14),
-                usd_alis=Decimal("39.8000"),
-                usd_satis=Decimal("40.0000"),
-                eur_alis=Decimal("43.7800"),
-                eur_satis=Decimal("44.0000"),
+        for kur_tarih in {date(2026, 12, 14), date.today()}:
+            s.add(
+                DovizKurlari(
+                    tarih=kur_tarih,
+                    usd_alis=Decimal("39.8000"),
+                    usd_satis=Decimal("40.0000"),
+                    eur_alis=Decimal("43.7800"),
+                    eur_satis=Decimal("44.0000"),
+                )
             )
-        )
 
         depo = Depolar(
             firma_id=firma.id,

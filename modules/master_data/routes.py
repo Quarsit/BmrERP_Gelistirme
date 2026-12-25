@@ -569,18 +569,48 @@ def urun_edit(urun_id: int):
 @require_permission("doviz", "okuma")
 def doviz_list():
     db = get_db()
+    baslangic = request.args.get("baslangic", "").strip()
+    bitis = request.args.get("bitis", "").strip()
+
+    raw_page = (request.args.get("sayfa") or request.args.get("page") or "1").strip()
+    try:
+        page = max(1, int(raw_page))
+    except ValueError:
+        page = 1
+
+    raw_per_page = (request.args.get("adet") or request.args.get("per_page") or "").strip()
+    try:
+        parsed_per_page = int(raw_per_page)
+    except ValueError:
+        parsed_per_page = services.DEFAULT_DOVIZ_PER_PAGE
+    per_page = (
+        parsed_per_page
+        if parsed_per_page in services.DOVIZ_PER_PAGE_OPTIONS
+        else services.DEFAULT_DOVIZ_PER_PAGE
+    )
+
     filters = {
-        "baslangic": request.args.get("baslangic", "").strip(),
-        "bitis": request.args.get("bitis", "").strip(),
+        "baslangic": baslangic,
+        "bitis": bitis,
+        "adet": per_page,
     }
-    kurlar = services.list_doviz_kurlari(db, **filters)
+    pagination = services.paginate_doviz_kurlari(
+        db,
+        baslangic=baslangic,
+        bitis=bitis,
+        page=page,
+        per_page=per_page,
+    )
     toplam_is_gunu = int(db.scalar(select(func.count(DovizKurlari.id))) or 0)
     toplam_bos_gun = int(db.scalar(select(func.count(DovizBosGunler.id))) or 0)
     sync_status = get_tcmb_sync_status()
 
     return render_template(
         "master_data/doviz_list.html",
-        kurlar=kurlar,
+        kurlar=pagination["items"],
+        pagination=pagination,
+        per_page_options=services.DOVIZ_PER_PAGE_OPTIONS,
+        default_per_page=services.DEFAULT_DOVIZ_PER_PAGE,
         filters=filters,
         toplam_is_gunu=toplam_is_gunu,
         toplam_bos_gun=toplam_bos_gun,

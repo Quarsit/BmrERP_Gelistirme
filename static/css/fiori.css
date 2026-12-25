@@ -4604,6 +4604,51 @@ tr.js-expandable-row {
   border-bottom-color: var(--cizgi);
 }
 
+/* SAP Fiori List Report Sayfalama Çubuğu */
+.fiori-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.85rem 1.15rem;
+  border-top: 1px solid var(--fiori-border);
+  background: var(--fiori-surface);
+}
+
+.fiori-pagination-info {
+  font-size: var(--fs-3);
+  color: var(--fiori-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fiori-pagination-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.fiori-page-btn {
+  min-width: 32px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fiori-page-btn.is-disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.fiori-page-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.35rem;
+  color: var(--fiori-text-muted);
+  font-weight: 600;
+}
+
 /* 8. Dokunmatik / Mobil Ölçeği (@media max-width: 760px) */
 @media (max-width: 760px) {
   :root {

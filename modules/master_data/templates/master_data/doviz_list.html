@@ -3,6 +3,16 @@
 {% block title %}Döviz Kurları{% endblock %}
 {% block current_app_label %}Döviz Kurları{% endblock %}
 
+{% macro doviz_page_url(target_page) -%}
+  {{ url_for(
+    'master_data.doviz_list',
+    sayfa=target_page,
+    baslangic=(filters.baslangic or None),
+    bitis=(filters.bitis or None),
+    adet=(filters.adet if filters.adet != default_per_page else None)
+  ) }}
+{%- endmacro %}
+
 {% block breadcrumb %}
 <nav class="fiori-breadcrumb" aria-label="Breadcrumb">
   <a href="{{ url_for('launchpad.index') }}">Ana Sayfa</a>
@@ -35,12 +45,12 @@
 <section class="fiori-kpi-strip">
   <div class="fiori-kpi-card">
     <span class="fiori-kpi-label">Kayıtlı İş Günü (TCMB)</span>
-    <span class="fiori-kpi-value">{{ toplam_is_gunu }}</span>
+    <span class="fiori-kpi-value">{{ toplam_is_gunu|tr_num }}</span>
     <span class="fiori-kpi-sub">USD &amp; EUR 4 ondalık kur</span>
   </div>
   <div class="fiori-kpi-card">
     <span class="fiori-kpi-label">Tatil / Hafta Sonu Önbelleği</span>
-    <span class="fiori-kpi-value">{{ toplam_bos_gun }}</span>
+    <span class="fiori-kpi-value">{{ toplam_bos_gun|tr_num }}</span>
     <span class="fiori-kpi-sub">Tekrar sorgulanmayan boş gün</span>
   </div>
   <div class="fiori-kpi-card">
@@ -66,7 +76,7 @@
   </div>
 </section>
 
-{% set has_active_filters = filters.baslangic or filters.bitis %}
+{% set has_active_filters = filters.baslangic or filters.bitis or (filters.adet != default_per_page) %}
 <section class="fiori-card fiori-filterbar">
   <form method="get" action="{{ url_for('master_data.doviz_list') }}" class="fiori-filterbar-grid" data-auto-filter="true">
     <div class="fiori-field">
@@ -79,21 +89,34 @@
       <input id="f_bit" name="bitis" type="date" class="fiori-input" value="{{ filters.bitis }}">
     </div>
 
-    {% if has_active_filters %}
-      <div class="fiori-filterbar-actions">
-        <a href="{{ url_for('master_data.doviz_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Filtreleri Temizle</a>
-      </div>
-    {% endif %}
+    <div class="fiori-field">
+      <label class="fiori-label" for="f_adet">Sayfa Başına Kayıt</label>
+      <select id="f_adet" name="adet" class="fiori-select">
+        {% for opt in per_page_options %}
+          <option value="{{ opt }}" {% if filters.adet == opt %}selected{% endif %}>{{ opt }} kayıt</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="fiori-filterbar-actions">
+      <button type="submit" class="fiori-btn fiori-btn--emphasized">Filtrele</button>
+      {% if has_active_filters %}
+        <a href="{{ url_for('master_data.doviz_list') }}" class="fiori-btn fiori-btn--transparent fiori-filter-clear-btn">Temizle</a>
+      {% endif %}
+    </div>
   </form>
 </section>
 
 <section class="fiori-card">
   <div class="fiori-toolbar">
     <h2 class="fiori-toolbar-title">
-      Kur Geçmişi <span class="fiori-count-badge">{{ kurlar|length }}</span>
+      Kur Geçmişi <span class="fiori-count-badge">{{ pagination.total_count|tr_num }}</span>
     </h2>
-    {% if not filters.baslangic and not filters.bitis and toplam_is_gunu > kurlar|length %}
-      <span class="muted-cell">Son {{ kurlar|length }} iş günü gösteriliyor (tüm arşiv için tarih aralığı seçin).</span>
+    {% if pagination.total_count > 0 %}
+      <span class="muted-cell">
+        {{ pagination.start_index|tr_num }}–{{ pagination.end_index|tr_num }} / {{ pagination.total_count|tr_num }} iş günü gösteriliyor
+        (Sayfa {{ pagination.page }} / {{ pagination.total_pages }})
+      </span>
     {% endif %}
   </div>
 
@@ -130,6 +153,42 @@
         </tbody>
       </table>
     </div>
+
+    {% if pagination.total_pages > 1 %}
+      <nav class="fiori-pagination" aria-label="Kur Geçmişi Sayfalama">
+        <span class="fiori-pagination-info">
+          Toplam <strong>{{ pagination.total_count|tr_num }}</strong> kayıttan
+          <strong>{{ pagination.start_index|tr_num }}–{{ pagination.end_index|tr_num }}</strong> arası
+        </span>
+        <div class="fiori-pagination-controls">
+          {% if pagination.has_prev %}
+            <a href="{{ doviz_page_url(1) }}" class="fiori-btn fiori-btn--sm fiori-page-btn" title="İlk Sayfa">&laquo; İlk</a>
+            <a href="{{ doviz_page_url(pagination.prev_page) }}" class="fiori-btn fiori-btn--sm fiori-page-btn" rel="prev">&lsaquo; Önceki</a>
+          {% else %}
+            <span class="fiori-btn fiori-btn--sm fiori-page-btn is-disabled" aria-disabled="true">&laquo; İlk</span>
+            <span class="fiori-btn fiori-btn--sm fiori-page-btn is-disabled" aria-disabled="true">&lsaquo; Önceki</span>
+          {% endif %}
+
+          {% for p in pagination.page_numbers %}
+            {% if p is none %}
+              <span class="fiori-page-ellipsis" aria-hidden="true">&hellip;</span>
+            {% elif p == pagination.page %}
+              <span class="fiori-btn fiori-btn--sm fiori-btn--emphasized fiori-page-btn is-active" aria-current="page">{{ p }}</span>
+            {% else %}
+              <a href="{{ doviz_page_url(p) }}" class="fiori-btn fiori-btn--sm fiori-page-btn">{{ p }}</a>
+            {% endif %}
+          {% endfor %}
+
+          {% if pagination.has_next %}
+            <a href="{{ doviz_page_url(pagination.next_page) }}" class="fiori-btn fiori-btn--sm fiori-page-btn" rel="next">Sonraki &rsaquo;</a>
+            <a href="{{ doviz_page_url(pagination.total_pages) }}" class="fiori-btn fiori-btn--sm fiori-page-btn" title="Son Sayfa">Son &raquo;</a>
+          {% else %}
+            <span class="fiori-btn fiori-btn--sm fiori-page-btn is-disabled" aria-disabled="true">Sonraki &rsaquo;</span>
+            <span class="fiori-btn fiori-btn--sm fiori-page-btn is-disabled" aria-disabled="true">Son &raquo;</span>
+          {% endif %}
+        </div>
+      </nav>
+    {% endif %}
   {% else %}
     <div class="fiori-empty">
       <p class="fiori-empty-title">Döviz kuru kaydı bulunamadı</p>

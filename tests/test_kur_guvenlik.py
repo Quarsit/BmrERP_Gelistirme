@@ -38,6 +38,9 @@ GBP_XML = (
 
 @pytest.fixture()
 def kur_env(monkeypatch):
+    from modules import register_all_modules
+
+    register_all_modules()
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -474,5 +477,169 @@ def test_postgres_idempotent_schema_upgrade_includes_new_columns(monkeypatch):
     assert "CREATE TABLE IF NOT EXISTS gcb_kayitlari" in joined
     assert "ALTER TABLE faturalar ADD COLUMN IF NOT EXISTS gcb_id INTEGER REFERENCES gcb_kayitlari(id)" in joined
     assert "ALTER TABLE sevkiyatlar ADD COLUMN IF NOT EXISTS gcb_id INTEGER REFERENCES gcb_kayitlari(id)" in joined
+
+
+# ---------------- Döviz Kurları tam liste, sayfalama ve tarih filtresi ----------------
+
+
+def _seed_multi_year_rates(session) -> int:
+    """2019..2026 arasına karışık ekleme sırasıyla >250 iş günü kuru ekler."""
+    from datetime import timedelta
+
+    existing = set(session.scalars(select(DovizKurlari.tarih)).all())
+    target_dates: list[date] = [
+        date(2019, 1, 2),
+        date(2022, 11, 15),
+        date(2023, 1, 20),
+        date(2023, 1, 24),
+        date(2023, 4, 26),
+        date(2024, 1, 2),
+        date(2024, 1, 3),
+        date(2024, 1, 4),
+        date(2024, 1, 5),
+        date(2024, 1, 8),
+        date(2024, 1, 9),
+        date(2024, 1, 10),
+        date(2025, 6, 18),
+        date(2026, 8, 10),
+        date(2026, 12, 25),
+    ]
+    # 2025-01-01'den itibaren ~250 hafta içi günü daha üret (toplam >260 kayıt, eski 200 limitini aşar)
+    cursor = date(2025, 1, 2)
+    while len(target_dates) < 260:
+        if cursor.weekday() < 5 and cursor not in target_dates:
+            target_dates.append(cursor)
+        cursor += timedelta(days=1)
+
+    # Karışık ID sırası oluşturmak için tek/çift indeksli tarihleri farklı sırayla ekle
+    shuffled = target_dates[::2] + list(reversed(target_dates[1::2]))
+    for idx, d in enumerate(shuffled, start=1):
+        if d in existing:
+            continue
+        base_usd = Decimal("30.0000") + (Decimal(idx) * Decimal("0.0100"))
+        base_eur = Decimal("33.0000") + (Decimal(idx) * Decimal("0.0100"))
+        session.add(
+            DovizKurlari(
+                tarih=d,
+                usd_alis=base_usd,
+                usd_satis=base_usd + Decimal("0.0500"),
+                eur_alis=base_eur,
+                eur_satis=base_eur + Decimal("0.0600"),
+            )
+        )
+        existing.add(d)
+    session.commit()
+    return len(existing)
+
+
+def test_doviz_kurlari_no_artificial_limit_and_strict_desc_pagination(kur_env):
+    from modules.master_data.services import list_doviz_kurlari, paginate_doviz_kurlari
+
+    with kur_env() as s:
+        total = _seed_multi_year_rates(s)
+        assert total > 250
+
+        all_rows = list_doviz_kurlari(s)
+        assert len(all_rows) == total
+        dates = [r.tarih for r in all_rows]
+        assert dates == sorted(dates, reverse=True)
+        assert dates[0] == date(2026, 12, 25)
+        assert dates[-1] == date(2019, 1, 2)
+
+        # Sayfalama üzerinden tüm sayfalar birleştirildiğinde hiçbir kayıt atlanmamalı veya tekrarlanmamalı
+        collected: list[date] = []
+        first_page = paginate_doviz_kurlari(s, page=1, per_page=50)
+        assert first_page["total_count"] == total
+        assert first_page["total_pages"] == (total + 49) // 50
+        for p in range(1, first_page["total_pages"] + 1):
+            page_data = paginate_doviz_kurlari(s, page=p, per_page=50)
+            collected.extend(r.tarih for r in page_data["items"])
+        assert collected == dates
+
+        # Tarih aralığı filtresi (ISO ve GG.AA.YYYY)
+        jan_2024 = paginate_doviz_kurlari(s, baslangic="2024-01-02", bitis="2024-01-10", page=1, per_page=50)
+        assert jan_2024["total_count"] == 7
+        assert [r.tarih for r in jan_2024["items"]] == [
+            date(2024, 1, 10),
+            date(2024, 1, 9),
+            date(2024, 1, 8),
+            date(2024, 1, 5),
+            date(2024, 1, 4),
+            date(2024, 1, 3),
+            date(2024, 1, 2),
+        ]
+        jan_2024_tr = paginate_doviz_kurlari(s, baslangic="02.01.2024", bitis="10.01.2024", page=1, per_page=50)
+        assert [r.tarih for r in jan_2024_tr["items"]] == [r.tarih for r in jan_2024["items"]]
+
+
+def test_doviz_list_http_pagination_and_date_filter_ui(kur_env):
+    from app import create_app
+
+    with kur_env() as s:
+        total = _seed_multi_year_rates(s)
+
+    app = create_app()
+    app.config["TESTING"] = True
+    client = app.test_client()
+
+    # 1. Sayfa: varsayılan 100 kayıt, en yeni tarih (25.12.2026) üstte, sayfalama çubuğu görünür
+    r1 = client.get("/master-data/doviz-kurlari")
+    assert r1.status_code == 200
+    html1 = r1.get_data(as_text=True)
+    assert "25.12.2026" in html1
+    assert f"Sayfa 1 / {(total + 99) // 100}" in html1
+    assert "Sonraki" in html1
+
+    # Son sayfa (eski 200 satır sınırının ötesindeki 20.01.2023 ve 02.01.2019 kayıtları görünür olmalı)
+    last_page = (total + 99) // 100
+    r_last = client.get(f"/master-data/doviz-kurlari?sayfa={last_page}")
+    assert r_last.status_code == 200
+    html_last = r_last.get_data(as_text=True)
+    assert "20.01.2023" in html_last
+    assert "02.01.2019" in html_last
+
+    # Tarih aralığı filtresi: 2024-01-02 .. 2024-01-10
+    r_flt = client.get("/master-data/doviz-kurlari?baslangic=2024-01-02&bitis=2024-01-10&adet=50")
+    assert r_flt.status_code == 200
+    html_flt = r_flt.get_data(as_text=True)
+    assert "10.01.2024" in html_flt
+    assert "02.01.2024" in html_flt
+    assert html_flt.index("10.01.2024") < html_flt.index("02.01.2024")
+    assert "25.12.2026" not in html_flt
+
+
+def test_tcmb_sync_queues_newest_missing_weekdays_first(kur_env):
+    from core.tcmb import sync_tcmb_rates
+
+    requested_urls: list[str] = []
+
+    def tracking_fetcher(url: str) -> bytes:
+        requested_urls.append(url)
+        return (
+            b'<Tarih_Date Tarih="10.01.2024">'
+            b'<Currency CurrencyCode="USD"><Unit>1</Unit>'
+            b"<ForexBuying>30,0000</ForexBuying><ForexSelling>30,1000</ForexSelling></Currency>"
+            b'<Currency CurrencyCode="EUR"><Unit>1</Unit>'
+            b"<ForexBuying>33,0000</ForexBuying><ForexSelling>33,1000</ForexSelling></Currency>"
+            b"</Tarih_Date>"
+        )
+
+    with kur_env() as s:
+        sync_tcmb_rates(
+            s,
+            start_date=date(2024, 1, 8),
+            end_date=date(2024, 1, 10),
+            fetcher=tracking_fetcher,
+            max_workers=1,
+            use_today_ceiling=False,
+        )
+
+    # max_workers=1 iken istekler en yeniden en eskiye (10.01 -> 09.01 -> 08.01) gitmeli
+    assert [u.rsplit("/", 1)[-1] for u in requested_urls] == [
+        "10012024.xml",
+        "09012024.xml",
+        "08012024.xml",
+    ]
+
 
 

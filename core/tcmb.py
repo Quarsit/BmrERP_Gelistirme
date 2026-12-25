@@ -221,8 +221,10 @@ def sync_tcmb_rates(
             if not ok:
                 raise RuntimeError(err or "Hafta sonu önbellek kaydı başarısız.")
 
-        # Eksik hafta içi günlerini paralel olarak TCMB'den sorgula ve paketler halinde kaydet
+        # Eksik hafta içi günlerini en yeniden en eskiye sıralayarak paralel sorgula;
+        # böylece arka plan senkronizasyonu sürerken bile güncel tarihlerde ara boşluk oluşmaz.
         if weekdays_to_fetch:
+            weekdays_to_fetch.reverse()
             pending_count = 0
             worker_count = max(1, min(max_workers, len(weekdays_to_fetch)))
             with ThreadPoolExecutor(max_workers=worker_count) as pool:
