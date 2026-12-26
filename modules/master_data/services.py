@@ -51,9 +51,13 @@ def list_cariler(
     para_birimi: str = "",
     ulke_kodu: str = "",
     durum: str = "",
+    firma_id: int | None = None,
 ) -> list[Cariler]:
-    """Ortak Cari kartlarını listeler (tüm firmalar arasında paylaşılan ana veri)."""
+    """Aktif firmaya ait Cari kartlarını listeler (firma_id bazında izole)."""
     stmt = select(Cariler)
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
     if q:
         like = f"%{tr_upper(q.strip())}%"
         stmt = stmt.where(
@@ -169,12 +173,28 @@ def validate_and_save_cari(
     if not ulke:
         errors.append("Ülke alanı boş bırakılamaz.")
 
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    if instance is not None and resolved_firma is not None and instance.firma_id != resolved_firma:
+        return None, ["Bu cari kartı aktif firmaya ait olmadığı için güncellenemez."]
+
+    if cari_kodu and resolved_firma is not None:
+        dup_stmt = select(Cariler.id).where(
+            Cariler.firma_id == resolved_firma,
+            Cariler.cari_kodu == cari_kodu,
+        )
+        if instance is not None and instance.id is not None:
+            dup_stmt = dup_stmt.where(Cariler.id != instance.id)
+        if session.scalar(dup_stmt.limit(1)) is not None:
+            errors.append(f"'{cari_kodu}' cari kodu bu firmada zaten kayıtlı. Lütfen farklı bir kod giriniz.")
+
     if errors:
         return None, errors
 
     is_new_cari = instance is None
     if instance is None:
         instance = Cariler()
+        if resolved_firma is not None:
+            instance.firma_id = resolved_firma
         session.add(instance)
 
     instance.cari_kodu = cari_kodu
@@ -198,6 +218,7 @@ def validate_and_save_cari(
         belge_kodu=cari_kodu,
         gerekce=f"Cari kartı {'oluşturuldu' if is_new_cari else 'güncellendi'}: {unvan}",
         sonraki={"cari_kodu": cari_kodu, "unvan": unvan, "roller": valid_roles, "aktif": aktif},
+        firma_id=instance.firma_id,
     )
 
     ok, err = safe_commit(
@@ -351,9 +372,13 @@ def list_urunler(
     yuzey_islemi: str = "",
     birim: str = "",
     durum: str = "",
+    firma_id: int | None = None,
 ) -> list[Urunler]:
-    """Ortak Ürün katalog kartlarını listeler."""
+    """Aktif firmaya ait Ürün katalog kartlarını listeler (firma_id bazında izole)."""
     stmt = select(Urunler)
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    if resolved_firma is not None:
+        stmt = stmt.where(Urunler.firma_id == resolved_firma)
     if q:
         like = f"%{tr_upper(q.strip())}%"
         stmt = stmt.where(
@@ -383,6 +408,7 @@ def validate_and_save_urun(
     form: dict[str, Any],
     *,
     instance: Urunler | None = None,
+    firma_id: int | None = None,
 ) -> tuple[Urunler | None, list[str]]:
     errors: list[str] = []
 
@@ -403,11 +429,27 @@ def validate_and_save_urun(
     if birim not in URUN_BIRIMLERI:
         errors.append("Geçerli bir ölçü birimi seçiniz.")
 
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    if instance is not None and resolved_firma is not None and instance.firma_id != resolved_firma:
+        return None, ["Bu ürün kartı aktif firmaya ait olmadığı için güncellenemez."]
+
+    if urun_kodu and resolved_firma is not None:
+        dup_stmt = select(Urunler.id).where(
+            Urunler.firma_id == resolved_firma,
+            Urunler.urun_kodu == urun_kodu,
+        )
+        if instance is not None and instance.id is not None:
+            dup_stmt = dup_stmt.where(Urunler.id != instance.id)
+        if session.scalar(dup_stmt.limit(1)) is not None:
+            errors.append(f"'{urun_kodu}' ürün kodu bu firmada zaten kayıtlı. Lütfen farklı bir kod giriniz.")
+
     if errors:
         return None, errors
 
     if instance is None:
         instance = Urunler()
+        if resolved_firma is not None:
+            instance.firma_id = resolved_firma
         session.add(instance)
 
     instance.urun_kodu = urun_kodu

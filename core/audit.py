@@ -109,6 +109,18 @@ def log_audit(
     return entry
 
 
+def _apply_audit_firma_filter(stmt: Any, resolved_firma: int | None) -> Any:
+    """Firma yöneticilerine yalnızca kendi firmasını, sistem yöneticisine ise global (NULL) kayıtları da gösterir."""
+    if resolved_firma is None:
+        return stmt
+    user = get_current_user()
+    if user is not None and bool(getattr(user, "sistem_yoneticisi", False)):
+        return stmt.where(
+            or_(DenetimKayitlari.firma_id == resolved_firma, DenetimKayitlari.firma_id.is_(None))
+        )
+    return stmt.where(DenetimKayitlari.firma_id == resolved_firma)
+
+
 def list_audit_records(
     session: Session,
     *,
@@ -124,10 +136,7 @@ def list_audit_records(
     """Filtrelenmiş denetim kayıtlarını yeniden eskiye döndürür."""
     stmt = select(DenetimKayitlari)
     resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
-    if resolved_firma is not None:
-        stmt = stmt.where(
-            or_(DenetimKayitlari.firma_id == resolved_firma, DenetimKayitlari.firma_id.is_(None))
-        )
+    stmt = _apply_audit_firma_filter(stmt, resolved_firma)
     if modul and modul.upper() in DENETIM_MODULLERI:
         stmt = stmt.where(DenetimKayitlari.modul == modul.upper())
     if islem_turu and islem_turu.upper() in DENETIM_ISLEM_TURLERI:
@@ -191,10 +200,7 @@ def summarize_audit_records(records: list[DenetimKayitlari]) -> dict[str, int]:
 def list_audit_users(session: Session, *, firma_id: int | None = None) -> list[str]:
     stmt = select(DenetimKayitlari.kullanici_adi).where(DenetimKayitlari.kullanici_adi.is_not(None)).distinct()
     resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
-    if resolved_firma is not None:
-        stmt = stmt.where(
-            or_(DenetimKayitlari.firma_id == resolved_firma, DenetimKayitlari.firma_id.is_(None))
-        )
+    stmt = _apply_audit_firma_filter(stmt, resolved_firma)
     return sorted(u for u in session.scalars(stmt).all() if u)
 
 
@@ -202,8 +208,5 @@ def count_audit_today(session: Session) -> int:
     start = datetime.combine(date.today(), time.min)
     stmt = select(func.count(DenetimKayitlari.id)).where(DenetimKayitlari.islem_zamani >= start)
     firma_id = get_active_firma_id()
-    if firma_id is not None:
-        stmt = stmt.where(
-            or_(DenetimKayitlari.firma_id == firma_id, DenetimKayitlari.firma_id.is_(None))
-        )
+    stmt = _apply_audit_firma_filter(stmt, firma_id)
     return int(session.scalar(stmt) or 0)

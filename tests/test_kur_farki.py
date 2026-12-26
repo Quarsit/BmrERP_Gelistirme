@@ -57,15 +57,16 @@ def kur_farki_env(monkeypatch):
         admin = s.scalar(select(Kullanicilar).where(Kullanicilar.kullanici_adi == "ADMIN"))
         assert firma and admin
 
-        s.add(
-            DovizKurlari(
-                tarih=date(2026, 12, 15),
-                usd_alis=Decimal("43.4000"),
-                usd_satis=Decimal("43.5000"),
-                eur_alis=Decimal("46.8000"),
-                eur_satis=Decimal("47.0000"),
+        for kur_dt in {date(2026, 12, 15), date.today()}:
+            s.add(
+                DovizKurlari(
+                    tarih=kur_dt,
+                    usd_alis=Decimal("43.4000"),
+                    usd_satis=Decimal("43.5000"),
+                    eur_alis=Decimal("46.8000"),
+                    eur_satis=Decimal("47.0000"),
+                )
             )
-        )
 
         banka_usd = KasaBanka(
             firma_id=firma.id,

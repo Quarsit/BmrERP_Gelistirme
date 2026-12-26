@@ -99,11 +99,13 @@ def parse_excluded_slab_numbers(raw: Any) -> tuple[set[int], str | None, list[st
     return excluded, normalized, []
 
 
-def list_fason_cariler(session: Session) -> list[Cariler]:
-    """Fason imalat/cila atölyesi olarak seçilebilecek aktif carileri (tedarikçi/üretici/fason üstte) döndürür."""
-    cariler = list(
-        session.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())).all()
-    )
+def list_fason_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    """Fason imalat/cila atölyesi olarak seçilebilecek aktif firma carilerini (tedarikçi/üretici/fason üstte) döndürür."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
+    cariler = list(session.scalars(stmt).all())
 
     def _is_priority(c: Cariler) -> bool:
         if c.has_role("TEDARİKÇİ") or c.has_role("ÜRETİCİ"):
@@ -153,7 +155,10 @@ def generate_next_emri_no(
     stem = f"{kisa}-KSM-{target_date.strftime('%y%m%d')}"
 
     existing = session.scalars(
-        select(UretimEmirleri.emri_no).where(UretimEmirleri.emri_no.ilike(f"{stem}%"))
+        select(UretimEmirleri.emri_no).where(
+            UretimEmirleri.firma_id == firma_id,
+            UretimEmirleri.emri_no.ilike(f"{stem}%"),
+        )
     ).all()
     max_seq = 0
     for code in existing:

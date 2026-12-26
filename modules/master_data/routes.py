@@ -63,7 +63,7 @@ def cariler_list():
         "ulke_kodu": request.args.get("ulke_kodu", "").strip().upper(),
         "durum": request.args.get("durum", "").strip(),
     }
-    cariler = services.list_cariler(db, **filters)
+    cariler = services.list_cariler(db, firma_id=get_active_firma_id(), **filters)
     bakiyeler_map = get_cari_bakiyeler_map_for_firma(db, get_active_firma_id())
     ulkeler = get_active_countries(db)
     return render_template(
@@ -90,7 +90,7 @@ def cariler_export():
         "ulke_kodu": request.args.get("ulke_kodu", "").strip().upper(),
         "durum": request.args.get("durum", "").strip(),
     }
-    cariler = services.list_cariler(db, **filters)
+    cariler = services.list_cariler(db, firma_id=get_active_firma_id(), **filters)
     bakiyeler_map = get_cari_bakiyeler_map_for_firma(db, get_active_firma_id())
 
     filter_summary = build_filter_summary(
@@ -203,7 +203,9 @@ def cariler_export():
 @require_permission("master_data", "yazma")
 def cari_create():
     db = get_db()
-    suggested_code = generate_next_code(db, Cariler, "cari_kodu", "CRI", width=4)
+    suggested_code = generate_next_code(
+        db, Cariler, "cari_kodu", "CRI", width=4, firma_id=get_active_firma_id()
+    )
     ulkeler = get_active_countries(db)
     sadece_musteri = (
         (request.args.get("sadece_musteri") or request.form.get("sadece_musteri") or "").strip()
@@ -214,7 +216,9 @@ def cari_create():
         form_data = request.form.to_dict()
         # Pazarlama & Satış Müşteri Kartları modunda rol sunucu tarafında da MÜŞTERİ olarak kilitlenir
         selected_roles = ["MÜŞTERİ"] if sadece_musteri else request.form.getlist("cari_rolleri")
-        cari, errors = services.validate_and_save_cari(db, form_data, roles=selected_roles)
+        cari, errors = services.validate_and_save_cari(
+            db, form_data, roles=selected_roles, firma_id=get_active_firma_id()
+        )
         if not errors and cari is not None:
             flash_success(f"'{cari.cari_kodu} - {cari.unvan}' cari kartı oluşturuldu.")
             if sadece_musteri:
@@ -261,7 +265,7 @@ def cari_create():
 def cari_edit(cari_id: int):
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
     ulkeler = get_active_countries(db)
     resolved_iso = cari.ulke_kodu or normalize_country_iso(cari.ulke)
@@ -271,7 +275,7 @@ def cari_edit(cari_id: int):
         form_data = request.form.to_dict()
         selected_roles = request.form.getlist("cari_rolleri")
         updated, errors = services.validate_and_save_cari(
-            db, form_data, roles=selected_roles, instance=cari
+            db, form_data, roles=selected_roles, instance=cari, firma_id=get_active_firma_id()
         )
         if not errors and updated is not None:
             flash_success(f"'{updated.cari_kodu} - {updated.unvan}' cari kartı güncellendi.")
@@ -445,7 +449,7 @@ def urunler_list():
         "birim": request.args.get("birim", "").strip(),
         "durum": request.args.get("durum", "").strip(),
     }
-    urunler = services.list_urunler(db, **filters)
+    urunler = services.list_urunler(db, firma_id=get_active_firma_id(), **filters)
     yuzey_list = [y.ad for y in services.get_active_yuzey_islemleri(db)]
     return render_template(
         "master_data/urunler_list.html",
@@ -461,14 +465,18 @@ def urunler_list():
 @require_permission("master_data", "yazma")
 def urun_create():
     db = get_db()
-    suggested_code = generate_next_code(db, Urunler, "urun_kodu", "URN", width=4)
+    suggested_code = generate_next_code(
+        db, Urunler, "urun_kodu", "URN", width=4, firma_id=get_active_firma_id()
+    )
     tas_cinsleri = services.get_active_tas_cinsleri(db)
     yuzey_islemleri = services.get_active_yuzey_islemleri(db)
     gtip_kodlari = list_active_gtip_kodlari(db)
 
     if request.method == "POST":
         form_data = request.form.to_dict()
-        urun, errors = services.validate_and_save_urun(db, form_data)
+        urun, errors = services.validate_and_save_urun(
+            db, form_data, firma_id=get_active_firma_id()
+        )
         if not errors and urun is not None:
             flash_success(f"'{urun.urun_kodu} - {urun.urun_adi}' ürün kartı oluşturuldu.")
             return redirect(url_for("master_data.urunler_list"))
@@ -511,7 +519,7 @@ def urun_create():
 def urun_edit(urun_id: int):
     db = get_db()
     urun = db.get(Urunler, urun_id)
-    if urun is None:
+    if urun is None or not verify_record_company(urun):
         abort(404)
 
     tas_cinsleri = services.get_active_tas_cinsleri(db)
@@ -520,7 +528,9 @@ def urun_edit(urun_id: int):
 
     if request.method == "POST":
         form_data = request.form.to_dict()
-        updated, errors = services.validate_and_save_urun(db, form_data, instance=urun)
+        updated, errors = services.validate_and_save_urun(
+            db, form_data, instance=urun, firma_id=get_active_firma_id()
+        )
         if not errors and updated is not None:
             flash_success(f"'{updated.urun_kodu} - {updated.urun_adi}' ürün kartı güncellendi.")
             return redirect(url_for("master_data.urunler_list"))
@@ -848,8 +858,9 @@ def kasabanka_export():
 @require_permission("kasa_banka", "yazma")
 def kasabanka_create():
     db = get_db()
-    suggested_kasa = generate_next_code(db, KasaBanka, "hesap_kodu", "KSA", width=4)
-    suggested_banka = generate_next_code(db, KasaBanka, "hesap_kodu", "BNK", width=4)
+    firma_id = get_active_firma_id()
+    suggested_kasa = generate_next_code(db, KasaBanka, "hesap_kodu", "KSA", width=4, firma_id=firma_id)
+    suggested_banka = generate_next_code(db, KasaBanka, "hesap_kodu", "BNK", width=4, firma_id=firma_id)
 
     if request.method == "POST":
         form_data = request.form.to_dict()

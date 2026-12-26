@@ -18,7 +18,7 @@ from werkzeug.utils import secure_filename
 
 from core.audit import log_audit
 from core.config import Config
-from core.database import safe_commit
+from core.database import Base, safe_commit
 from core.models import (
     BELGE_KAYNAK_TIPLERI,
     BELGE_TURU_KODLARI,
@@ -322,6 +322,44 @@ def read_attachment_bytes(belge: BelgeEkleri) -> bytes | None:
         return None
 
 
+def _check_source_invoice_deletable(
+    session: Session,
+    kaynak_tip: str,
+    kaynak_id: int,
+) -> str | None:
+    """FATURA / GELEN_FATURA kaynaklı eklerde ana belge TASLAK değilse silmeyi engeller."""
+    tip = (kaynak_tip or "").strip().upper()
+    if tip == "FATURA":
+        tbl = Base.metadata.tables.get("faturalar")
+        if tbl is not None:
+            row = session.execute(
+                select(tbl.c.durum, tbl.c.cari_hareket_id).where(tbl.c.id == kaynak_id)
+            ).first()
+            if row is not None and (row.durum != "TASLAK" or row.cari_hareket_id is not None):
+                return (
+                    f"'{row.durum}' durumundaki satış faturasına ait belge ekleri VUK muhafaza "
+                    "yükümlülüğü gereği fiziksel olarak silinemez; yalnızca TASLAK belgelerin ekleri silinebilir."
+                )
+    elif tip == "GELEN_FATURA":
+        tbl = Base.metadata.tables.get("gelen_faturalar")
+        if tbl is not None:
+            row = session.execute(
+                select(tbl.c.durum, tbl.c.cari_hareket_id, tbl.c.onay_tarihi).where(
+                    tbl.c.id == kaynak_id
+                )
+            ).first()
+            if row is not None and (
+                row.durum != "TASLAK"
+                or row.cari_hareket_id is not None
+                or row.onay_tarihi is not None
+            ):
+                return (
+                    f"'{row.durum}' durumundaki gelen faturaya ait belge ekleri VUK muhafaza "
+                    "yükümlülüğü gereği fiziksel olarak silinemez; yalnızca TASLAK belgelerin ekleri silinebilir."
+                )
+    return None
+
+
 def delete_attachment(
     session: Session,
     belge: BelgeEkleri,
@@ -329,6 +367,10 @@ def delete_attachment(
     belge_kodu: str | None = None,
 ) -> tuple[bool, list[str]]:
     """Evrak kaydını veritabanından ve diskten siler, denetim izine yazar."""
+    guard_err = _check_source_invoice_deletable(session, belge.kaynak_tip, belge.kaynak_id)
+    if guard_err is not None:
+        return False, [guard_err]
+
     abs_path = resolve_attachment_abs_path(belge)
     firma_id = belge.firma_id
     kaynak_tip = belge.kaynak_tip
@@ -376,6 +418,10 @@ def stage_delete_attachments_for_source(
     Fiziksel dosya yollarını döndürür; çağıran taraf commit başarılı olduktan sonra
     ``unlink_attachment_files(...)`` ile diskten temizler.
     """
+    guard_err = _check_source_invoice_deletable(session, kaynak_tip, kaynak_id)
+    if guard_err is not None:
+        raise ValueError(guard_err)
+
     belgeler = list_attachments(
         session,
         firma_id=firma_id,

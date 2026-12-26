@@ -429,9 +429,8 @@ def gelen_fatura_cancel(fatura_id: int):
         delete_attachments=delete_attachments,
     )
     if ok:
-        ek_msg = " Bağlı belge ekleri de silindi." if delete_attachments else ""
         flash_success(
-            f"'{fatura.fatura_no}' iptal edildi; bağlı cari ALACAK hareketi güvenle terslendi.{ek_msg}"
+            f"'{fatura.fatura_no}' iptal edildi; bağlı cari ALACAK hareketi güvenle terslendi."
         )
     else:
         for err in errors:
@@ -529,6 +528,16 @@ def gelen_fatura_evrak_sil(fatura_id: int, belge_id: int):
     fatura = db.get(GelenFaturalar, fatura_id)
     if fatura is None or not verify_record_company(fatura):
         abort(404)
+
+    if (
+        fatura.durum != "TASLAK"
+        or fatura.cari_hareket_id is not None
+        or fatura.onay_tarihi is not None
+    ):
+        flash_error(
+            f"'{fatura.durum_etiketi}' durumundaki gelen faturaya ait belge ekleri VUK muhafaza yükümlülüğü gereği silinemez; yalnızca TASLAK belgelerin ekleri silinebilir."
+        )
+        return redirect(url_for("gelen_fatura.gelen_fatura_detail", fatura_id=fatura.id))
 
     belge = get_attachment(
         db,

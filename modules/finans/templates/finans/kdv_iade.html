@@ -162,7 +162,7 @@
         <form method="post" action="{{ url_for('kdv_iade.kdv_donem_kilit_ac') }}" class="fiori-compact" style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
           <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
           <input type="hidden" name="donem" value="{{ active_donem }}">
-          <input type="text" name="aciklama" class="fiori-input" placeholder="Kilit açma gerekçe notu..." style="width:220px;">
+          <input type="text" name="aciklama" class="fiori-input" minlength="10" required placeholder="Kilit açma gerekçesi (en az 10 krk)..." style="width:240px;">
           <button type="submit" class="fiori-btn fiori-btn--danger">Kilidi Aç ({{ active_donem }})</button>
         </form>
       {% else %}
@@ -212,7 +212,7 @@
               <input type="hidden" name="yil" value="{{ kd.yil }}">
               <input type="hidden" name="ay" value="{{ kd.ay }}">
               <input type="hidden" name="return_donem" value="{{ active_donem }}">
-              <input type="text" name="aciklama" class="fiori-input" placeholder="Gerekçe notu..." style="width:155px; height:28px; font-size:12px;">
+              <input type="text" name="aciklama" class="fiori-input" minlength="10" required placeholder="Gerekçe (min 10 krk)..." style="width:165px; height:28px; font-size:12px;">
               <button type="submit" class="fiori-btn fiori-btn--sm">Kilidi Aç</button>
             </form>
           </td>

@@ -54,11 +54,14 @@ def p2b_env(monkeypatch, tmp_path):
         firma = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
         firma2 = Firmalar(kod="FRM-002", kisa_kod="DGR", unvan="DİĞER FİRMA A.Ş.", aktif=True)
         s.add(firma2)
+        s.flush()
         musteri = Cariler(
+            firma_id=firma.id,
             cari_kodu="CRI-P2B-M", unvan="MÜŞTERİ LTD.", cari_tipi="MÜŞTERİ",
             ulke="TÜRKİYE", sehir="İZMİR", para_birimi="TRY", aktif=True,
         )
         musteri2 = Cariler(
+            firma_id=firma2.id,
             cari_kodu="CRI-P2B-X", unvan="BAŞKA FİRMA MÜŞTERİSİ", cari_tipi="MÜŞTERİ",
             ulke="TÜRKİYE", sehir="BURSA", para_birimi="TRY", aktif=True,
         )

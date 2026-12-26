@@ -67,15 +67,16 @@ def faz4b_env(monkeypatch):
         assert firma and admin and tas_trv and yuzey_cilali
         firma.kisa_kod = "MLS"
 
-        s.add(
-            DovizKurlari(
-                tarih=date(2026, 12, 15),
-                usd_alis=Decimal("39.8000"),
-                usd_satis=Decimal("40.0000"),
-                eur_alis=Decimal("43.7800"),
-                eur_satis=Decimal("44.0000"),
+        for kur_dt in {date(2026, 12, 15), date.today()}:
+            s.add(
+                DovizKurlari(
+                    tarih=kur_dt,
+                    usd_alis=Decimal("39.8000"),
+                    usd_satis=Decimal("40.0000"),
+                    eur_alis=Decimal("43.7800"),
+                    eur_satis=Decimal("44.0000"),
+                )
             )
-        )
 
         depo = Depolar(
             firma_id=firma.id,

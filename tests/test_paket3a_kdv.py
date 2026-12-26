@@ -449,7 +449,17 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
         ok_del_open, del_open_errs = delete_sales_invoice(s, upd_open)
         assert ok_del_open and not del_open_errs
 
-        # 5) Kilit kaldırıldığında Kasım 2026 taslakları tekrar düzenlenip silinebilir
+        # 5) Gerekçesiz kilit açma reddedilir; geçerli gerekçeyle kilit kaldırıldığında taslak silinebilir
+        no_reason, no_reason_errs = set_kdv_donem_kilidi(
+            s,
+            firma_id=fid,
+            yil=2026,
+            ay=11,
+            kilitli=False,
+            kullanici_id=ids["admin_id"],
+        )
+        assert no_reason is None and any("10 karakter" in e for e in no_reason_errs)
+
         unlocked, un_errs = set_kdv_donem_kilidi(
             s,
             firma_id=fid,
@@ -457,6 +467,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             ay=11,
             kilitli=False,
             kullanici_id=ids["admin_id"],
+            aciklama="Kasım 2026 KDV düzeltme beyannamesi için geçici açılış",
         )
         assert not un_errs and unlocked is not None and unlocked.kilitli is False
         ok_after_unlock, _ = delete_gelen_fatura(s, gf_taslak)
@@ -491,7 +502,10 @@ def test_kdv_period_lock_ui_rbac_and_csrf(p3a_env) -> None:
 
     r_unlock = admin_client.post(
         "/kdv-iade/donem-kilit-ac",
-        data={"donem": "2026-11"},
+        data={
+            "donem": "2026-11",
+            "aciklama": "Kasım 2026 düzeltme beyannamesi kontrolü",
+        },
         follow_redirects=True,
     )
     assert r_unlock.status_code == 200

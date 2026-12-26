@@ -21,6 +21,7 @@ from core.inventory import (
     record_sales_return_stock_entry,
     reverse_sales_return_stock_entry,
 )
+from core.kdv import KdvDonemKilitliError, assert_kdv_donemi_acik
 from core.models import (
     KONSINYE_ODEME_DURUM_KODLARI,
     MONEY_QUANT,
@@ -31,6 +32,7 @@ from core.models import (
     REKLAMASYON_UYGULAMA_KODLARI,
     Cariler,
     Depolar,
+    Firmalar,
     KonsinyeKayitlari,
     KonsinyeSatislari,
     Kullanicilar,
@@ -66,11 +68,19 @@ def _generate_yearly_code(
     attr_name: str,
     prefix: str,
     ref_date: date | None = None,
+    *,
+    firma_id: int | None = None,
 ) -> str:
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    firma = session.get(Firmalar, resolved_firma) if resolved_firma is not None else None
+    kisa = firma.resolved_kisa_kod if firma is not None else "MRM"
     dt = ref_date or date.today()
-    stem = f"{prefix}-{dt.year}-"
+    stem = f"{kisa}-{prefix}-{dt.year}-"
     col = getattr(model, attr_name)
-    existing = list(session.scalars(select(col).where(col.like(f"{stem}%"))).all())
+    stmt = select(col).where(col.like(f"{stem}%"))
+    if resolved_firma is not None and hasattr(model, "firma_id"):
+        stmt = stmt.where(model.firma_id == resolved_firma)
+    existing = list(session.scalars(stmt).all())
     max_seq = 0
     for code in existing:
         tail = str(code or "")[len(stem) :]
@@ -79,12 +89,12 @@ def _generate_yearly_code(
     return f"{stem}{max_seq + 1:04d}"
 
 
-def list_active_cariler(session: Session) -> list[Cariler]:
-    return list(
-        session.scalars(
-            select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
-        ).all()
-    )
+def list_active_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
+    return list(session.scalars(stmt).all())
 
 
 def list_active_depolar(session: Session, firma_id: int | None) -> list[Depolar]:
@@ -96,7 +106,7 @@ def list_active_depolar(session: Session, firma_id: int | None) -> list[Depolar]
 
 def get_form_reference_lists(session: Session, firma_id: int | None) -> dict[str, Any]:
     return {
-        "cariler": list_active_cariler(session),
+        "cariler": list_active_cariler(session, firma_id),
         "depolar": list_active_depolar(session, firma_id),
         "faturalar": list_company_sales_invoices_brief(session, firma_id),
         "proformalar": list_company_proformas_brief(session, firma_id),
@@ -230,16 +240,25 @@ def create_reklamasyon(
 
     raw_cari_id = str(form.get("cari_id") or "").strip()
     cari = session.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != resolved_firma):
+        cari = None
         errors.append("Geçerli bir müşteri carisi seçiniz.")
 
     tarih = date.today()
+    tarih_gecerli = True
     raw_tarih = str(form.get("tarih") or "").strip()
     if raw_tarih:
         try:
             tarih = date.fromisoformat(raw_tarih)
         except ValueError:
             errors.append("Geçersiz reklamasyon tarihi.")
+            tarih_gecerli = False
+
+    if tarih_gecerli:
+        try:
+            assert_kdv_donemi_acik(session, resolved_firma, tarih)
+        except KdvDonemKilitliError as exc:
+            errors.append(str(exc))
 
     para_birimi = code_upper(form.get("para_birimi") or "USD")
     if para_birimi not in PARA_BIRIMLERI:
@@ -302,7 +321,9 @@ def create_reklamasyon(
 
     reklamasyon_no = (
         str(form.get("reklamasyon_no") or "").strip().upper()[:40]
-        or _generate_yearly_code(session, Reklamasyonlar, "reklamasyon_no", "CN", tarih)
+        or _generate_yearly_code(
+            session, Reklamasyonlar, "reklamasyon_no", "CN", tarih, firma_id=resolved_firma
+        )
     )
 
     is_direct_deduct = uygulama_tipi == "FATURADAN_DUS"
@@ -410,6 +431,11 @@ def approve_reklamasyon(
             f"Yalnızca 'ONAY_BEKLIYOR' durumundaki reklamasyonlar onaylanabilir (Mevcut: {cn.durum_etiketi})."
         ]
 
+    try:
+        assert_kdv_donemi_acik(session, cn.firma_id, cn.tarih)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
     now_ts = datetime.now()
     tutar = _q2(cn.tutar)
     is_direct_deduct = cn.uygulama_tipi == "FATURADAN_DUS"
@@ -466,6 +492,11 @@ def cancel_reklamasyon(
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
     if cn.durum == "IPTAL":
         return False, ["Bu reklamasyon zaten İPTAL durumundadır."]
+
+    try:
+        assert_kdv_donemi_acik(session, cn.firma_id, cn.tarih)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
 
     active_mahsup = session.scalar(
         select(ReklamasyonMahsuplari.id)
@@ -556,7 +587,8 @@ def create_satis_iadesi(
 
     raw_cari_id = str(form.get("cari_id") or "").strip()
     cari = session.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != resolved_firma):
+        cari = None
         errors.append("Geçerli bir müşteri carisi seçiniz.")
 
     raw_depo_id = str(form.get("depo_id") or "").strip()
@@ -565,12 +597,20 @@ def create_satis_iadesi(
         errors.append("Geçerli bir iade giriş deposu seçiniz.")
 
     iade_tarihi = date.today()
+    tarih_gecerli = True
     raw_tarih = str(form.get("iade_tarihi") or "").strip()
     if raw_tarih:
         try:
             iade_tarihi = date.fromisoformat(raw_tarih)
         except ValueError:
             errors.append("Geçersiz iade tarihi.")
+            tarih_gecerli = False
+
+    if tarih_gecerli:
+        try:
+            assert_kdv_donemi_acik(session, resolved_firma, iade_tarihi)
+        except KdvDonemKilitliError as exc:
+            errors.append(str(exc))
 
     para_birimi = code_upper(form.get("para_birimi") or "USD")
     if para_birimi not in PARA_BIRIMLERI:
@@ -640,7 +680,9 @@ def create_satis_iadesi(
         except KurBulunamadiError as exc:
             return None, [str(exc)]
 
-    iade_no = _generate_yearly_code(session, SatisIadeleri, "iade_no", "IADE", iade_tarihi)
+    iade_no = _generate_yearly_code(
+        session, SatisIadeleri, "iade_no", "IADE", iade_tarihi, firma_id=resolved_firma
+    )
 
     try:
         resolved_lot_id, resolved_lot_no, stok_hrk_id = record_sales_return_stock_entry(
@@ -749,6 +791,11 @@ def cancel_satis_iadesi(
         return False, ["Bu iade kaydı zaten İPTAL durumundadır."]
 
     try:
+        assert_kdv_donemi_acik(session, iade.firma_id, iade.iade_tarihi)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
+    try:
         iptal_stok_hrk_id = reverse_sales_return_stock_entry(
             session,
             firma_id=iade.firma_id,
@@ -849,7 +896,8 @@ def create_konsinye(
 
     raw_cari_id = str(form.get("cari_id") or "").strip()
     cari = session.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != resolved_firma):
+        cari = None
         errors.append("Geçerli bir cari seçiniz.")
 
     tarih = date.today()
@@ -910,7 +958,9 @@ def create_konsinye(
                 break
 
     toplam_tutar = (miktar * birim_fiyat).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-    konsinye_no = _generate_yearly_code(session, KonsinyeKayitlari, "konsinye_no", "KNS", tarih)
+    konsinye_no = _generate_yearly_code(
+        session, KonsinyeKayitlari, "konsinye_no", "KNS", tarih, firma_id=resolved_firma
+    )
 
     kns = KonsinyeKayitlari(
         firma_id=resolved_firma,
@@ -993,12 +1043,20 @@ def settle_konsinye_sale(
         gerceklesen_fiyat = Decimal("0.0000")
 
     mutabakat_tarihi = date.today()
+    tarih_gecerli = True
     raw_t = str(form.get("tarih") or "").strip()
     if raw_t:
         try:
             mutabakat_tarihi = date.fromisoformat(raw_t)
         except ValueError:
             errors.append("Geçersiz mutabakat tarihi.")
+            tarih_gecerli = False
+
+    if tarih_gecerli:
+        try:
+            assert_kdv_donemi_acik(session, kns.firma_id, mutabakat_tarihi)
+        except KdvDonemKilitliError as exc:
+            errors.append(str(exc))
 
     if errors:
         return None, errors
@@ -1059,7 +1117,9 @@ def settle_konsinye_sale(
     created_cn_no: str | None = None
     created_cn_id: int | None = None
     if fiyat_farki > Decimal("0.00") and fark_reklamasyon_olustur:
-        cn_no = _generate_yearly_code(session, Reklamasyonlar, "reklamasyon_no", "CN", mutabakat_tarihi)
+        cn_no = _generate_yearly_code(
+            session, Reklamasyonlar, "reklamasyon_no", "CN", mutabakat_tarihi, firma_id=kns.firma_id
+        )
         # Kaynak fatura ödeme durumuna göre kesin yönlendirme:
         # ODENMEDI -> FATURADAN_DUS (orijinal fatura genel_toplam değişmez, açık borçtan düşer; yeni proformada görünmez)
         # ODENDI   -> SONRAKI_SIPARISE_KREDI (sonraki proforma/faturada indirim kredisi olarak görünür)
@@ -1168,6 +1228,15 @@ def delete_konsinye_satisi(
     satis = session.get(KonsinyeSatislari, satis_id)
     if satis is None or satis.konsinye_id != kns.id:
         return False, ["Silinecek konsinye satış kaydı bulunamadı."]
+
+    try:
+        assert_kdv_donemi_acik(session, kns.firma_id, satis.tarih)
+        if satis.reklamasyon_id is not None:
+            cn_check = session.get(Reklamasyonlar, satis.reklamasyon_id)
+            if cn_check is not None:
+                assert_kdv_donemi_acik(session, cn_check.firma_id, cn_check.tarih)
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
 
     # Bağlı reklamasyon varsa ve başka bir belgede mahsup edildiyse silmeyi engelle
     if satis.reklamasyon_id is not None:

@@ -66,7 +66,10 @@ def generate_next_sevkiyat_no(
     prefix = f"{kisa}-SVK-{dt.strftime('%y%m%d')}"
 
     existing = session.scalars(
-        select(Sevkiyatlar.sevkiyat_no).where(Sevkiyatlar.sevkiyat_no.like(f"{prefix}%"))
+        select(Sevkiyatlar.sevkiyat_no).where(
+            Sevkiyatlar.firma_id == firma_id,
+            Sevkiyatlar.sevkiyat_no.like(f"{prefix}%"),
+        )
     ).all()
     max_seq = 0
     for code in existing:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core.database import Base
@@ -36,6 +36,9 @@ class UretimEmirleri(TimestampMixin, Base):
     """Blok kesim ve fason üretim emirleri (kaynak blok -> tekil plakalar + fire ve maliyet dağıtımı)."""
 
     __tablename__ = "uretim_emirleri"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "emri_no", name="uq_uretim_emirleri_firma_emri_no"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int] = mapped_column(
@@ -43,7 +46,7 @@ class UretimEmirleri(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    emri_no: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    emri_no: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     kaynak_blok_id: Mapped[int] = mapped_column(
         ForeignKey("stok_lotlari.id", ondelete="RESTRICT"),
         nullable=False,

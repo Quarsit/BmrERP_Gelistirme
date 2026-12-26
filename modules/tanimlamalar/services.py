@@ -151,12 +151,12 @@ def list_depolar_for_tanim(
     return list(session.scalars(stmt.order_by(Depolar.depo_kodu.asc())).all())
 
 
-def list_active_cariler_for_tanim(session: Session) -> list[Cariler]:
-    return list(
-        session.scalars(
-            select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.cari_kodu.asc())
-        ).all()
-    )
+def list_active_cariler_for_tanim(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.cari_kodu.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
+    return list(session.scalars(stmt).all())
 
 
 def save_depo_tanim(
@@ -180,10 +180,15 @@ def save_depo_tanim(
         errors.append("Depo adı zorunludur.")
     if depo_tipi not in DEPO_TIPLERI:
         errors.append("Geçerli bir depo tipi seçiniz.")
-    if cari_id is not None and session.get(Cariler, cari_id) is None:
-        errors.append("Seçilen ilişkili cari bulunamadı.")
-
     resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    if cari_id is not None:
+        rel_cari = session.get(Cariler, cari_id)
+        if rel_cari is None or (
+            resolved_firma is not None
+            and rel_cari.firma_id is not None
+            and rel_cari.firma_id != resolved_firma
+        ):
+            errors.append("Seçilen ilişkili cari bulunamadı.")
     if (
         instance is not None
         and resolved_firma is not None

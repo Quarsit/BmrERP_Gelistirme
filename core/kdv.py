@@ -416,6 +416,10 @@ def set_kdv_donem_kilidi(
         return None, ["Geçerli bir ay giriniz (1–12)."]
 
     clean_note = (aciklama or "").strip() or None
+    if not bool(kilitli) and len(clean_note or "") < 10:
+        return None, [
+            "KDV dönem kilidini açmak için en az 10 karakterlik gerekçe açıklaması (ör. düzeltme beyannamesi notu) zorunludur."
+        ]
     resolved_tip = "OTOMATIK" if (kilit_tipi or "").strip().upper() == "OTOMATIK" else "MANUEL"
     resolved_durum = "kilitli" if bool(kilitli) else "kilidi_acildi"
 
@@ -1210,6 +1214,17 @@ def create_yuklenilen_kdv_kalemi(
     else:
         errors.append("Yüklenilen KDV dönemi zorunludur.")
 
+    if (
+        donem_yil is not None
+        and donem_ay is not None
+        and 2000 <= donem_yil <= 2100
+        and 1 <= donem_ay <= 12
+    ):
+        try:
+            assert_kdv_donemi_acik(session, resolved_firma, date(donem_yil, donem_ay, 1))
+        except KdvDonemKilitliError as exc:
+            errors.append(str(exc))
+
     raw_gf_id = str(form.get("gelen_fatura_id") or "").strip()
     gf_row: dict[str, Any] | None = None
     if not raw_gf_id or not raw_gf_id.isdigit():
@@ -1309,7 +1324,12 @@ def delete_yuklenilen_kdv_kalemi(
     session: Session,
     kalem: YuklenilenKdvKalemleri,
 ) -> tuple[bool, list[str]]:
-    """Yüklenilen KDV paylaştırma kalemini siler ve denetim izi yazar."""
+    """Yüklenilen KDV paylaştırma kalemini siler ve denetim izi yazar (kilitli dönemde engellenir)."""
+    try:
+        assert_kdv_donemi_acik(session, kalem.firma_id, date(kalem.donem_yil, kalem.donem_ay, 1))
+    except KdvDonemKilitliError as exc:
+        return False, [str(exc)]
+
     belge_kodu = f"YKDV-{kalem.donem_str}-{kalem.id}"
     fid = kalem.firma_id
     onceki = {

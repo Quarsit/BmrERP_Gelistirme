@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from flask import Flask, flash, has_request_context, session
+from flask import Flask, flash, g, has_request_context, session
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -207,13 +207,23 @@ def generate_next_code(
     column_name: str,
     prefix: str,
     width: int = 4,
+    *,
+    firma_id: int | None = None,
 ) -> str:
-    """Belirtilen önek için bir sonraki sıralı kodu üretir (ör. CRI-0001, URN-0001)."""
+    """Belirtilen önek için (model firma_id içeriyorsa firma bazında izole) bir sonraki sıralı kodu üretir."""
     clean_prefix = tr_upper(prefix.strip())
     col = getattr(model, column_name)
     pattern = re.compile(rf"^{re.escape(clean_prefix)}-(\d+)$", re.IGNORECASE)
 
-    existing_codes = session.scalars(select(col).where(col.ilike(f"{clean_prefix}-%"))).all()
+    stmt = select(col).where(col.ilike(f"{clean_prefix}-%"))
+    if hasattr(model, "firma_id"):
+        resolved_firma = firma_id
+        if resolved_firma is None and has_request_context():
+            resolved_firma = getattr(g, "active_firma_id", None)
+        if resolved_firma is not None:
+            stmt = stmt.where(model.firma_id == resolved_firma)
+
+    existing_codes = session.scalars(stmt).all()
 
     max_num = 0
     for code in existing_codes:

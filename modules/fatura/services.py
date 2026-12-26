@@ -183,7 +183,10 @@ def generate_next_fatura_no(
     prefix = f"{kisa}-FTR-{dt.strftime('%y%m%d')}"
 
     existing = session.scalars(
-        select(Faturalar.fatura_no).where(Faturalar.fatura_no.like(f"{prefix}%"))
+        select(Faturalar.fatura_no).where(
+            Faturalar.firma_id == firma_id,
+            Faturalar.fatura_no.like(f"{prefix}%"),
+        )
     ).all()
     max_seq = 0
     for code in existing:
@@ -290,12 +293,12 @@ def list_active_kdv_oranlari(session: Session) -> list[KdvOranlari]:
     )
 
 
-def list_customer_cariler(session: Session) -> list[Cariler]:
-    return list(
-        session.scalars(
-            select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
-        ).all()
-    )
+def list_customer_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
+    return list(session.scalars(stmt).all())
 
 
 def list_invoice_sources(
@@ -386,7 +389,8 @@ def create_sales_invoice(
 
     raw_cari_id = str(form.get("cari_id") or "").strip()
     cari = session.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != resolved_firma):
+        cari = None
         errors.append("Geçerli bir müşteri carisi seçiniz.")
 
     fatura_tarihi = date.today()
@@ -665,7 +669,8 @@ def update_sales_invoice(
 
     raw_cari_id = str(form.get("cari_id") or "").strip()
     cari = session.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != resolved_firma):
+        cari = None
         errors.append("Geçerli bir müşteri carisi seçiniz.")
 
     fatura_tarihi = fatura.fatura_tarihi
@@ -1215,16 +1220,20 @@ def delete_sales_invoice(
     *,
     gerekce: str = "",
 ) -> tuple[bool, list[str]]:
-    """Yalnızca TASLAK veya İPTAL durumundaki satış faturasını kalıcı siler (kilitli KDV döneminde engellenir)."""
+    """Yalnızca TASLAK durumundaki satış faturasını kalıcı siler (ONAYLANDI/KESILDI/İPTAL belgelerde ve kilitli KDV döneminde engellenir)."""
+    if fatura.durum != "TASLAK" or fatura.cari_hareket_id is not None:
+        if fatura.durum in ("İPTAL", "IPTAL"):
+            return False, [
+                "İptal edilmiş satış faturası ve ekleri VUK muhafaza ve sıra numarası bütünlüğü gereği fiziksel olarak silinemez; yalnızca TASLAK kayıtlar silinebilir."
+            ]
+        return False, [
+            "Onaylı veya kesilmiş satış faturası doğrudan silinemez; yalnızca hiç onaylanmamış TASLAK kayıtlar silinebilir."
+        ]
+
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
     except KdvDonemKilitliError as exc:
         return False, [str(exc)]
-
-    if fatura.durum not in ("TASLAK", "İPTAL"):
-        return False, [
-            "Onaylı satış faturası doğrudan silinemez; önce iptal edilmelidir."
-        ]
 
     fatura_no = fatura.fatura_no
     firma_id = fatura.firma_id

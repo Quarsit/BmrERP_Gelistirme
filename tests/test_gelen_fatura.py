@@ -405,14 +405,14 @@ class TestGelenFaturaHubAndRbac:
 
 
 class TestGelenFaturaAttachmentCleanupAndTerminology:
-    def test_cancel_with_sil_ekler_deletes_db_and_disk_files_and_logs_audit(
+    def test_cancel_preserves_attachments_and_blocks_sil_ekler_and_iptal_delete(
         self, gelen_fatura_env
     ) -> None:
         app, TestSession, ids = gelen_fatura_env
         client = app.test_client()
         _login(client, "ADMIN", "123456", ids["firma_id"])
 
-        # Fatura oluştur + ek yükle
+        # Fatura oluştur + ek yükle + onayla
         r = client.post(
             "/gelen-faturalar/yeni",
             data={
@@ -423,7 +423,7 @@ class TestGelenFaturaAttachmentCleanupAndTerminology:
                 "para_birimi": "TRY",
                 "matrah": "8000,00",
                 "kdv_orani": "20,00",
-                "dosya": (BytesIO(MINIMAL_PDF), "iptal_edilecek_ek.pdf"),
+                "dosya": (BytesIO(MINIMAL_PDF), "korunacak_ek.pdf"),
             },
             content_type="multipart/form-data",
         )
@@ -435,6 +435,13 @@ class TestGelenFaturaAttachmentCleanupAndTerminology:
             )
             assert gf is not None
             gf_id = gf.id
+
+        r_approve = client.post(f"/gelen-faturalar/{gf_id}/onayla")
+        assert r_approve.status_code == 302
+
+        with TestSession() as s:
+            gf = s.get(GelenFaturalar, gf_id)
+            assert gf is not None and gf.durum == "ONAYLANDI"
             ek = s.scalar(
                 select(BelgeEkleri).where(
                     BelgeEkleri.kaynak_tip == "GELEN_FATURA",
@@ -442,31 +449,57 @@ class TestGelenFaturaAttachmentCleanupAndTerminology:
                 )
             )
             assert ek is not None
+            ek_id = ek.id
             abs_path = resolve_attachment_abs_path(ek)
             assert abs_path is not None and abs_path.is_file()
 
-        # Detay ekranında ek silme onay kutusu görünmeli ve varsayılan işaretli olmalı
+        # P0-1: Detay ekranında artık sil_ekler kutusu veya onaylı faturada ek silme butonu olmamalı
         detail_resp = client.get(f"/gelen-faturalar/{gf_id}")
         assert detail_resp.status_code == 200
-        assert 'name="sil_ekler"' in detail_resp.text
-        assert "belge eki de silinsin mi?" in detail_resp.text
+        assert 'name="sil_ekler"' not in detail_resp.text
+        assert f"/gelen-faturalar/{gf_id}/evrak/{ek_id}/sil" not in detail_resp.text
 
-        # sil_ekler=1 ile iptal et -> hem DB kaydı hem diskteki dosya temizlenmeli + DenetimKayitlari
-        cancel_resp = client.post(
+        # Manuel POST ile sil_ekler=1 gönderilirse VUK uyarısıyla reddedilmeli ve ek silinmemeli
+        blocked_cancel = client.post(
             f"/gelen-faturalar/{gf_id}/iptal",
             data={"gerekce": "Mükerrer kayıt nedeniyle iptal edildi", "sil_ekler": "1"},
+            follow_redirects=True,
+        )
+        assert blocked_cancel.status_code == 200
+        assert "VUK muhafaza yükümlülüğü" in blocked_cancel.text
+        assert abs_path.is_file()
+
+        # Normal iptal -> fatura IPTAL olur ancak belge eki hem DB'de hem diskte korunur
+        cancel_resp = client.post(
+            f"/gelen-faturalar/{gf_id}/iptal",
+            data={"gerekce": "Mükerrer kayıt nedeniyle iptal edildi"},
         )
         assert cancel_resp.status_code == 302
-        assert not abs_path.exists()
+        assert abs_path.is_file()
+
+        # IPTAL durumundaki faturanın kendisi de eki de fiziksel silinemez
+        del_ek_resp = client.post(
+            f"/gelen-faturalar/{gf_id}/evrak/{ek_id}/sil",
+            follow_redirects=True,
+        )
+        assert "VUK muhafaza yükümlülüğü" in del_ek_resp.text
+        del_gf_resp = client.post(
+            f"/gelen-faturalar/{gf_id}/sil",
+            follow_redirects=True,
+        )
+        assert "VUK muhafaza yükümlülüğü" in del_gf_resp.text
+        assert abs_path.is_file()
 
         with TestSession() as s:
+            gf_after = s.get(GelenFaturalar, gf_id)
+            assert gf_after is not None and gf_after.durum == "IPTAL"
             remaining = s.scalars(
                 select(BelgeEkleri).where(
                     BelgeEkleri.kaynak_tip == "GELEN_FATURA",
                     BelgeEkleri.kaynak_id == gf_id,
                 )
             ).all()
-            assert remaining == []
+            assert len(remaining) == 1
 
             audit_rec = s.scalar(
                 select(DenetimKayitlari).where(
@@ -476,8 +509,6 @@ class TestGelenFaturaAttachmentCleanupAndTerminology:
                 )
             )
             assert audit_rec is not None
-            assert "1 belge eki silindi" in (audit_rec.gerekce or "")
-            assert "iptal_edilecek_ek.pdf" in (audit_rec.sonraki_ozet or "")
 
     def test_permanent_delete_cleans_up_all_attachments_and_disk_files(
         self, gelen_fatura_env

@@ -14,6 +14,7 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from core.audit import log_audit
+from core.auth import get_active_firma_id
 from core.database import safe_commit
 from core.inventory import get_lots_by_ids, sync_lot_reservations
 from core.models import (
@@ -88,13 +89,13 @@ def _parse_int(raw: str | None, *, default: int = 0) -> int:
         return -1
 
 
-def list_musteri_cariler(session: Session) -> list[Cariler]:
-    """Ortak Cariler tablosundan yalnızca aktif ve MÜŞTERİ rolü taşıyan carileri döndürür."""
-    all_active = list(
-        session.scalars(
-            select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
-        ).all()
-    )
+def list_musteri_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    """Aktif firmaya ait aktif ve MÜŞTERİ rolü taşıyan carileri döndürür."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
+    all_active = list(session.scalars(stmt).all())
     return [c for c in all_active if c.has_role("MÜŞTERİ")]
 
 
@@ -418,7 +419,8 @@ def validate_and_save_siparis(
         errors.append("Müşteri seçimi zorunludur.")
     else:
         cari = session.get(Cariler, int(cari_id_raw))
-        if cari is None or not cari.aktif:
+        if cari is None or not cari.aktif or (cari.firma_id is not None and cari.firma_id != firma_id):
+            cari = None
             errors.append("Seçilen müşteri bulunamadı veya pasif durumda.")
         elif not cari.has_role("MÜŞTERİ"):
             errors.append(

@@ -46,10 +46,12 @@ def karlilik_raporu():
         "cari_id": request.args.get("cari_id", "").strip(),
         "tas_cinsi_id": request.args.get("tas_cinsi_id", "").strip(),
     }
-    data = list_profitability_rows(db, firma_id=get_active_firma_id(), **filters)
-    cariler = list(
-        db.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())).all()
-    )
+    firma_id = get_active_firma_id()
+    data = list_profitability_rows(db, firma_id=firma_id, **filters)
+    cari_stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if firma_id is not None:
+        cari_stmt = cari_stmt.where(Cariler.firma_id == firma_id)
+    cariler = list(db.scalars(cari_stmt).all())
     tas_cinsleri = list(
         db.scalars(select(TasCinsleri).where(TasCinsleri.aktif.is_(True)).order_by(TasCinsleri.ad.asc())).all()
     )
@@ -81,6 +83,8 @@ def karlilik_export():
     cari_lbl = ""
     if filters["cari_id"].isdigit():
         c = db.get(Cariler, int(filters["cari_id"]))
+        if c is not None and get_active_firma_id() is not None and c.firma_id != get_active_firma_id():
+            c = None
         cari_lbl = c.unvan if c else filters["cari_id"]
     tas_lbl = ""
     if filters["tas_cinsi_id"].isdigit():

@@ -107,15 +107,16 @@ def _resolve_card_metrics(db: Session, card: HubCardSpec, firma_id: int | None) 
     key = card.key
     try:
         if key == "cari-kartlari":
-            cnt = int(db.scalar(select(func.count(Cariler.id))) or 0)
+            c_stmt = select(func.count(Cariler.id))
+            if firma_id is not None:
+                c_stmt = c_stmt.where(Cariler.firma_id == firma_id)
+            cnt = int(db.scalar(c_stmt) or 0)
             return cnt, card.footer
         if key == "musteri-kartlari":
-            cnt = int(
-                db.scalar(
-                    select(func.count(Cariler.id)).where(Cariler.cari_tipi.ilike("%MÜŞTERİ%"))
-                )
-                or 0
-            )
+            m_stmt = select(func.count(Cariler.id)).where(Cariler.cari_tipi.ilike("%MÜŞTERİ%"))
+            if firma_id is not None:
+                m_stmt = m_stmt.where(Cariler.firma_id == firma_id)
+            cnt = int(db.scalar(m_stmt) or 0)
             return cnt, card.footer
         if key == "cari-hareketler":
             stmt = select(func.count(CariHareketleri.id)).where(CariHareketleri.aktif.is_(True))
@@ -327,7 +328,10 @@ def _resolve_hub_kpi(db: Session, hub: HubSpec, firma_id: int | None) -> tuple[s
     """Ana Sayfadaki 6 Hub kartının her biri için canlı KPI değeri, birimi ve özet alt bilgisini üretir."""
     try:
         if hub.key == "muhasebe-finans":
-            cari_cnt = int(db.scalar(select(func.count(Cariler.id))) or 0)
+            c_stmt = select(func.count(Cariler.id))
+            if firma_id is not None:
+                c_stmt = c_stmt.where(Cariler.firma_id == firma_id)
+            cari_cnt = int(db.scalar(c_stmt) or 0)
             kb_stmt = select(func.count(KasaBanka.id)).where(KasaBanka.aktif.is_(True))
             if firma_id is not None:
                 kb_stmt = kb_stmt.where(KasaBanka.firma_id == firma_id)
@@ -375,12 +379,10 @@ def _resolve_hub_kpi(db: Session, hub: HubSpec, firma_id: int | None) -> tuple[s
                 if sip_tbl is not None
                 else [],
             )
-            mus_cnt = int(
-                db.scalar(
-                    select(func.count(Cariler.id)).where(Cariler.cari_tipi.ilike("%MÜŞTERİ%"))
-                )
-                or 0
-            )
+            m_stmt = select(func.count(Cariler.id)).where(Cariler.cari_tipi.ilike("%MÜŞTERİ%"))
+            if firma_id is not None:
+                m_stmt = m_stmt.where(Cariler.firma_id == firma_id)
+            mus_cnt = int(db.scalar(m_stmt) or 0)
             crm_stmt = select(func.count(CariTemaslar.id))
             if firma_id is not None:
                 crm_stmt = crm_stmt.where(CariTemaslar.firma_id == firma_id)
@@ -783,6 +785,8 @@ def pazarlama_crm():
 
         errors: list[str] = []
         cari = db.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
+        if cari is not None and firma_id is not None and cari.firma_id != firma_id:
+            cari = None
         if cari is None:
             errors.append("Geçerli bir müşteri seçiniz.")
         if kanal not in TEMAS_KANAL_KODLARI:
@@ -929,13 +933,12 @@ def pazarlama_crm():
             ).all()
         )
 
-    musteriler = list(
-        db.scalars(
-            select(Cariler)
-            .where(Cariler.aktif.is_(True), Cariler.cari_tipi.ilike("%MÜŞTERİ%"))
-            .order_by(Cariler.unvan.asc())
-        ).all()
+    m_stmt = select(Cariler).where(
+        Cariler.aktif.is_(True), Cariler.cari_tipi.ilike("%MÜŞTERİ%")
     )
+    if firma_id is not None:
+        m_stmt = m_stmt.where(Cariler.firma_id == firma_id)
+    musteriler = list(db.scalars(m_stmt.order_by(Cariler.unvan.asc())).all())
     tas_cinsleri = list(
         db.scalars(
             select(TasCinsleri).where(TasCinsleri.aktif.is_(True)).order_by(TasCinsleri.ad.asc())
@@ -1040,6 +1043,8 @@ def pazarlama_crm_numune_create():
 
     errors: list[str] = []
     cari = db.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
+    if cari is not None and firma_id is not None and cari.firma_id != firma_id:
+        cari = None
     if cari is None:
         errors.append("Geçerli bir müşteri seçiniz.")
     if durum not in NUMUNE_DURUM_KODLARI:
@@ -1582,7 +1587,20 @@ def search():
                     Cariler.sehir.ilike(like_term),
                 )
             )
+            if firma_id is not None:
+                c_stmt = c_stmt.where(Cariler.firma_id == firma_id)
             cariler = list(db.scalars(c_stmt.order_by(Cariler.cari_kodu).limit(25)).all())
+
+            u_stmt = select(Urunler).where(
+                or_(
+                    Urunler.urun_kodu.ilike(like_term),
+                    Urunler.urun_adi.ilike(like_term),
+                    Urunler.kalinlik_ebat.ilike(like_term),
+                )
+            )
+            if firma_id is not None:
+                u_stmt = u_stmt.where(Urunler.firma_id == firma_id)
+            urunler = list(db.scalars(u_stmt.order_by(Urunler.urun_kodu).limit(25)).all())
 
         if can_read("kasa_banka"):
             k_stmt = select(KasaBanka).where(

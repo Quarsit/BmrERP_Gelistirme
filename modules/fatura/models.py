@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core.database import Base
@@ -33,6 +33,9 @@ class Faturalar(TimestampMixin, Base):
     """Müşteri satış faturaları (ihracat & yurt içi) — onaylandığında cari hesaba borç işlenir."""
 
     __tablename__ = "faturalar"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "fatura_no", name="uq_faturalar_firma_fatura_no"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int] = mapped_column(
@@ -40,7 +43,7 @@ class Faturalar(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    fatura_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    fatura_no: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     fatura_tipi: Mapped[str] = mapped_column(
         String(24),
         nullable=False,

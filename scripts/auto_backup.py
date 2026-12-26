@@ -18,11 +18,15 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.backup import (  # noqa: E402
+    apply_archive_retention_policy,
     apply_retention_policy,
+    create_archive_backup,
     create_data_backup,
     create_system_backup,
+    get_backup_encryption_status,
     get_cloud_status,
     load_backup_settings,
+    normalize_archive_period,
 )
 
 
@@ -32,13 +36,17 @@ def run_auto_backup(
     include_data: bool = True,
     upload_cloud: bool = True,
     retention_days: int | None = None,
+    archive_retention_days: int | None = None,
+    create_archive: bool = False,
+    archive_period: str | None = None,
+    auto_archive: bool = False,
     dry_run_retention: bool = False,
     backup_dir: Path | str | None = None,
     database_url: str | None = None,
     uploads_dir: Path | str | None = None,
     project_root: Path | str | None = None,
 ) -> dict[str, object]:
-    """Sistem + veri yedeklerini alır, buluta yükler ve saklama süresi temizliğini çalıştırır."""
+    """Sistem + veri yedeklerini alır, 5–10 yıllık GPG arşiv katmanını yönetir, buluta yükler ve saklama temizliğini çalıştırır."""
     started_at = datetime.now()
     errors: list[str] = []
     warnings: list[str] = []
@@ -86,13 +94,82 @@ def run_auto_backup(
         dry_run=dry_run_retention,
     )
 
+    archive_info: dict[str, object] | None = None
+    archive_retention_info: dict[str, object] | None = None
+    enc_status = get_backup_encryption_status()
+    eff_period = normalize_archive_period(archive_period or settings.get("archive_cadence", "aylik"))
+    src_db = data_info["db"]["path"] if isinstance(data_info, dict) and data_info.get("db") else None
+    src_up = (
+        data_info["uploads"]["path"]
+        if isinstance(data_info, dict) and data_info.get("uploads")
+        else None
+    )
+    src_sys = system_info["path"] if isinstance(system_info, dict) else None
+
+    if create_archive:
+        arch_res, arch_err = create_archive_backup(
+            period=eff_period,
+            source_db_path=src_db,
+            source_uploads_path=src_up,
+            source_system_path=src_sys,
+            include_system=include_system,
+            backup_dir=backup_dir,
+            database_url=database_url,
+            uploads_dir=uploads_dir,
+            project_root=project_root or PROJECT_ROOT,
+            upload_cloud=upload_cloud,
+            skip_if_period_exists=False,
+        )
+        if arch_err:
+            errors.append(f"Yasal arşiv yedeği hatası: {arch_err}")
+        elif arch_res is not None:
+            archive_info = arch_res
+            for w in arch_res.get("cloud_warnings", []):
+                if w not in warnings:
+                    warnings.append(str(w))
+    elif auto_archive and settings.get("archive_enabled", True) and include_data:
+        if enc_status["gpg_requested"] and enc_status["gpg_available"]:
+            arch_res, arch_err = create_archive_backup(
+                period=eff_period,
+                source_db_path=src_db,
+                source_uploads_path=src_up,
+                source_system_path=src_sys,
+                include_system=include_system,
+                backup_dir=backup_dir,
+                database_url=database_url,
+                uploads_dir=uploads_dir,
+                project_root=project_root or PROJECT_ROOT,
+                upload_cloud=upload_cloud,
+                skip_if_period_exists=True,
+            )
+            if arch_err:
+                warnings.append(f"Periyodik yasal arşiv yedeği uyarısı: {arch_err}")
+            elif arch_res is not None:
+                archive_info = arch_res
+        elif not enc_status["gpg_requested"]:
+            warnings.append(
+                "5–10 yıllık GPG şifreli yasal arşiv katmanı (backups/arsiv/) için "
+                "BACKUP_GPG_PASSPHRASE veya BACKUP_GPG_RECIPIENT tanımlı olmadığından periyodik arşiv atlandı."
+            )
+
+    try:
+        archive_retention_info = apply_archive_retention_policy(
+            archive_retention_days=archive_retention_days,
+            backup_dir=backup_dir,
+            dry_run=dry_run_retention,
+        )
+    except ValueError as exc:
+        errors.append(str(exc))
+
     return {
         "ok": len(errors) == 0,
         "started_at": started_at.isoformat(timespec="seconds"),
         "finished_at": datetime.now().isoformat(timespec="seconds"),
         "system": system_info,
         "data": data_info,
+        "archive": archive_info,
         "retention": retention_info,
+        "archive_retention": archive_retention_info,
         "warnings": warnings,
         "errors": errors,
     }
@@ -121,7 +198,29 @@ def _build_parser() -> argparse.ArgumentParser:
         "--retention-days",
         type=int,
         default=None,
-        help="Belirtilen günden eski yerel yedekleri temizle (varsayılan: BACKUP_RETENTION_DAYS).",
+        help="Belirtilen günden eski operasyonel yerel yedekleri temizle (varsayılan: BACKUP_RETENTION_DAYS=30).",
+    )
+    parser.add_argument(
+        "--archive",
+        action="store_true",
+        help="5–10 yıllık VUK/TTK uyumlu GPG şifreli kalıcı arşiv yedeği (backups/arsiv/) oluştur.",
+    )
+    parser.add_argument(
+        "--archive-period",
+        choices=("aylik", "yillik"),
+        default=None,
+        help="Arşiv yedeği periyodu: aylik veya yillik (varsayılan: BACKUP_ARCHIVE_CADENCE).",
+    )
+    parser.add_argument(
+        "--archive-retention-days",
+        type=int,
+        default=None,
+        help="Yasal arşiv saklama süresi (en az 1825 gün / varsayılan 3650 gün).",
+    )
+    parser.add_argument(
+        "--no-auto-archive",
+        action="store_true",
+        help="Otomatik periyodik (aylık/yıllık) arşiv yükseltmesini bu çalıştırmada atla.",
     )
     parser.add_argument(
         "--dry-run",
@@ -145,6 +244,10 @@ def main(argv: list[str] | None = None) -> int:
         include_data=include_data,
         upload_cloud=not args.no_cloud,
         retention_days=args.retention_days,
+        archive_retention_days=args.archive_retention_days,
+        create_archive=args.archive,
+        archive_period=args.archive_period,
+        auto_archive=not args.no_auto_archive,
         dry_run_retention=args.dry_run,
     )
 
@@ -168,12 +271,34 @@ def main(argv: list[str] | None = None) -> int:
             f"{up_i['file_count']} dosya, bulut={'evet' if up_i['cloud_uploaded'] else 'hayır'})"
         )
 
+    arch_info = result.get("archive")
+    if isinstance(arch_info, dict):
+        if arch_info.get("skipped"):
+            print(
+                f"  [ARŞİV] {arch_info['period']}/{arch_info['period_tag']} dönemi GPG arşivi zaten mevcut: "
+                f"{arch_info['existing_db']}"
+            )
+        else:
+            print(
+                f"  [OK] GPG Arşiv yedeği ({arch_info['period']}/{arch_info['period_tag']}): "
+                f"{arch_info['db']['filename']} ({arch_info['total_size_label']}, "
+                f"saklama={arch_info['archive_retention_days']} gün)"
+            )
+
     ret = result.get("retention")
     if isinstance(ret, dict):
         mode = "simülasyon" if ret["dry_run"] else "temizlendi"
         print(
-            f"  [RETENTION] {ret['retention_days']} günden eski yedekler ({mode}): "
+            f"  [RETENTION] {ret['retention_days']} günden eski operasyonel yedekler ({mode}): "
             f"{ret['deleted_count']} dosya ({ret['freed_label']})"
+        )
+
+    arch_ret = result.get("archive_retention")
+    if isinstance(arch_ret, dict) and arch_ret["deleted_count"] > 0:
+        mode = "simülasyon" if arch_ret["dry_run"] else "temizlendi"
+        print(
+            f"  [ARŞİV RETENTION] {arch_ret['archive_retention_days']} günden eski arşiv yedekleri ({mode}): "
+            f"{arch_ret['deleted_count']} dosya ({arch_ret['freed_label']})"
         )
 
     for w in result.get("warnings", []):

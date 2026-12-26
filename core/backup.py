@@ -14,7 +14,9 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -67,6 +69,24 @@ SYSTEM_BACKUP_EXCLUDED_SUFFIXES: frozenset[str] = frozenset({".pyc", ".pyo", ".p
 
 SETTINGS_FILENAME = "backup_settings.json"
 
+# P0-7: 5–10 Yıllık GPG Şifreli Yasal Arşiv Katmanı Sabitleri (VUK md. 253: 5 yıl / TTK md. 82: 10 yıl)
+MIN_ARCHIVE_RETENTION_DAYS: int = 1825
+DEFAULT_ARCHIVE_RETENTION_DAYS: int = 3650
+MAX_ARCHIVE_RETENTION_DAYS: int = 7300
+ARCHIVE_PERIOD_ALIASES: dict[str, str] = {
+    "aylik": "aylik",
+    "monthly": "aylik",
+    "ay": "aylik",
+    "yillik": "yillik",
+    "yearly": "yillik",
+    "annual": "yillik",
+    "yil": "yillik",
+}
+_ARCHIVE_DB_NAME_RE = re.compile(
+    r"^arsiv_(aylik|yillik)_(\d{4,6})_db_(.+)\.sql\.gz$",
+    re.IGNORECASE,
+)
+
 
 # ============================================================================
 # DİZİN VE AYAR YARDIMCILARI
@@ -95,6 +115,13 @@ def get_system_backup_dir(backup_dir: Path | str | None = None) -> Path:
 def get_data_backup_dir(backup_dir: Path | str | None = None) -> Path:
     """Veri (veritabanı + uploads) yedekleri dizini (backups/veri/)."""
     target = get_backup_dir(backup_dir) / "veri"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def get_archive_backup_dir(backup_dir: Path | str | None = None) -> Path:
+    """5–10 yıllık GPG şifreli yasal arşiv yedekleri dizini (backups/arsiv/)."""
+    target = get_backup_dir(backup_dir) / "arsiv"
     target.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -129,8 +156,24 @@ def _parse_retention_days(val: Any, default: int = 30) -> int:
     return max(1, min(3650, parsed))
 
 
+def _parse_archive_retention_days(
+    val: Any,
+    default: int = DEFAULT_ARCHIVE_RETENTION_DAYS,
+) -> int:
+    try:
+        parsed = int(str(val).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(MIN_ARCHIVE_RETENTION_DAYS, min(MAX_ARCHIVE_RETENTION_DAYS, parsed))
+
+
+def normalize_archive_period(period: str | None) -> str:
+    raw = (period or "aylik").strip().lower()
+    return ARCHIVE_PERIOD_ALIASES.get(raw, "aylik")
+
+
 def load_backup_settings(backup_dir: Path | str | None = None) -> dict[str, Any]:
-    """Yedekleme ve bulut ayarlarını (backup_settings.json -> .env fallback) okur."""
+    """Yedekleme, bulut ve 5–10 yıllık arşiv ayarlarını (backup_settings.json -> .env fallback) okur."""
     bdir = get_backup_dir(backup_dir)
     settings_path = bdir / SETTINGS_FILENAME
 
@@ -143,6 +186,24 @@ def load_backup_settings(backup_dir: Path | str | None = None) -> dict[str, Any]
         os.getenv("BACKUP_RETENTION_DAYS", str(Config.BACKUP_RETENTION_DAYS)),
         default=30,
     )
+    archive_enabled = _parse_bool(
+        os.getenv("BACKUP_ARCHIVE_ENABLED", str(Config.BACKUP_ARCHIVE_ENABLED)),
+        default=True,
+    )
+    archive_retention_days = _parse_archive_retention_days(
+        os.getenv("BACKUP_ARCHIVE_RETENTION_DAYS", str(Config.BACKUP_ARCHIVE_RETENTION_DAYS)),
+        default=DEFAULT_ARCHIVE_RETENTION_DAYS,
+    )
+    archive_cadence = normalize_archive_period(
+        os.getenv("BACKUP_ARCHIVE_CADENCE", Config.BACKUP_ARCHIVE_CADENCE)
+    )
+    archive_immutable = _parse_bool(
+        os.getenv("BACKUP_ARCHIVE_IMMUTABLE", str(Config.BACKUP_ARCHIVE_IMMUTABLE)),
+        default=True,
+    )
+    archive_rclone_remote = os.getenv(
+        "BACKUP_ARCHIVE_RCLONE_REMOTE", Config.BACKUP_ARCHIVE_RCLONE_REMOTE
+    ).strip()
 
     if settings_path.is_file():
         try:
@@ -154,6 +215,20 @@ def load_backup_settings(backup_dir: Path | str | None = None) -> dict[str, Any]
                     rclone_remote = str(raw["rclone_remote"] or "").strip()
                 if "retention_days" in raw:
                     retention_days = _parse_retention_days(raw["retention_days"], default=retention_days)
+                if "archive_enabled" in raw:
+                    archive_enabled = _parse_bool(raw["archive_enabled"], default=archive_enabled)
+                if "archive_retention_days" in raw:
+                    archive_retention_days = _parse_archive_retention_days(
+                        raw["archive_retention_days"], default=archive_retention_days
+                    )
+                if "archive_cadence" in raw:
+                    archive_cadence = normalize_archive_period(str(raw["archive_cadence"]))
+                if "archive_immutable" in raw:
+                    archive_immutable = _parse_bool(
+                        raw["archive_immutable"], default=archive_immutable
+                    )
+                if "archive_rclone_remote" in raw:
+                    archive_rclone_remote = str(raw["archive_rclone_remote"] or "").strip()
         except (OSError, ValueError):
             pass
 
@@ -161,6 +236,11 @@ def load_backup_settings(backup_dir: Path | str | None = None) -> dict[str, Any]
         "cloud_enabled": cloud_enabled,
         "rclone_remote": rclone_remote,
         "retention_days": retention_days,
+        "archive_enabled": archive_enabled,
+        "archive_retention_days": archive_retention_days,
+        "archive_cadence": archive_cadence,
+        "archive_immutable": archive_immutable,
+        "archive_rclone_remote": archive_rclone_remote,
     }
 
 
@@ -169,9 +249,12 @@ def save_backup_settings(
     cloud_enabled: bool,
     rclone_remote: str,
     retention_days: int | str,
+    archive_retention_days: int | str | None = None,
+    archive_cadence: str | None = None,
     backup_dir: Path | str | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Yedekleme ve bulut ayarlarını doğrular ve backups/backup_settings.json içine kaydeder."""
+    """Yedekleme, bulut ve yasal arşiv ayarlarını doğrular ve backups/backup_settings.json içine kaydeder."""
+    current = load_backup_settings(backup_dir)
     remote_clean = (rclone_remote or "").strip().rstrip("/")
     if any(ch in remote_clean for ch in ("\n", "\r", "\x00")):
         return None, "Uzak rclone adresi geçersiz karakter içeriyor."
@@ -187,10 +270,34 @@ def save_backup_settings(
     if days_int < 1 or days_int > 3650:
         return None, "Saklama süresi 1 ile 3650 gün arasında olmalıdır."
 
+    arch_days_int = current["archive_retention_days"]
+    if archive_retention_days is not None and str(archive_retention_days).strip() != "":
+        try:
+            arch_days_int = int(str(archive_retention_days).strip())
+        except (TypeError, ValueError):
+            return None, "Arşiv saklama süresi (gün) geçerli bir tam sayı olmalıdır."
+        if arch_days_int < MIN_ARCHIVE_RETENTION_DAYS or arch_days_int > MAX_ARCHIVE_RETENTION_DAYS:
+            return None, (
+                f"Yasal arşiv saklama süresi VUK md. 253 (en az 5 yıl = {MIN_ARCHIVE_RETENTION_DAYS} gün) "
+                f"ve TTK md. 82 (10 yıl = {DEFAULT_ARCHIVE_RETENTION_DAYS} gün) kapsamında "
+                f"{MIN_ARCHIVE_RETENTION_DAYS} ile {MAX_ARCHIVE_RETENTION_DAYS} gün arasında olmalıdır."
+            )
+
+    arch_cadence = (
+        normalize_archive_period(archive_cadence)
+        if archive_cadence is not None and str(archive_cadence).strip()
+        else current["archive_cadence"]
+    )
+
     data = {
         "cloud_enabled": bool(cloud_enabled),
         "rclone_remote": remote_clean,
         "retention_days": days_int,
+        "archive_enabled": current["archive_enabled"],
+        "archive_retention_days": arch_days_int,
+        "archive_cadence": arch_cadence,
+        "archive_immutable": current["archive_immutable"],
+        "archive_rclone_remote": current["archive_rclone_remote"],
         "updated_at": datetime.now().isoformat(timespec="seconds"),
     }
     bdir = get_backup_dir(backup_dir)
@@ -204,6 +311,8 @@ def save_backup_settings(
         "cloud_enabled": data["cloud_enabled"],
         "rclone_remote": data["rclone_remote"],
         "retention_days": data["retention_days"],
+        "archive_retention_days": data["archive_retention_days"],
+        "archive_cadence": data["archive_cadence"],
     }, None
 
 
@@ -599,8 +708,18 @@ def get_cloud_status(backup_dir: Path | str | None = None) -> dict[str, Any]:
 def classify_backup_filename(filename: str, subdir: str = "") -> tuple[str, str, bool]:
     """Dosya adına göre (backup_type, Türkçe etiket, geri yüklenebilir mi) döndürür."""
     low = filename.lower()
-    if low.endswith(".gpg"):
+    is_gpg = low.endswith(".gpg")
+    if is_gpg:
         low = low[: -len(".gpg")]
+    if low.startswith("arsiv_") or subdir == "arsiv":
+        suffix_lbl = " (GPG)" if is_gpg else ""
+        if "_sistem_" in low or low.startswith("sistem_"):
+            return "SISTEM", f"Arşiv Sistem{suffix_lbl}", False
+        if "_uploads_" in low or low.startswith("veri_uploads_"):
+            return "UPLOADS", f"Arşiv Uploads{suffix_lbl}", True
+        if "_db_" in low or low.endswith((".sql", ".sql.gz", ".dump", ".backup")):
+            return "DB", f"Arşiv DB{suffix_lbl}", True
+        return "DIGER", f"Arşiv{suffix_lbl}", False
     if low.startswith("sistem_") or subdir == "sistem":
         return "SISTEM", "Sistem", False
     if low.startswith("pre_restore_"):
@@ -625,11 +744,11 @@ def list_backups(
     include_subdirs: bool = True,
     verify_checksums: bool = False,
 ) -> list[dict[str, Any]]:
-    """Yerel yedekleme dizinindeki (root, sistem/, veri/) yedekleri yeniden eskiye sıralı döndürür."""
+    """Yerel yedekleme dizinindeki (root, sistem/, veri/, arsiv/) yedekleri yeniden eskiye sıralı döndürür."""
     target_dir = get_backup_dir(backup_dir)
     scan_dirs: list[tuple[str, Path]] = [("", target_dir)]
     if include_subdirs:
-        for sub in ("sistem", "veri"):
+        for sub in ("sistem", "veri", "arsiv"):
             sub_path = target_dir / sub
             if sub_path.is_dir():
                 scan_dirs.append((sub, sub_path))
@@ -1064,12 +1183,20 @@ def upload_file_to_cloud(
 
     enc_info = status["encryption"]
     rclone_bin = str(status["rclone_path"])
-    remote_dest = f"{status['rclone_remote'].rstrip('/')}/{subdir.strip('/')}" if subdir else status["rclone_remote"]
+    settings = load_backup_settings(backup_dir)
+    if subdir.strip("/") == "arsiv" and settings.get("archive_rclone_remote"):
+        remote_dest = str(settings["archive_rclone_remote"]).rstrip("/")
+    else:
+        remote_dest = (
+            f"{status['rclone_remote'].rstrip('/')}/{subdir.strip('/')}"
+            if subdir
+            else status["rclone_remote"]
+        )
 
     temp_cleanup_paths: list[Path] = []
     cloud_warning: str | None = None
 
-    if enc_info["gpg_requested"]:
+    if enc_info["gpg_requested"] and not local_path.name.lower().endswith(".gpg"):
         with tempfile.TemporaryDirectory(prefix="mermer_gpg_up_") as tmp_dir_str:
             tmp_dir = Path(tmp_dir_str)
             enc_file, enc_err = encrypt_file_with_gpg(local_path, output_dir=tmp_dir)
@@ -1096,7 +1223,7 @@ def upload_file_to_cloud(
                     return False, f"Buluta yükleme başarısız ({fpath.name}): {err or f'çıkış kodu {res.returncode}'}"
         return True, None
 
-    if not enc_info["encrypted"]:
+    if not enc_info["encrypted"] and not local_path.name.lower().endswith(".gpg"):
         cloud_warning = enc_info["warning"]
         logger.warning("%s (Dosya: %s -> %s)", cloud_warning, local_path.name, remote_dest)
 
@@ -1154,10 +1281,18 @@ def sync_backups_to_cloud(
     synced_dirs: list[str] = []
     encrypted_count = 0
 
-    for sub in ("sistem", "veri"):
+    settings = load_backup_settings(backup_dir)
+    subdirs_to_sync: list[str] = ["sistem", "veri"]
+    if (bdir / "arsiv").is_dir() and any((bdir / "arsiv").iterdir()):
+        subdirs_to_sync.append("arsiv")
+
+    for sub in subdirs_to_sync:
         local_sub = bdir / sub
         local_sub.mkdir(parents=True, exist_ok=True)
-        remote_sub = f"{remote_base}/{sub}"
+        if sub == "arsiv" and settings.get("archive_rclone_remote"):
+            remote_sub = str(settings["archive_rclone_remote"]).rstrip("/")
+        else:
+            remote_sub = f"{remote_base}/{sub}"
 
         if enc_info["gpg_requested"]:
             with tempfile.TemporaryDirectory(prefix=f"mermer_gpg_sync_{sub}_") as tmp_dir_str:
@@ -1317,7 +1452,7 @@ def _validate_rel_path(rel_path: str) -> str | None:
     parts = [p for p in clean.split("/") if p]
     if len(parts) > 2:
         return None
-    if len(parts) == 2 and parts[0] not in {"sistem", "veri"}:
+    if len(parts) == 2 and parts[0] not in {"sistem", "veri", "arsiv"}:
         return None
     return "/".join(parts)
 
@@ -1545,9 +1680,18 @@ def restore_uploads_archive(
 
 
 def _find_matching_uploads_backup(db_filename: str, *, backup_dir: Path | str | None = None) -> Path | None:
-    """veri_db_YYYYMMDD_HHMMSS.sql.gz(.gpg) ile aynı zaman damgalı veri_uploads_*.zip(.gpg) dosyasını arar."""
+    """veri_db_*.sql.gz(.gpg) veya arsiv_*_db_*.sql.gz(.gpg) ile eşleşen uploads .zip(.gpg) dosyasını arar."""
     clean_name = db_filename[:-4] if db_filename.lower().endswith(".gpg") else db_filename
     low = clean_name.lower()
+    arch_m = _ARCHIVE_DB_NAME_RE.match(clean_name)
+    if arch_m:
+        per_str, tag_str, stamp = arch_m.group(1).lower(), arch_m.group(2), arch_m.group(3)
+        arch_dir = get_archive_backup_dir(backup_dir)
+        for ext in (".zip.gpg", ".zip"):
+            candidate = arch_dir / f"arsiv_{per_str}_{tag_str}_uploads_{stamp}{ext}"
+            if candidate.is_file():
+                return candidate
+        return None
     if not low.startswith("veri_db_") or not low.endswith(".sql.gz"):
         return None
     stamp = clean_name[len("veri_db_") : -len(".sql.gz")]
@@ -1705,6 +1849,9 @@ def apply_retention_policy(
     freed_bytes = 0
 
     for item in backups:
+        # 5–10 yıllık GPG şifreli yasal arşiv katmanı (backups/arsiv/) 30 günlük rotasyondan tamamen muaftır!
+        if item.get("subdir") == "arsiv":
+            continue
         if item["created_at"] >= cutoff:
             continue
         fpath = Path(item["path"])
@@ -1717,6 +1864,312 @@ def apply_retention_policy(
 
     return {
         "retention_days": days,
+        "cutoff": cutoff.isoformat(timespec="seconds"),
+        "dry_run": dry_run,
+        "deleted_count": len(deleted),
+        "deleted_files": deleted,
+        "freed_bytes": freed_bytes,
+        "freed_label": format_file_size(freed_bytes),
+    }
+
+
+# ============================================================================
+# 6. P0-7: 5–10 YILLIK GPG ŞİFRELİ YASAL ARŞİV KATMANI (backups/arsiv/)
+# ============================================================================
+
+
+def _mark_file_immutable(path: Path) -> None:
+    """Yerel WORM koruması: arşiv .gpg ve .sha256 dosyalarını salt-okunur (read-only) işaretler."""
+    try:
+        path.chmod(stat.S_IREAD)
+    except OSError:
+        pass
+
+
+def _clear_file_immutable(path: Path) -> None:
+    """Yalnızca yasal arşiv saklama süresi (5–10 yıl) dolan dosyaları silmeden önce yazma iznini açar."""
+    try:
+        if path.is_file():
+            path.chmod(stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+
+
+def _encrypt_and_seal_archive_artifact(
+    plain_path: Path,
+    *,
+    archive_dir: Path,
+    immutable: bool,
+    upload_cloud: bool,
+    backup_dir: Path | str | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Düz yedek dosyasını GPG ile backups/arsiv/ altına şifreler, SHA-256 üretir ve isteğe bağlı buluta yükler."""
+    enc_path, enc_err = encrypt_file_with_gpg(plain_path, output_dir=archive_dir)
+    if enc_err or enc_path is None or not enc_path.name.lower().endswith(".gpg"):
+        return None, enc_err or "GPG şifreleme başarısız oldu; şifresiz arşiv yedeği oluşturulamaz."
+
+    sidecar, sha256_hex = write_sha256_file(enc_path)
+    if immutable:
+        _mark_file_immutable(enc_path)
+        _mark_file_immutable(sidecar)
+
+    cloud_uploaded = False
+    cloud_warning: str | None = None
+    if upload_cloud:
+        cloud_uploaded, cloud_warning = upload_file_to_cloud(
+            enc_path,
+            "arsiv",
+            backup_dir=backup_dir,
+        )
+
+    st = enc_path.stat()
+    btype, type_label, restorable = classify_backup_filename(enc_path.name, "arsiv")
+    return {
+        "filename": enc_path.name,
+        "rel_path": f"arsiv/{enc_path.name}",
+        "subdir": "arsiv",
+        "backup_type": btype,
+        "type_label": type_label,
+        "restorable": restorable,
+        "encrypted": True,
+        "immutable": immutable,
+        "size_bytes": int(st.st_size),
+        "size_label": format_file_size(st.st_size),
+        "created_at": datetime.fromtimestamp(st.st_mtime),
+        "path": str(enc_path),
+        "sha256": sha256_hex,
+        "sha256_path": str(sidecar),
+        "cloud_uploaded": cloud_uploaded,
+        "cloud_warning": cloud_warning,
+    }, None
+
+
+def create_archive_backup(
+    *,
+    period: str = "aylik",
+    ref_date: datetime | None = None,
+    source_db_path: Path | str | None = None,
+    source_uploads_path: Path | str | None = None,
+    source_system_path: Path | str | None = None,
+    include_system: bool = True,
+    backup_dir: Path | str | None = None,
+    database_url: str | None = None,
+    uploads_dir: Path | str | None = None,
+    project_root: Path | str | None = None,
+    upload_cloud: bool = True,
+    skip_if_period_exists: bool = False,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """VUK md. 253 (5 yıl) ve TTK md. 82 (10 yıl) uyumlu GPG şifreli kalıcı arşiv yedeği üretir.
+
+    Fail-Closed kuralı: BACKUP_GPG_PASSPHRASE veya BACKUP_GPG_RECIPIENT tanımlı değilse ya da
+    sistemde `gpg` bulunamazsa kesinlikle şifresiz dosya üretmez, hata döndürür.
+    """
+    enc_status = get_backup_encryption_status()
+    if not enc_status["gpg_requested"]:
+        return None, (
+            "5–10 yıllık yasal arşiv yedeği için GPG şifrelemesi (BACKUP_GPG_PASSPHRASE veya "
+            "BACKUP_GPG_RECIPIENT) zorunludur; şifresiz arşiv yedeği oluşturulamaz."
+        )
+    if not enc_status["gpg_available"] or not enc_status["gpg_path"]:
+        return None, (
+            enc_status["warning"]
+            or "Sistemde 'gpg' (GnuPG) bulunamadı; şifresiz arşiv yedeği oluşturulamaz."
+        )
+
+    norm_period = normalize_archive_period(period)
+    dt = ref_date or datetime.now()
+    period_tag = dt.strftime("%Y%m") if norm_period == "aylik" else dt.strftime("%Y")
+    stamp = dt.strftime("%Y%m%d_%H%M%S")
+    archive_dir = get_archive_backup_dir(backup_dir)
+    settings = load_backup_settings(backup_dir)
+    immutable = bool(settings.get("archive_immutable", True))
+
+    if skip_if_period_exists:
+        prefix_check = f"arsiv_{norm_period}_{period_tag}_db_"
+        for existing in sorted(archive_dir.glob(f"{prefix_check}*.sql.gz.gpg"), reverse=True):
+            sha_state, _ = verify_sha256(existing)
+            if sha_state == "valid":
+                return {
+                    "skipped": True,
+                    "period": norm_period,
+                    "period_tag": period_tag,
+                    "existing_db": existing.name,
+                    "archive_retention_days": settings["archive_retention_days"],
+                }, None
+
+    with tempfile.TemporaryDirectory(prefix="mermer_archive_stage_") as stage_str:
+        stage_dir = Path(stage_str)
+        # Benzersiz zaman damgası seç (aynı saniyede birden çok çağrıda üzerine yazmayı önler)
+        base_db_gpg = archive_dir / f"arsiv_{norm_period}_{period_tag}_db_{stamp}.sql.gz.gpg"
+        seq = 1
+        eff_stamp = stamp
+        while base_db_gpg.exists():
+            eff_stamp = f"{stamp}_{seq}"
+            base_db_gpg = archive_dir / f"arsiv_{norm_period}_{period_tag}_db_{eff_stamp}.sql.gz.gpg"
+            seq += 1
+
+        staged_db = stage_dir / f"arsiv_{norm_period}_{period_tag}_db_{eff_stamp}.sql.gz"
+        if source_db_path is not None and Path(source_db_path).is_file():
+            shutil.copy2(Path(source_db_path), staged_db)
+        else:
+            tmp_data_root = stage_dir / "raw_data"
+            db_raw, db_err = create_db_gz_backup(
+                backup_dir=tmp_data_root,
+                database_url=database_url,
+                prefix="veri_db",
+                ts=eff_stamp,
+                upload_cloud=False,
+            )
+            if db_err or db_raw is None:
+                return None, db_err or "Arşiv için veritabanı yedeği alınamadı."
+            shutil.copy2(Path(db_raw["path"]), staged_db)
+
+        staged_uploads = stage_dir / f"arsiv_{norm_period}_{period_tag}_uploads_{eff_stamp}.zip"
+        if source_uploads_path is not None and Path(source_uploads_path).is_file():
+            shutil.copy2(Path(source_uploads_path), staged_uploads)
+        else:
+            tmp_up_root = stage_dir / "raw_up"
+            up_raw, up_err = create_uploads_backup(
+                uploads_dir=uploads_dir,
+                backup_dir=tmp_up_root,
+                ts=eff_stamp,
+                upload_cloud=False,
+            )
+            if up_err or up_raw is None:
+                return None, up_err or "Arşiv için belge ekleri (uploads) yedeği alınamadı."
+            shutil.copy2(Path(up_raw["path"]), staged_uploads)
+
+        staged_system: Path | None = None
+        if include_system:
+            staged_system = stage_dir / f"arsiv_{norm_period}_{period_tag}_sistem_{eff_stamp}.zip"
+            if source_system_path is not None and Path(source_system_path).is_file():
+                shutil.copy2(Path(source_system_path), staged_system)
+            else:
+                tmp_sys_root = stage_dir / "raw_sys"
+                sys_raw, sys_err = create_system_backup(
+                    project_root=project_root,
+                    backup_dir=tmp_sys_root,
+                    upload_cloud=False,
+                )
+                if sys_err or sys_raw is None:
+                    return None, sys_err or "Arşiv için sistem yedeği alınamadı."
+                shutil.copy2(Path(sys_raw["path"]), staged_system)
+
+        created_files: list[Path] = []
+        db_arch, err = _encrypt_and_seal_archive_artifact(
+            staged_db,
+            archive_dir=archive_dir,
+            immutable=immutable,
+            upload_cloud=upload_cloud,
+            backup_dir=backup_dir,
+        )
+        if err or db_arch is None:
+            return None, err
+        created_files.extend([Path(db_arch["path"]), Path(db_arch["sha256_path"])])
+
+        up_arch, err = _encrypt_and_seal_archive_artifact(
+            staged_uploads,
+            archive_dir=archive_dir,
+            immutable=immutable,
+            upload_cloud=upload_cloud,
+            backup_dir=backup_dir,
+        )
+        if err or up_arch is None:
+            for p in created_files:
+                _clear_file_immutable(p)
+                p.unlink(missing_ok=True)
+            return None, err
+        created_files.extend([Path(up_arch["path"]), Path(up_arch["sha256_path"])])
+
+        sys_arch: dict[str, Any] | None = None
+        if staged_system is not None:
+            sys_arch, err = _encrypt_and_seal_archive_artifact(
+                staged_system,
+                archive_dir=archive_dir,
+                immutable=immutable,
+                upload_cloud=upload_cloud,
+                backup_dir=backup_dir,
+            )
+            if err or sys_arch is None:
+                for p in created_files:
+                    _clear_file_immutable(p)
+                    p.unlink(missing_ok=True)
+                return None, err
+
+    warnings: list[str] = []
+    total_bytes = int(db_arch["size_bytes"]) + int(up_arch["size_bytes"])
+    all_uploaded = bool(db_arch["cloud_uploaded"] and up_arch["cloud_uploaded"])
+    for item in (db_arch, up_arch, sys_arch):
+        if item is None:
+            continue
+        w = item.get("cloud_warning")
+        if w and w not in warnings:
+            warnings.append(str(w))
+    if sys_arch is not None:
+        total_bytes += int(sys_arch["size_bytes"])
+        all_uploaded = bool(all_uploaded and sys_arch["cloud_uploaded"])
+
+    return {
+        "skipped": False,
+        "period": norm_period,
+        "period_tag": period_tag,
+        "timestamp": eff_stamp,
+        "encryption_mode": enc_status["mode_label"],
+        "archive_retention_days": settings["archive_retention_days"],
+        "immutable": immutable,
+        "db": db_arch,
+        "uploads": up_arch,
+        "system": sys_arch,
+        "total_size_bytes": total_bytes,
+        "total_size_label": format_file_size(total_bytes),
+        "cloud_uploaded": all_uploaded,
+        "cloud_warnings": warnings,
+    }, None
+
+
+def apply_archive_retention_policy(
+    *,
+    archive_retention_days: int | None = None,
+    backup_dir: Path | str | None = None,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Yalnızca backups/arsiv/ altındaki 5–10 yıllık (en az 1825 gün) yasal saklama süresini aşan arşivleri temizler."""
+    settings = load_backup_settings(backup_dir)
+    if archive_retention_days is not None:
+        days = int(archive_retention_days)
+        if days < MIN_ARCHIVE_RETENTION_DAYS or days > MAX_ARCHIVE_RETENTION_DAYS:
+            raise ValueError(
+                f"Yasal arşiv saklama süresi VUK md. 253 / TTK md. 82 gereği en az "
+                f"{MIN_ARCHIVE_RETENTION_DAYS} gün (5 yıl), en fazla {MAX_ARCHIVE_RETENTION_DAYS} gün olmalıdır."
+            )
+    else:
+        days = int(settings["archive_retention_days"])
+
+    ref_now = now or datetime.now()
+    cutoff = ref_now - timedelta(days=days)
+
+    backups = list_backups(backup_dir, include_subdirs=True, verify_checksums=False)
+    deleted: list[str] = []
+    freed_bytes = 0
+
+    for item in backups:
+        if item.get("subdir") != "arsiv":
+            continue
+        if item["created_at"] >= cutoff:
+            continue
+        fpath = Path(item["path"])
+        sidecar = sha256_sidecar_path(fpath)
+        deleted.append(item["rel_path"])
+        freed_bytes += int(item["size_bytes"])
+        if not dry_run:
+            _clear_file_immutable(fpath)
+            _clear_file_immutable(sidecar)
+            fpath.unlink(missing_ok=True)
+            sidecar.unlink(missing_ok=True)
+
+    return {
+        "archive_retention_days": days,
         "cutoff": cutoff.isoformat(timespec="seconds"),
         "dry_run": dry_run,
         "deleted_count": len(deleted),

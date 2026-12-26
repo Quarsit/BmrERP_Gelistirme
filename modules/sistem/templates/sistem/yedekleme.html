@@ -29,6 +29,12 @@
         Veri Yedeği Al (DB + Ekler)
       </button>
     </form>
+    <form method="post" action="{{ url_for('sistem.admin_yedekleme_arsiv') }}" style="display:inline;">
+      <input type="hidden" name="period" value="aylik">
+      <button type="submit" class="fiori-btn" title="VUK/TTK 5–10 Yıllık GPG Şifreli Kalıcı Arşiv Yedeği" {% if not pg_dump_available %}disabled{% endif %}>
+        GPG Arşiv Yedeği Al (5–10 Yıl)
+      </button>
+    </form>
     <form method="post" action="{{ url_for('sistem.admin_yedekleme_bulut_esitle') }}" style="display:inline;">
       <button type="submit" class="fiori-btn" {% if not cloud_status.rclone_available or not cloud_status.rclone_remote %}disabled{% endif %}>
         Bulutla Eşitle
@@ -61,9 +67,9 @@
 <section class="fiori-card fiori-object-section fiori-compact">
   <div class="fiori-form-grid fiori-form-grid--4">
     <div class="lot-metric">
-      <span class="lot-metric-label">Yerel Yedek Arşivi</span>
+      <span class="lot-metric-label">Yerel Yedek &amp; Yasal Arşiv</span>
       <span class="lot-metric-val">{{ backup_count }} <span style="font-size:0.85rem;font-weight:500;">({{ total_size_label }})</span></span>
-      <span class="lot-metric-sub" title="{{ backup_dir }}">{{ backup_dir }}</span>
+      <span class="lot-metric-sub" title="{{ backup_dir }}">{{ archive_backup_count or 0 }} adet 5–10 yıllık GPG arşiv (<code>arsiv/</code>)</span>
     </div>
 
     <div class="lot-metric">
@@ -141,16 +147,29 @@
     </div>
 
     <div class="fiori-field">
-      <label class="fiori-label" for="retention_days">Saklama Süresi (Gün)</label>
-      <input
-        id="retention_days"
-        name="retention_days"
-        type="number"
-        min="1"
-        max="3650"
-        class="fiori-input fiori-input--num"
-        value="{{ settings.retention_days }}"
-      >
+      <label class="fiori-label" for="retention_days">Operasyonel / Yasal Arşiv Saklama (Gün)</label>
+      <div style="display:flex;gap:0.35rem;">
+        <input
+          id="retention_days"
+          name="retention_days"
+          type="number"
+          min="1"
+          max="3650"
+          class="fiori-input fiori-input--num"
+          title="Günlük operasyonel yedek saklama süresi (gün)"
+          value="{{ settings.retention_days }}"
+        >
+        <input
+          id="archive_retention_days"
+          name="archive_retention_days"
+          type="number"
+          min="1825"
+          max="7300"
+          class="fiori-input fiori-input--num"
+          title="VUK md. 253 (en az 1825 gün / 5 yıl) - TTK md. 82 (3650 gün / 10 yıl) GPG arşiv saklama süresi"
+          value="{{ settings.archive_retention_days }}"
+        >
+      </div>
     </div>
 
     <div class="fiori-field" style="display:flex;gap:0.4rem;flex-wrap:wrap;">

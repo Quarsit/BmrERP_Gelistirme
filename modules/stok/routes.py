@@ -1897,10 +1897,12 @@ def depolar_list():
 @require_permission("stok", "yazma")
 def depo_create():
     db = get_db()
-    suggested_code = generate_next_code(db, Depolar, "depo_kodu", "DEP", width=2)
-    cariler = list(
-        db.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.cari_kodu)).all()
-    )
+    firma_id = get_active_firma_id()
+    suggested_code = generate_next_code(db, Depolar, "depo_kodu", "DEP", width=2, firma_id=firma_id)
+    cari_stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.cari_kodu)
+    if firma_id is not None:
+        cari_stmt = cari_stmt.where(Cariler.firma_id == firma_id)
+    cariler = list(db.scalars(cari_stmt).all())
 
     if request.method == "POST":
         form_data = request.form.to_dict()
@@ -1941,9 +1943,10 @@ def depo_edit(depo_id: int):
     depo = db.get(Depolar, depo_id)
     if depo is None or not verify_record_company(depo):
         abort(404)
-    cariler = list(
-        db.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.cari_kodu)).all()
-    )
+    cari_stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.cari_kodu)
+    if get_active_firma_id() is not None:
+        cari_stmt = cari_stmt.where(Cariler.firma_id == get_active_firma_id())
+    cariler = list(db.scalars(cari_stmt).all())
 
     if request.method == "POST":
         form_data = request.form.to_dict()

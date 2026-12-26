@@ -365,12 +365,14 @@ def can_access_reklamasyon(user: Kullanicilar | None = None) -> bool:
 
 
 def verify_record_company(record: Any) -> bool:
-    """Kaydın aktif seçili firmaya ait olduğunu doğrular (firma izolasyon koruması)."""
+    """Kaydın aktif seçili firmaya ait olduğunu doğrular (sıkı firma izolasyon koruması)."""
+    if record is None or not hasattr(record, "firma_id"):
+        return True
     active_firma_id = get_active_firma_id()
     if active_firma_id is None:
         return True
     rec_firma = getattr(record, "firma_id", None)
-    return rec_firma is None or rec_firma == active_firma_id
+    return rec_firma == active_firma_id
 
 
 def require_permission(module_key: str, action: str = "okuma") -> Callable:

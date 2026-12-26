@@ -197,8 +197,8 @@
               <td class="actions-col">
                 <a href="{{ url_for('gelen_fatura.gelen_fatura_evrak_indir', fatura_id=fatura.id, belge_id=evr.id) }}" target="_blank" class="fiori-btn fiori-btn--sm">Önizle</a>
                 <a href="{{ url_for('gelen_fatura.gelen_fatura_evrak_indir', fatura_id=fatura.id, belge_id=evr.id, download='1') }}" class="fiori-btn fiori-btn--transparent fiori-btn--sm">İndir</a>
-                {% if can_write('finans') %}
-                  <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_evrak_sil', fatura_id=fatura.id, belge_id=evr.id) }}" style="display:inline;" onsubmit="return confirm('Bu evrakı kalıcı olarak silmek istediğinize emin misiniz?');">
+                {% if fatura.durum == 'TASLAK' and not fatura.onay_tarihi and can_write('finans') %}
+                  <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_evrak_sil', fatura_id=fatura.id, belge_id=evr.id) }}" style="display:inline;" onsubmit="return confirm('Bu taslak evrak ekini kalıcı olarak silmek istediğinize emin misiniz?');">
                     <button type="submit" class="fiori-btn fiori-btn--danger fiori-btn--sm">Sil</button>
                   </form>
                 {% endif %}
@@ -228,30 +228,22 @@
         <div class="fiori-field" style="display:flex; align-items:flex-end;">
           <button type="submit" class="fiori-btn fiori-btn--danger" style="width:100%;">Faturayı İptal Et</button>
         </div>
-        {% if evraklar|length > 0 %}
-          <div class="fiori-field fiori-field--full" style="margin-top:0.2rem;">
-            <label class="fiori-checkbox-label" style="display:inline-flex; align-items:center; gap:0.45rem; font-size:12.5px; cursor:pointer; color: var(--fiori-neg-text, #b91c1c);">
-              <input type="checkbox" id="gf_sil_ekler" name="sil_ekler" value="1" checked>
-              <span>Bu faturaya bağlı <strong>{{ evraklar|length }}</strong> adet belge eki de silinsin mi?</span>
-            </label>
-          </div>
-        {% endif %}
       </div>
     </form>
   </section>
 {% endif %}
 
-{% if fatura.durum in ('TASLAK', 'IPTAL') and can_write('finans') %}
+{% if fatura.durum == 'TASLAK' and not fatura.onay_tarihi and can_write('finans') %}
   <section class="fiori-card fiori-object-section">
     <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap;">
       <div>
-        <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">Kalıcı Silme</h2>
+        <h2 class="fiori-section-heading" style="margin:0; border:none; padding:0;">Taslak Kaydı Kalıcı Sil</h2>
         <p class="muted-cell" style="margin:0.2rem 0 0; font-size:12px;">
-          Taslak veya iptal edilmiş bu kayıt kalıcı olarak silinir; bağlı tüm belge ekleri de diskten otomatik temizlenir.
+          Yalnızca hiç onaylanmamış taslak kayıt kalıcı olarak silinebilir; bağlı taslak ekleri de temizlenir.
         </p>
       </div>
-      <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_delete', fatura_id=fatura.id) }}" onsubmit="return confirm('Bu gelen faturayı ve bağlı tüm belge eklerini kalıcı olarak silmek istediğinize emin misiniz?');">
-        <button type="submit" class="fiori-btn fiori-btn--danger">Kaydı Kalıcı Sil</button>
+      <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_delete', fatura_id=fatura.id) }}" onsubmit="return confirm('Bu taslak gelen faturayı ve bağlı taslak eklerini kalıcı olarak silmek istediğinize emin misiniz?');">
+        <button type="submit" class="fiori-btn fiori-btn--danger">Taslağı Kalıcı Sil</button>
       </form>
     </div>
   </section>

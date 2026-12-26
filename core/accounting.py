@@ -665,7 +665,10 @@ def generate_next_cek_senet_portfoy_no(
     prefix = f"{kisa}-{tur_kod}-{dt.strftime('%y%m%d')}"
     existing = list(
         session.scalars(
-            select(CekSenetler.portfoy_no).where(CekSenetler.portfoy_no.like(f"{prefix}%"))
+            select(CekSenetler.portfoy_no).where(
+                CekSenetler.firma_id == firma_id,
+                CekSenetler.portfoy_no.like(f"{prefix}%"),
+            )
         ).all()
     )
     max_seq = 0

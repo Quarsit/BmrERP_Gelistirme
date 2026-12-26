@@ -18,6 +18,7 @@ from core.audit import (
 from core.auth import get_active_firma_id, require_admin
 from core.backup import (
     apply_retention_policy,
+    create_archive_backup,
     create_data_backup,
     create_database_backup,
     create_system_backup,
@@ -205,6 +206,7 @@ def admin_yedekleme():
         active_tab = "yerel"
 
     local_backups = list_backups(backup_dir, include_subdirs=True, verify_checksums=True)
+    archive_backups = [b for b in local_backups if b.get("subdir") == "arsiv"]
     total_bytes = sum(int(b["size_bytes"]) for b in local_backups)
     pg_dump_bin = find_pg_dump_binary()
     psql_bin = find_psql_binary()
@@ -227,6 +229,7 @@ def admin_yedekleme():
         active_tab=active_tab,
         backup_dir=str(backup_dir),
         backup_count=len(local_backups),
+        archive_backup_count=len(archive_backups),
         cloud_backup_count=len(cloud_backups),
         total_size_label=format_file_size(total_bytes),
         latest_backup=local_backups[0] if local_backups else None,
@@ -352,6 +355,58 @@ def admin_yedekleme_veri():
     return redirect(url_for("sistem.admin_yedekleme"))
 
 
+@sistem_bp.route("/admin/yedekleme/arsiv", methods=["POST"])
+@require_admin
+def admin_yedekleme_arsiv():
+    """VUK md. 253 / TTK md. 82 uyumlu 5–10 yıllık GPG şifreli kalıcı arşiv yedeği (backups/arsiv/) oluşturur."""
+    db = get_db()
+    period = (request.form.get("period") or "aylik").strip().lower()
+    info, err = create_archive_backup(period=period, upload_cloud=True)
+    if err or info is None:
+        flash_error(err or "GPG şifreli yasal arşiv yedeği alınamadı.")
+        return redirect(url_for("sistem.admin_yedekleme"))
+
+    db_info = info["db"]
+    up_info = info["uploads"]
+    sys_info = info.get("system")
+    log_audit(
+        db,
+        modul="SISTEM",
+        islem_turu="YEDEKLEME",
+        belge_kodu=db_info["filename"],
+        gerekce=(
+            f"5–10 yıllık GPG şifreli yasal arşiv yedeği alındı "
+            f"({info['period']}/{info['period_tag']}, Toplam: {info['total_size_label']}, "
+            f"Saklama: {info['archive_retention_days']} gün)"
+        ),
+        sonraki={
+            "tur": "YASAL_ARSIV_GPG",
+            "periyot": info["period"],
+            "donem": info["period_tag"],
+            "sifreleme": info["encryption_mode"],
+            "saklama_gun": info["archive_retention_days"],
+            "salt_okunur_worm": info["immutable"],
+            "db_dosya": db_info["filename"],
+            "uploads_dosya": up_info["filename"],
+            "sistem_dosya": sys_info["filename"] if sys_info else None,
+            "bulut_yuklendi": info["cloud_uploaded"],
+        },
+    )
+    ok, commit_err = safe_commit(db)
+    if not ok:
+        flash_error(commit_err or "Arşiv yedeği alındı ancak denetim kaydı işlenemedi.")
+    else:
+        cloud_note = " ve buluta yüklendi" if info["cloud_uploaded"] else ""
+        flash_success(
+            f"GPG şifreli yasal arşiv yedeği oluşturuldu{cloud_note}: "
+            f"{db_info['filename']} ({info['total_size_label']}, "
+            f"{info['archive_retention_days']} gün saklama korumalı)."
+        )
+    for w in info.get("cloud_warnings", []):
+        flash_warning(str(w))
+    return redirect(url_for("sistem.admin_yedekleme"))
+
+
 @sistem_bp.route("/admin/yedekleme/bulut-esitle", methods=["POST"])
 @require_admin
 def admin_yedekleme_bulut_esitle():
@@ -385,12 +440,14 @@ def admin_yedekleme_ayarlar():
     cloud_enabled = request.form.get("cloud_enabled") in {"1", "true", "on", "yes"}
     rclone_remote = request.form.get("rclone_remote", "").strip()
     retention_days = request.form.get("retention_days", "30").strip()
+    archive_retention_days = request.form.get("archive_retention_days", "").strip() or None
 
     old_settings = load_backup_settings()
     saved, err = save_backup_settings(
         cloud_enabled=cloud_enabled,
         rclone_remote=rclone_remote,
         retention_days=retention_days,
+        archive_retention_days=archive_retention_days,
     )
     if err or saved is None:
         flash_error(err or "Yedekleme ayarları kaydedilemedi.")

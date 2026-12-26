@@ -79,12 +79,12 @@ def _convert_amount_between_currencies(
     return converted, cross
 
 
-def list_active_cariler(session: Session) -> list[Cariler]:
-    return list(
-        session.scalars(
-            select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
-        ).all()
-    )
+def list_active_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
+    return list(session.scalars(stmt).all())
 
 
 def list_active_kasa_banka(
@@ -698,7 +698,8 @@ def create_cek_senet(
 
     raw_cari = str(form.get("kesideci_cari_id") or "").strip()
     cari = session.get(Cariler, int(raw_cari)) if raw_cari.isdigit() else None
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != resolved_firma):
+        cari = None
         errors.append("Geçerli bir cari hesap seçiniz.")
 
     duzenleme_tarihi = date.today()

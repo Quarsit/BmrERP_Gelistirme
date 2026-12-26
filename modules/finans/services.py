@@ -123,7 +123,8 @@ def record_cari_payment(
 
     raw_cari = str(form.get("cari_id") or "").strip()
     cari = session.get(Cariler, int(raw_cari)) if raw_cari.isdigit() else None
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != resolved_firma):
+        cari = None
         errors.append("Geçerli bir cari hesap seçiniz.")
 
     raw_kb = str(form.get("kasa_banka_id") or "").strip()
@@ -441,9 +442,10 @@ def list_form_options(
     if resolved_firma is not None:
         kb_stmt = kb_stmt.where(KasaBanka.firma_id == resolved_firma)
     hesaplar = list(session.scalars(kb_stmt).all())
-    cariler = list(
-        session.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())).all()
-    )
+    cari_stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        cari_stmt = cari_stmt.where(Cariler.firma_id == resolved_firma)
+    cariler = list(session.scalars(cari_stmt).all())
     faturalar = list_open_sales_invoices_for_payment(session, resolved_firma, cari_id=cari_id)
     return hesaplar, cariler, faturalar
 

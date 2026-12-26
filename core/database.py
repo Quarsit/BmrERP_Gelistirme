@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from flask import Flask, g
+from flask import Flask, g, has_request_context
 
 
 def _ensure_postgres_client_runtime() -> None:
@@ -42,7 +42,7 @@ def _ensure_postgres_client_runtime() -> None:
 
 _ensure_postgres_client_runtime()
 
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import case, create_engine, event, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -67,6 +67,63 @@ SessionLocal = sessionmaker(
     expire_on_commit=False,
     class_=Session,
 )
+
+_AUTO_FIRMA_TABLENAMES: frozenset[str] = frozenset(
+    {
+        "cariler",
+        "urunler",
+        "kasa_banka",
+        "depolar",
+        "stok_lotlari",
+        "cari_kisiler",
+        "cari_temaslar",
+        "numune_gonderimleri",
+        "numune_kalemleri",
+    }
+)
+
+
+@event.listens_for(Session, "before_flush")
+def _auto_assign_default_firma_id_on_flush(
+    session: Session,
+    flush_context: object,
+    instances: object,
+) -> None:
+    """Firma bazlı ana/alt kartlar firma_id verilmeden oluşturulduğunda aktif veya varsayılan firmaya bağlar."""
+    _ = (flush_context, instances)
+    targets = [
+        obj
+        for obj in session.new
+        if getattr(obj.__class__, "__tablename__", None) in _AUTO_FIRMA_TABLENAMES
+        and getattr(obj, "firma_id", None) is None
+    ]
+    if not targets:
+        return
+
+    active_fid: int | None = None
+    if has_request_context():
+        raw_fid = getattr(g, "active_firma_id", None)
+        if raw_fid is not None:
+            active_fid = int(raw_fid)
+
+    if active_fid is None:
+        firmalar_tbl = Base.metadata.tables.get("firmalar")
+        if firmalar_tbl is not None:
+            conn = session.connection()
+            row_fid = conn.execute(
+                select(firmalar_tbl.c.id)
+                .order_by(
+                    case((firmalar_tbl.c.kod == "FRM-001", 0), else_=1),
+                    firmalar_tbl.c.id.asc(),
+                )
+                .limit(1)
+            ).scalar()
+            if row_fid is not None:
+                active_fid = int(row_fid)
+
+    if active_fid is not None:
+        for obj in targets:
+            obj.firma_id = active_fid
 
 
 def get_db() -> Session:
@@ -500,6 +557,119 @@ def _upgrade_existing_postgres_schema() -> None:
         "CREATE INDEX IF NOT EXISTS ix_yuklenilen_kdv_kalemleri_donem_ay ON yuklenilen_kdv_kalemleri (donem_ay)",
         "CREATE INDEX IF NOT EXISTS ix_yuklenilen_kdv_kalemleri_gelen_fatura_id ON yuklenilen_kdv_kalemleri (gelen_fatura_id)",
         "CREATE INDEX IF NOT EXISTS ix_yuklenilen_kdv_kalemleri_gcb_id ON yuklenilen_kdv_kalemleri (gcb_id)",
+        # P0-2: Çoklu Firma İzolasyonu & (firma_id, belge_no/kod) Bileşik Tekillik Göçü (idempotent)
+        """DO $$
+        DECLARE
+            def_fid INTEGER;
+            t_name TEXT;
+            c_name TEXT;
+            uq_name TEXT;
+            ix_name TEXT;
+            rel_oid OID;
+            att_no SMALLINT;
+            con_rec RECORD;
+            idx_rec RECORD;
+            spec RECORD;
+        BEGIN
+            IF to_regclass('public.firmalar') IS NOT NULL THEN
+                SELECT id INTO def_fid
+                FROM firmalar
+                ORDER BY CASE WHEN kod = 'FRM-001' THEN 0 ELSE 1 END, id ASC
+                LIMIT 1;
+
+                IF def_fid IS NOT NULL THEN
+                    FOREACH t_name IN ARRAY ARRAY[
+                        'cariler', 'urunler', 'kasa_banka', 'depolar',
+                        'stok_lotlari', 'stok_hareketleri', 'cari_kisiler',
+                        'cari_temaslar', 'numune_gonderimleri', 'numune_kalemleri'
+                    ]
+                    LOOP
+                        IF to_regclass('public.' || t_name) IS NOT NULL THEN
+                            EXECUTE format(
+                                'UPDATE %I SET firma_id = $1 WHERE firma_id IS NULL',
+                                t_name
+                            ) USING def_fid;
+                        END IF;
+                    END LOOP;
+                END IF;
+            END IF;
+
+            FOR spec IN
+                SELECT * FROM (VALUES
+                    ('cariler', 'cari_kodu', 'uq_cariler_firma_cari_kodu'),
+                    ('urunler', 'urun_kodu', 'uq_urunler_firma_urun_kodu'),
+                    ('kasa_banka', 'hesap_kodu', 'uq_kasa_banka_firma_hesap_kodu'),
+                    ('depolar', 'depo_kodu', 'uq_depolar_firma_depo_kodu'),
+                    ('cek_senetler', 'portfoy_no', 'uq_cek_senetler_firma_portfoy_no'),
+                    ('reklamasyonlar', 'reklamasyon_no', 'uq_reklamasyonlar_firma_reklamasyon_no'),
+                    ('satis_iadeleri', 'iade_no', 'uq_satis_iadeleri_firma_iade_no'),
+                    ('konsinye_kayitlari', 'konsinye_no', 'uq_konsinye_kayitlari_firma_konsinye_no'),
+                    ('faturalar', 'fatura_no', 'uq_faturalar_firma_fatura_no'),
+                    ('sevkiyatlar', 'sevkiyat_no', 'uq_sevkiyatlar_firma_sevkiyat_no'),
+                    ('stok_lotlari', 'lot_no', 'uq_stok_lotlari_firma_lot_no'),
+                    ('uretim_emirleri', 'emri_no', 'uq_uretim_emirleri_firma_emri_no')
+                ) AS v(tbl, col, uq)
+            LOOP
+                t_name := spec.tbl;
+                c_name := spec.col;
+                uq_name := spec.uq;
+                ix_name := 'ix_' || t_name || '_' || c_name;
+                rel_oid := to_regclass('public.' || t_name);
+                IF rel_oid IS NULL THEN
+                    CONTINUE;
+                END IF;
+
+                SELECT attnum INTO att_no
+                FROM pg_attribute
+                WHERE attrelid = rel_oid AND attname = c_name AND NOT attisdropped;
+
+                IF att_no IS NULL THEN
+                    CONTINUE;
+                END IF;
+
+                -- 1) Tek sütunlu eski global UNIQUE constraint'leri kaldır
+                FOR con_rec IN
+                    SELECT conname
+                    FROM pg_constraint
+                    WHERE conrelid = rel_oid
+                      AND contype = 'u'
+                      AND array_length(conkey, 1) = 1
+                      AND conkey[1] = att_no
+                LOOP
+                    EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', t_name, con_rec.conname);
+                END LOOP;
+
+                -- 2) Tek sütunlu bağımsız eski UNIQUE index'leri kaldır
+                FOR idx_rec IN
+                    SELECT ic.relname AS idx_name
+                    FROM pg_index i
+                    JOIN pg_class ic ON ic.oid = i.indexrelid
+                    WHERE i.indrelid = rel_oid
+                      AND i.indisunique
+                      AND NOT i.indisprimary
+                      AND i.indnatts = 1
+                      AND i.indkey[0] = att_no
+                      AND NOT EXISTS (
+                          SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid
+                      )
+                LOOP
+                    EXECUTE format('DROP INDEX IF EXISTS %I', idx_rec.idx_name);
+                END LOOP;
+
+                -- 3) Tekil olmayan hızlı arama indeksini garanti altına al
+                EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (%I)', ix_name, t_name, c_name);
+
+                -- 4) Bileşik (firma_id, col) UNIQUE constraint ekle
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conrelid = rel_oid AND conname = uq_name
+                ) THEN
+                    EXECUTE format(
+                        'ALTER TABLE %I ADD CONSTRAINT %I UNIQUE (firma_id, %I)',
+                        t_name, uq_name, c_name
+                    );
+                END IF;
+            END LOOP;
+        END $$""",
     ]
     with engine.begin() as conn:
         for stmt in ddl_statements:
@@ -589,6 +759,10 @@ def seed_default_company_and_admin(session: Session | None = None) -> int:
             "depolar",
             "stok_lotlari",
             "stok_hareketleri",
+            "cari_kisiler",
+            "cari_temaslar",
+            "numune_gonderimleri",
+            "numune_kalemleri",
         )
         bind = db.get_bind()
         existing_table_names = set(Base.metadata.tables.keys())

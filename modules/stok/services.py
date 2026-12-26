@@ -75,9 +75,12 @@ from modules.stok.models import (
 )
 
 
-def list_uretici_tedarikci_cariler(session: Session) -> list[Cariler]:
-    """Tüm firmalar arasında ortak aktif ÜRETİCİ veya TEDARİKÇİ rolüne sahip carileri döndürür."""
+def list_uretici_tedarikci_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    """Aktif firmaya ait aktif ÜRETİCİ veya TEDARİKÇİ rolüne sahip carileri döndürür."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
     stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
     active_cariler = list(session.scalars(stmt).all())
     filtered = [c for c in active_cariler if c.has_role("ÜRETİCİ") or c.has_role("TEDARİKÇİ")]
     return [c for c in filtered if c.has_role("ÜRETİCİ")] + [
@@ -85,9 +88,12 @@ def list_uretici_tedarikci_cariler(session: Session) -> list[Cariler]:
     ]
 
 
-def list_cost_supplier_cariler(session: Session) -> list[Cariler]:
-    """Ek maliyet modalı için aktif carileri (tedarikçi/üretici/nakliyeci üstte) döndürür."""
+def list_cost_supplier_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    """Ek maliyet modalı için aktif firma carilerini (tedarikçi/üretici/nakliyeci üstte) döndürür."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
     stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
     active_cariler = list(session.scalars(stmt).all())
 
     def _is_priority(cari: Cariler) -> bool:
@@ -161,9 +167,10 @@ def _resolve_or_create_urun(
     cinsi: str,
     birim: str,
     yuzey_islemi: str | None = None,
-    firma_id: int | None = None,  # noqa: ARG001 - Urunler ortak katalog tablosudur
+    firma_id: int | None = None,
 ) -> Urunler:
-    """Seçilen (kategori, cinsi, yüzey işlemi, birim) kombinasyonuna ait ortak Urunler kartını bulur veya oluşturur."""
+    """Seçilen (kategori, cinsi, yüzey işlemi, birim) kombinasyonuna ait firma Urunler kartını bulur veya oluşturur."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
     kat_upper = tr_upper(kategori)
     cins_upper = tr_upper(cinsi)
     yuzey_upper = tr_upper_opt(yuzey_islemi)
@@ -174,6 +181,8 @@ def _resolve_or_create_urun(
         Urunler.urun_adi == cins_upper,
         Urunler.birim == birim_lower,
     )
+    if resolved_firma is not None:
+        stmt = stmt.where(Urunler.firma_id == resolved_firma)
     if yuzey_upper is None:
         stmt = stmt.where(Urunler.yuzey_islemi.is_(None))
     else:
@@ -183,8 +192,11 @@ def _resolve_or_create_urun(
     if existing is not None:
         return existing
 
-    new_code = generate_next_code(session, Urunler, "urun_kodu", "URN", width=4)
+    new_code = generate_next_code(
+        session, Urunler, "urun_kodu", "URN", width=4, firma_id=resolved_firma
+    )
     urun = Urunler(
+        firma_id=resolved_firma,
         urun_kodu=new_code,
         urun_adi=cins_upper,
         kategori=kat_upper,

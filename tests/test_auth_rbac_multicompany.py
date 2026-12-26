@@ -158,12 +158,12 @@ class TestMandatoryCompanySelectionFlow:
         assert "PAMUKKALE" in picker.text
 
 
-class TestSharedCariAndIsolatedCompanyBalancesAndOps:
-    def test_shared_anka_mermer_has_independent_balances_in_company_a_and_b(
+class TestIsolatedCariAndCompanyBalancesAndOps:
+    def test_cari_kasa_and_depo_are_strictly_isolated_with_composite_uniqueness(
         self, auth_app
     ) -> None:
-        """Aynı ANKA MERMER carisi A firmasında 10.000 USD Borçlu, B firmasında 230.000 TRY Alacaklı
-        görünmeli; KasaBanka ve Depolar ise firmalar arasında tamamen izole kalmalıdır."""
+        """P0-2: Cariler, KasaBanka ve Depolar firma_id bazında tamamen izole olmalı;
+        aynı cari_kodu ('CRI-ANKA') iki farklı firmada bağımsız bakiye ile açılabilmelidir."""
         app, TestSession = auth_app
         with TestSession() as s:
             f1 = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
@@ -183,7 +183,7 @@ class TestSharedCariAndIsolatedCompanyBalancesAndOps:
         client.post("/auth/login", data={"kullanici_adi": "ADMIN", "sifre": "123456"})
         client.post("/auth/firma-sec", data={"firma_id": str(f1_id)})
 
-        # Firma A seçiliyken ortak ANKA MERMER carisini aç
+        # Firma A seçiliyken ANKA MERMER carisini aç
         r_cari = client.post(
             "/master-data/cariler/yeni",
             data={
@@ -222,25 +222,55 @@ class TestSharedCariAndIsolatedCompanyBalancesAndOps:
             },
         )
 
-        # Ortak ANKA MERMER için Firma A'da 10.000,00 USD Borç, Firma B'de 230.000,00 TRY Alacak işle
+        # Firma B'ye geç -> Firma A'nın CRI-ANKA carisi görünmemeli ve aynı CRI-ANKA kodu Firma B'de açılabilmeli!
+        client.post("/auth/firma-sec", data={"firma_id": str(f2_id)})
+        assert "ANKA MERMER SAN. TİC. A.Ş." not in client.get("/master-data/cariler").text
+
+        r_cari_b = client.post(
+            "/master-data/cariler/yeni",
+            data={
+                "cari_kodu": "CRI-ANKA",
+                "unvan": "ANKA MERMER B FİRMASI CARİSİ",
+                "cari_rolleri": ["MÜŞTERİ", "TEDARİKÇİ"],
+                "ulke": "TÜRKİYE",
+                "sehir": "AFYON",
+                "para_birimi": "TRY",
+                "aktif": "on",
+            },
+            follow_redirects=True,
+        )
+        assert r_cari_b.status_code == 200
+        assert "ANKA MERMER B FİRMASI CARİSİ" in r_cari_b.text
+
         with TestSession() as s:
-            anka = s.scalar(select(Cariler).where(Cariler.cari_kodu == "CRI-ANKA"))
+            anka_a = s.scalar(
+                select(Cariler).where(Cariler.firma_id == f1_id, Cariler.cari_kodu == "CRI-ANKA")
+            )
+            anka_b = s.scalar(
+                select(Cariler).where(Cariler.firma_id == f2_id, Cariler.cari_kodu == "CRI-ANKA")
+            )
             kasa_a = s.scalar(select(KasaBanka).where(KasaBanka.hesap_kodu == "KSA-FA"))
             depo_a = s.scalar(select(Depolar).where(Depolar.depo_kodu == "DEP-FA"))
-            assert anka is not None and kasa_a is not None and depo_a is not None
-            kasa_a_id, depo_a_id = kasa_a.id, depo_a.id
+            assert (
+                anka_a is not None
+                and anka_b is not None
+                and anka_a.id != anka_b.id
+                and kasa_a is not None
+                and depo_a is not None
+            )
+            anka_a_id, kasa_a_id, depo_a_id = anka_a.id, kasa_a.id, depo_a.id
 
             bal_a = apply_cari_firma_bakiye_delta(
                 s,
                 firma_id=f1_id,
-                cari_id=anka.id,
+                cari_id=anka_a.id,
                 para_birimi="USD",
                 borc=Decimal("10000.00"),
             )
             bal_b = apply_cari_firma_bakiye_delta(
                 s,
                 firma_id=f2_id,
-                cari_id=anka.id,
+                cari_id=anka_b.id,
                 para_birimi="TRY",
                 alacak=Decimal("230000.00"),
             )
@@ -249,24 +279,29 @@ class TestSharedCariAndIsolatedCompanyBalancesAndOps:
             assert bal_a.net_bakiye == Decimal("10000.00") and bal_a.bakiye_yonu == "BORÇLU"
             assert bal_b.net_bakiye == Decimal("-230000.00") and bal_b.bakiye_yonu == "ALACAKLI"
 
-        # 1) FİRMA A seçiliyken: ANKA MERMER -> 10.000,00 USD BORÇLU görünmeli, 230.000 TRY görünmemeli
+        # 1) FİRMA A seçiliyken: yalnızca Firma A carisi ve 10.000,00 USD BORÇLU görünmeli
+        client.post("/auth/firma-sec", data={"firma_id": str(f1_id)})
         list_a = client.get("/master-data/cariler")
         assert "ANKA MERMER SAN. TİC. A.Ş." in list_a.text
+        assert "ANKA MERMER B FİRMASI CARİSİ" not in list_a.text
         assert "10.000,00 USD" in list_a.text
         assert "BORÇLU" in list_a.text
         assert "230.000,00 TRY" not in list_a.text
         assert "FİRMA A ÖZEL KASASI" in client.get("/master-data/kasa-banka").text
         assert "FİRMA A MERKEZ DEPO" in client.get("/stok/depolar").text
 
-        # 2) FİRMA B'ye geç: Aynı ANKA MERMER görünür ama 230.000,00 TRY ALACAKLI; Firma A Kasa/Depo GİZLİ!
+        # 2) FİRMA B'ye geç: yalnızca Firma B carisi (230.000,00 TRY ALACAKLI) görünür; Firma A Cari/Kasa/Depo 404!
         client.post("/auth/firma-sec", data={"firma_id": str(f2_id)})
         list_b = client.get("/master-data/cariler")
-        assert "ANKA MERMER SAN. TİC. A.Ş." in list_b.text
+        assert "ANKA MERMER B FİRMASI CARİSİ" in list_b.text
+        assert "ANKA MERMER SAN. TİC. A.Ş." not in list_b.text
         assert "230.000,00 TRY" in list_b.text
         assert "ALACAKLI" in list_b.text
         assert "10.000,00 USD" not in list_b.text
 
-        # Firma A'nın Kasa ve Deposu Firma B'de kesinlikle görünmemeli ve düzenleme URL'i 404 dönmeli
+        # Firma A'nın Cari, Kasa ve Deposu Firma B'de düzenleme/detay URL'lerinde 404 dönmeli
+        assert client.get(f"/master-data/cariler/{anka_a_id}/duzenle").status_code == 404
+        assert client.get(f"/cari/{anka_a_id}").status_code == 404
         assert "FİRMA A ÖZEL KASASI" not in client.get("/master-data/kasa-banka").text
         assert client.get(f"/master-data/kasa-banka/{kasa_a_id}/duzenle").status_code == 404
         assert "FİRMA A MERKEZ DEPO" not in client.get("/stok/depolar").text

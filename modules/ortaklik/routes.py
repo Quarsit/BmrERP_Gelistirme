@@ -258,9 +258,10 @@ def index():
         "doviz": request.args.get("doviz", "").strip().upper(),
     }
     items = services.list_ortakliklar(db, firma_id=firma_id, **filters)
-    cariler = list(
-        db.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())).all()
-    )
+    cari_stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if firma_id is not None:
+        cari_stmt = cari_stmt.where(Cariler.firma_id == firma_id)
+    cariler = list(db.scalars(cari_stmt).all())
     return render_template(
         "ortaklik/index.html",
         items=items,

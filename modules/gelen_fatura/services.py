@@ -123,15 +123,13 @@ def calculate_incoming_invoice_totals(
     }
 
 
-def list_supplier_cariler(session: Session) -> list[Cariler]:
-    """Aktif tedarikçi/üretici/diğer carileri (tedarikçiler üstte) döndürür."""
-    rows = list(
-        session.scalars(
-            select(Cariler)
-            .where(Cariler.aktif.is_(True))
-            .order_by(Cariler.unvan.asc())
-        ).all()
-    )
+def list_supplier_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
+    """Aktif firmaya ait aktif tedarikçi/üretici/diğer carileri (tedarikçiler üstte) döndürür."""
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        stmt = stmt.where(Cariler.firma_id == resolved_firma)
+    rows = list(session.scalars(stmt).all())
     rows.sort(
         key=lambda c: (
             0
@@ -333,7 +331,8 @@ def _validate_and_parse_form(
         errors.append("Tedarikçi / Cari seçimi zorunludur.")
     else:
         cari = session.get(Cariler, int(raw_cari_id))
-        if cari is None or not cari.aktif:
+        if cari is None or not cari.aktif or (cari.firma_id is not None and cari.firma_id != firma_id):
+            cari = None
             errors.append("Seçilen tedarikçi cari kartı bulunamadı veya pasif.")
 
     fatura_no = code_upper_opt(form.get("fatura_no"))
@@ -743,7 +742,12 @@ def cancel_gelen_fatura(
     gerekce: str,
     delete_attachments: bool = False,
 ) -> tuple[bool, list[str]]:
-    """Gelen faturayı zorunlu gerekçeyle iptal eder; bağlı cari ALACAK hareketini tersler ve isteğe bağlı ekleri siler."""
+    """Gelen faturayı zorunlu gerekçeyle iptal eder; bağlı cari ALACAK hareketini tersler (belge ekleri VUK gereği korunur)."""
+    if delete_attachments:
+        return False, [
+            "Fatura iptal edilirken bağlı belge ekleri VUK muhafaza yükümlülüğü gereği fiziksel olarak silinemez."
+        ]
+
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
     except KdvDonemKilitliError as exc:
@@ -757,39 +761,24 @@ def cancel_gelen_fatura(
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
-    if fatura.durum == "IPTAL":
+    if fatura.durum in ("IPTAL", "İPTAL"):
         return False, ["Bu gelen fatura zaten İPTAL durumundadır."]
 
     prev_durum = fatura.durum
     cancelled_ch_id: int | None = None
-    deleted_ekler: list[dict[str, object]] = []
-    paths_to_unlink = []
     try:
         if fatura.cari_hareket_id is not None:
             cancelled_ch_id = fatura.cari_hareket_id
             cancel_cari_hareket(session, fatura.cari_hareket_id)
             fatura.cari_hareket_id = None
 
-        if delete_attachments:
-            deleted_ekler, paths_to_unlink = stage_delete_attachments_for_source(
-                session,
-                firma_id=fatura.firma_id,
-                kaynak_tip="GELEN_FATURA",
-                kaynak_id=fatura.id,
-            )
-
         fatura.durum = "IPTAL"
-        ek_note = (
-            f" ({len(deleted_ekler)} belge eki silindi)"
-            if deleted_ekler
-            else ""
-        )
         log_audit(
             session,
             modul="FATURA",
             islem_turu="IPTAL",
             belge_kodu=fatura.fatura_no,
-            gerekce=f"Gelen fatura iptal edildi: {clean_reason}{ek_note}",
+            gerekce=f"Gelen fatura iptal edildi: {clean_reason}",
             onceki={
                 "durum": prev_durum,
                 "cari_hareket_id": cancelled_ch_id,
@@ -799,7 +788,6 @@ def cancel_gelen_fatura(
             sonraki={
                 "durum": "IPTAL",
                 "iptal_cari_hareket_id": cancelled_ch_id,
-                "silinen_ekler": deleted_ekler,
             },
             firma_id=fatura.firma_id,
         )
@@ -812,8 +800,6 @@ def cancel_gelen_fatura(
     if not ok:
         return False, [err or "Gelen fatura iptal edilemedi."]
 
-    if paths_to_unlink:
-        unlink_attachment_files(paths_to_unlink)
     return True, []
 
 
@@ -823,7 +809,20 @@ def delete_gelen_fatura(
     *,
     gerekce: str = "",
 ) -> tuple[bool, list[str]]:
-    """Yalnızca TASLAK veya IPTAL durumundaki gelen faturayı ve bağlı tüm BelgeEkleri dosyalarını kalıcı siler."""
+    """Yalnızca TASLAK durumundaki gelen faturayı ve bağlı tüm BelgeEkleri dosyalarını kalıcı siler."""
+    if (
+        fatura.durum != "TASLAK"
+        or fatura.cari_hareket_id is not None
+        or fatura.onay_tarihi is not None
+    ):
+        if fatura.durum in ("IPTAL", "İPTAL"):
+            return False, [
+                "İptal edilmiş gelen fatura ve ekleri VUK muhafaza yükümlülüğü gereği fiziksel olarak silinemez; yalnızca hiç onaylanmamış TASLAK kayıtlar silinebilir."
+            ]
+        return False, [
+            "Onaylı veya ödenmiş gelen fatura doğrudan silinemez; yalnızca hiç onaylanmamış TASLAK kayıtlar silinebilir."
+        ]
+
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
     except KdvDonemKilitliError as exc:
@@ -832,11 +831,6 @@ def delete_gelen_fatura(
     if get_gelen_fatura_dagitilan_kdv_toplami(session, fatura.id) > Decimal("0.00"):
         return False, [
             "Bu gelen faturadan Yüklenilen KDV dağıtımı yapılmıştır; silmeden önce KDV İadesi ekranından dağıtım kalemlerini kaldırınız."
-        ]
-
-    if fatura.durum not in ("TASLAK", "IPTAL"):
-        return False, [
-            "Onaylı veya ödenmiş gelen fatura doğrudan silinemez; önce iptal edilmelidir."
         ]
 
     fatura_no = fatura.fatura_no

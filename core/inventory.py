@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from core.accounting import create_cari_hareket
 from core.database import Base
+from core.kdv import assert_kdv_donemi_acik
 from core.models import Firmalar, Urunler
 from core.tcmb import convert_amount_to_usd, get_usd_conversion_rate
 from core.utils import format_tr_number, generate_next_code, resolve_stock_display_code, tr_upper
@@ -2865,6 +2866,8 @@ def create_kur_farki_sales_invoice_core(
     user_id: int | None = None,
 ) -> tuple[int, str, int | None]:
     """Çapraz modül importu olmadan faturalar tablosunda KUR_FARKI satış faturası (+ cari borç) açar."""
+    assert_kdv_donemi_acik(session, firma_id, fatura_tarihi)
+
     ftr_tbl = Base.metadata.tables.get("faturalar")
     fk_tbl = Base.metadata.tables.get("fatura_kalemleri")
     if ftr_tbl is None or fk_tbl is None:
@@ -2875,7 +2878,10 @@ def create_kur_farki_sales_invoice_core(
     prefix = f"{kisa}-KRF-{fatura_tarihi.strftime('%y%m%d')}"
     existing = list(
         session.scalars(
-            select(ftr_tbl.c.fatura_no).where(ftr_tbl.c.fatura_no.like(f"{prefix}%"))
+            select(ftr_tbl.c.fatura_no).where(
+                ftr_tbl.c.firma_id == firma_id,
+                ftr_tbl.c.fatura_no.like(f"{prefix}%"),
+            )
         ).all()
     )
     max_seq = 0

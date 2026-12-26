@@ -12,8 +12,11 @@ from modules.master_data.routes import master_data_bp
 
 
 def _count_cariler(session: Session) -> int:
-    # Cariler tüm firmalar arasında ortak ana veridir
-    return int(session.scalar(select(func.count(Cariler.id))) or 0)
+    stmt = select(func.count(Cariler.id))
+    firma_id = get_active_firma_id()
+    if firma_id is not None:
+        stmt = stmt.where(Cariler.firma_id == firma_id)
+    return int(session.scalar(stmt) or 0)
 
 
 def _count_doviz(session: Session) -> int:

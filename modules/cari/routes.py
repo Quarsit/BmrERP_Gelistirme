@@ -85,7 +85,7 @@ def cari_detail(cari_id: int):
     """Cari Kart Detay sayfası: Bakiye özeti, vadesi geçenler, son hareketler, belgeler, temaslar ve kişiler."""
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
 
     firma_id = get_active_firma_id()
@@ -137,9 +137,10 @@ def hareketler_list():
     }
     data = services.list_all_cari_hareketleri(db, firma_id=firma_id, **filters)
 
-    tum_cariler = list(
-        db.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())).all()
-    )
+    cari_stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if firma_id is not None:
+        cari_stmt = cari_stmt.where(Cariler.firma_id == firma_id)
+    tum_cariler = list(db.scalars(cari_stmt).all())
     kb_stmt = select(KasaBanka).where(KasaBanka.aktif.is_(True)).order_by(KasaBanka.hesap_kodu.asc())
     if firma_id is not None:
         kb_stmt = kb_stmt.where(KasaBanka.firma_id == firma_id)
@@ -192,6 +193,8 @@ def hareketler_export():
     cari_label = ""
     if filters["cari_id"].isdigit():
         c_obj = db.get(Cariler, int(filters["cari_id"]))
+        if c_obj is not None and not verify_record_company(c_obj):
+            c_obj = None
         cari_label = f"{c_obj.cari_kodu} - {c_obj.unvan}" if c_obj else filters["cari_id"]
 
     filter_summary = build_filter_summary(
@@ -369,14 +372,14 @@ def kisi_save(cari_id: int):
     """Cari karta yeni yetkili kişi ekler veya mevcut kişiyi günceller."""
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
 
     raw_kisi_id = request.form.get("kisi_id", "").strip()
     kisi: CariKisiler | None = None
     if raw_kisi_id.isdigit():
         kisi = db.get(CariKisiler, int(raw_kisi_id))
-        if kisi is None or kisi.cari_id != cari.id:
+        if kisi is None or kisi.cari_id != cari.id or not verify_record_company(kisi):
             abort(404)
 
     saved, errors = services.save_cari_kisi(
@@ -400,7 +403,13 @@ def kisi_delete(cari_id: int, kisi_id: int):
     db = get_db()
     cari = db.get(Cariler, cari_id)
     kisi = db.get(CariKisiler, kisi_id)
-    if cari is None or kisi is None or kisi.cari_id != cari.id:
+    if (
+        cari is None
+        or kisi is None
+        or kisi.cari_id != cari.id
+        or not verify_record_company(cari)
+        or not verify_record_company(kisi)
+    ):
         abort(404)
 
     ok, errors = services.delete_cari_kisi(db, kisi, cari)
@@ -418,7 +427,7 @@ def temas_create(cari_id: int):
     """Cari karta yeni temas / görüşme kaydı ekler."""
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
 
     user = get_current_user()
@@ -443,7 +452,13 @@ def temas_delete(cari_id: int, temas_id: int):
     db = get_db()
     cari = db.get(Cariler, cari_id)
     temas = db.get(CariTemaslar, temas_id)
-    if cari is None or temas is None or temas.cari_id != cari.id:
+    if (
+        cari is None
+        or temas is None
+        or temas.cari_id != cari.id
+        or not verify_record_company(cari)
+        or not verify_record_company(temas)
+    ):
         abort(404)
 
     ok, errors = services.delete_cari_temas(db, temas, cari)
@@ -494,7 +509,7 @@ def api_cari_belgeler(cari_id: int):
     """Seçili carinin açık satış faturalarını, açık alış borçlarını ve siparişlerini JSON döndürür."""
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         return jsonify({"error": "Cari bulunamadı"}), 404
 
     firma_id = get_active_firma_id()
@@ -555,7 +570,7 @@ def cari_ekstre(cari_id: int):
     """Müşteri / tedarikçi cari hesap ekstresi (devreden + yürüyen bakiye)."""
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
 
     filters = {
@@ -592,7 +607,7 @@ def cari_ekstre_print(cari_id: int):
 
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
 
     raw_pb = request.args.get("para_birimi", "").strip().upper()
@@ -656,7 +671,7 @@ def cari_ekstre_export(cari_id: int):
     """Mutabakat için Excel (.xlsx) veya PDF (.pdf) Cari Hesap Ekstresi çıktısı üretir."""
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
 
     fmt = request.args.get("format", "excel").strip().lower()
@@ -839,7 +854,7 @@ def cari_siparis_ekstresi(cari_id: int):
     """Müşteri / tedarikçi bazlı Sipariş Ekstresi (tüm siparişler veya seçili sipariş detayı)."""
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
 
     siparis_id = request.args.get("siparis_id", type=int)
@@ -869,7 +884,7 @@ def cari_siparis_ekstresi_export(cari_id: int):
     """Seçili sipariş (veya tüm siparişler) ekstresini Excel (.xlsx) veya PDF (.pdf) olarak indirir."""
     db = get_db()
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         abort(404)
 
     fmt = request.args.get("format", "excel").strip().lower()
@@ -986,13 +1001,16 @@ def cari_siparis_ekstresi_export(cari_id: int):
 def _render_kur_farki_page(fixed_cari_id: int | None = None):
     db = get_db()
     firma_id = get_active_firma_id()
-    tum_cariler = list(
-        db.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())).all()
-    )
+    cari_stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if firma_id is not None:
+        cari_stmt = cari_stmt.where(Cariler.firma_id == firma_id)
+    tum_cariler = list(db.scalars(cari_stmt).all())
     kdv_oranlari = services.list_active_kdv_rates_for_kur_farki(db)
 
     raw_cari_id = str(fixed_cari_id or request.args.get("cari_id") or "").strip()
     selected_cari = db.get(Cariler, int(raw_cari_id)) if raw_cari_id.isdigit() else None
+    if selected_cari is not None and not verify_record_company(selected_cari):
+        selected_cari = None
 
     default_pb = "USD"
     if selected_cari is not None and (selected_cari.para_birimi or "").upper() in ("USD", "EUR"):
@@ -1085,7 +1103,8 @@ def kur_farki_index():
 def cari_kur_farki(cari_id: int):
     """Seçili cariye özel Kur Farkı Hesaplama ve Faturalandırma ekranı."""
     db = get_db()
-    if db.get(Cariler, cari_id) is None:
+    cari = db.get(Cariler, cari_id)
+    if cari is None or not verify_record_company(cari):
         abort(404)
     return _render_kur_farki_page(fixed_cari_id=cari_id)
 

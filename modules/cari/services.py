@@ -34,6 +34,7 @@ from core.inventory import (
     list_sales_invoices_for_kur_farki,
     mark_sales_invoices_kur_farki_islendi,
 )
+from core.kdv import KdvDonemKilitliError, assert_kdv_donemi_acik
 from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
     MONEY_QUANT,
@@ -352,7 +353,8 @@ def _validate_hareket_form(
 
     raw_cari = str(form.get("cari_id") or (fallback_cari_id or "")).strip()
     cari = session.get(Cariler, int(raw_cari)) if raw_cari.isdigit() else None
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != firma_id):
+        cari = None
         errors.append("Geçerli bir cari hesap seçiniz.")
 
     alt_tipi = code_upper(form.get("islem_alt_tipi") or form.get("hareket_tipi") or "")
@@ -415,12 +417,16 @@ def _validate_hareket_form(
     if tip_meta is not None:
         if tip_meta["karsi_cari"] == "zorunlu":
             karsi_cari = session.get(Cariler, int(raw_karsi)) if raw_karsi.isdigit() else None
+            if karsi_cari is not None and karsi_cari.firma_id is not None and karsi_cari.firma_id != firma_id:
+                karsi_cari = None
             if karsi_cari is None:
                 errors.append("Bakiye Transfer işlemi için karşı cari seçilmelidir.")
             elif cari is not None and karsi_cari.id == cari.id:
                 errors.append("Bakiye Transfer işleminde karşı cari aynı cari olamaz.")
         elif tip_meta["karsi_cari"] == "opsiyonel" and raw_karsi.isdigit():
             karsi_cari = session.get(Cariler, int(raw_karsi))
+            if karsi_cari is not None and karsi_cari.firma_id is not None and karsi_cari.firma_id != firma_id:
+                karsi_cari = None
             if karsi_cari is None:
                 errors.append("Seçilen karşı cari bulunamadı.")
             elif cari is not None and karsi_cari.id == cari.id:
@@ -1489,9 +1495,7 @@ def get_cari_detail_context(
     # 5) Kişiler & Temas Geçmişi
     kisi_stmt = select(CariKisiler).where(CariKisiler.cari_id == cari.id)
     if resolved_firma is not None:
-        kisi_stmt = kisi_stmt.where(
-            or_(CariKisiler.firma_id == resolved_firma, CariKisiler.firma_id.is_(None))
-        )
+        kisi_stmt = kisi_stmt.where(CariKisiler.firma_id == resolved_firma)
     kisiler = list(session.scalars(kisi_stmt.order_by(CariKisiler.ad_soyad.asc())).all())
 
     temas_stmt = (
@@ -1500,9 +1504,7 @@ def get_cari_detail_context(
         .where(CariTemaslar.cari_id == cari.id)
     )
     if resolved_firma is not None:
-        temas_stmt = temas_stmt.where(
-            or_(CariTemaslar.firma_id == resolved_firma, CariTemaslar.firma_id.is_(None))
-        )
+        temas_stmt = temas_stmt.where(CariTemaslar.firma_id == resolved_firma)
     temaslar = list(
         session.scalars(
             temas_stmt.order_by(desc(CariTemaslar.tarih), desc(CariTemaslar.id)).limit(40)
@@ -1515,9 +1517,10 @@ def get_cari_detail_context(
         kb_stmt = kb_stmt.where(KasaBanka.firma_id == resolved_firma)
     hesaplar = list(session.scalars(kb_stmt).all())
 
-    tum_cariler = list(
-        session.scalars(select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())).all()
-    )
+    cari_stmt = select(Cariler).where(Cariler.aktif.is_(True)).order_by(Cariler.unvan.asc())
+    if resolved_firma is not None:
+        cari_stmt = cari_stmt.where(Cariler.firma_id == resolved_firma)
+    tum_cariler = list(session.scalars(cari_stmt).all())
 
     return {
         "bakiyeler": bakiyeler,
@@ -2929,7 +2932,7 @@ def execute_kur_farki_islem(
         return None, ["Aktif firma bağlamı bulunamadı."]
 
     cari = session.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or (cari.firma_id is not None and cari.firma_id != resolved_firma):
         return None, ["Geçerli bir cari hesap bulunamadı."]
 
     selected_set = {k.strip() for k in (selected_row_keys or []) if k and k.strip()}
@@ -2967,6 +2970,11 @@ def execute_kur_farki_islem(
         kdv_modu=eff_kdv_modu,
     )
     doc_date = fatura_tarihi or date.today()
+    try:
+        assert_kdv_donemi_acik(session, resolved_firma, doc_date)
+    except KdvDonemKilitliError as exc:
+        return None, [str(exc)]
+
     note = tr_upper_opt(aciklama) or f"{calc['para_birimi']} KUR FARKI ({len(chosen_rows)} SATIR)"
 
     src_fatura_ids: set[int] = set()

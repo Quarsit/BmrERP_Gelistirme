@@ -428,6 +428,9 @@ class Cariler(TimestampMixin, Base):
     """Çoklu rol destekli (Müşteri, Üretici, Tedarikçi, Diğer) firma bazlı cari kartları."""
 
     __tablename__ = "cariler"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "cari_kodu", name="uq_cariler_firma_cari_kodu"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int | None] = mapped_column(
@@ -435,7 +438,7 @@ class Cariler(TimestampMixin, Base):
         nullable=True,
         index=True,
     )
-    cari_kodu: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    cari_kodu: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     unvan: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     cari_tipi: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
     vergi_dairesi: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -1055,6 +1058,9 @@ class Urunler(TimestampMixin, Base):
     """Firma bazlı doğal taş (blok, plaka, ebatlı) ve sarf malzeme katalog kartları."""
 
     __tablename__ = "urunler"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "urun_kodu", name="uq_urunler_firma_urun_kodu"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int | None] = mapped_column(
@@ -1062,7 +1068,7 @@ class Urunler(TimestampMixin, Base):
         nullable=True,
         index=True,
     )
-    urun_kodu: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    urun_kodu: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     urun_adi: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     kategori: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     birim: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -1123,6 +1129,9 @@ class KasaBanka(TimestampMixin, Base):
     """Firma bazlı nakit kasa ve banka hesap tanımları (KMH limiti dahil)."""
 
     __tablename__ = "kasa_banka"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "hesap_kodu", name="uq_kasa_banka_firma_hesap_kodu"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int | None] = mapped_column(
@@ -1130,7 +1139,7 @@ class KasaBanka(TimestampMixin, Base):
         nullable=True,
         index=True,
     )
-    hesap_kodu: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    hesap_kodu: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     hesap_adi: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
     hesap_tipi: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     para_birimi: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
@@ -1349,6 +1358,9 @@ class Depolar(TimestampMixin, Base):
     """Fiziksel depolar, ocak sahaları, fason atölyeler ve liman lokasyonları (firma bazlı)."""
 
     __tablename__ = "depolar"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "depo_kodu", name="uq_depolar_firma_depo_kodu"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int | None] = mapped_column(
@@ -1356,7 +1368,7 @@ class Depolar(TimestampMixin, Base):
         nullable=True,
         index=True,
     )
-    depo_kodu: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    depo_kodu: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     depo_adi: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
     depo_tipi: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     cari_id: Mapped[int | None] = mapped_column(
@@ -1498,6 +1510,9 @@ class CekSenetler(TimestampMixin, Base):
     """Alınan (müşteri) ve verilen (kendi) çek/senet portföy ve vade takip tablosu."""
 
     __tablename__ = "cek_senetler"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "portfoy_no", name="uq_cek_senetler_firma_portfoy_no"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int] = mapped_column(
@@ -1505,7 +1520,7 @@ class CekSenetler(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    portfoy_no: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    portfoy_no: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     evrak_turu: Mapped[str] = mapped_column(String(16), nullable=False, default="CEK", index=True)
     yon: Mapped[str] = mapped_column(String(16), nullable=False, default="ALINAN", index=True)
     belge_no: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
@@ -1873,6 +1888,9 @@ class Reklamasyonlar(TimestampMixin, Base):
     """Reklamasyon / Credit Note (Alacak Dekontu) ve gelecek sipariş kredisi takip tablosu."""
 
     __tablename__ = "reklamasyonlar"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "reklamasyon_no", name="uq_reklamasyonlar_firma_reklamasyon_no"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int] = mapped_column(
@@ -1885,7 +1903,7 @@ class Reklamasyonlar(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    reklamasyon_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    reklamasyon_no: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     kaynak_proforma_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     kaynak_proforma_no: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     kaynak_fatura_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
@@ -2030,6 +2048,9 @@ class SatisIadeleri(TimestampMixin, Base):
     """Satıştan iade (IADE_GIRIS) ve cari alacak / stok geri alım kayıtları."""
 
     __tablename__ = "satis_iadeleri"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "iade_no", name="uq_satis_iadeleri_firma_iade_no"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int] = mapped_column(
@@ -2037,7 +2058,7 @@ class SatisIadeleri(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    iade_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    iade_no: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     cari_id: Mapped[int] = mapped_column(
         ForeignKey("cariler.id", ondelete="RESTRICT"),
         nullable=False,
@@ -2118,6 +2139,9 @@ class KonsinyeKayitlari(TimestampMixin, Base):
     """Konsinye pozisyonundaki mal / stok ve gerçekleşen satış mutabakat takip tablosu."""
 
     __tablename__ = "konsinye_kayitlari"
+    __table_args__ = (
+        UniqueConstraint("firma_id", "konsinye_no", name="uq_konsinye_kayitlari_firma_konsinye_no"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     firma_id: Mapped[int] = mapped_column(
@@ -2125,7 +2149,7 @@ class KonsinyeKayitlari(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    konsinye_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    konsinye_no: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     cari_id: Mapped[int] = mapped_column(
         ForeignKey("cariler.id", ondelete="RESTRICT"),
         nullable=False,

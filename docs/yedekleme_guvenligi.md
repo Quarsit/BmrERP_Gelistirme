@@ -113,7 +113,43 @@ Bulut sağlayıcısına (`rclone`) aktarılmadan hemen önce her yedek arşivini
 
 ---
 
-## 3. Aylık Geri Yükleme Tatbikatı Kontrol Listesi (15 Dakika)
+## 3. 5–10 Yıllık Yasal Saklama Katmanı (`backups/arsiv/` — VUK md. 253 & TTK md. 82)
+
+30 günlük yerel yedek rotasyonu (`BACKUP_RETENTION_DAYS=30`) yalnızca operasyonel geri dönüşler içindir. **213 sayılı VUK md. 253 (5 yıl = 1825 gün)** ve **6102 sayılı TTK md. 82 (10 yıl = 3650 gün)** kapsamında elektronik kayıt, fatura ve dijital belge eklerinin (`uploads/`) uzun süreli yasal muhafazası için MermerERP'de ikinci bir **GPG Şifreli Kalıcı Arşiv Katmanı (`backups/arsiv/`)** bulunur.
+
+### Mimari ve Rotasyon Kuralları
+1. **30 Günlük Rotasyondan Tam İzolasyon:** `apply_retention_policy()` (30 günlük operasyonel temizlik) `backups/arsiv/` dizinini **kesinlikle atlar**; günlük temizlik hiçbir zaman yasal arşiv dosyalarını silmez.
+2. **Zorunlu GPG Şifrelemesi (Fail-Closed):** `create_archive_backup()` fonksiyonu `BACKUP_GPG_PASSPHRASE` veya `BACKUP_GPG_RECIPIENT` tanımlı değilse ya da `gpg` aracı bulunamazsa **şifresiz arşiv üretmeyi reddeder**. Üretilen tüm arşivler `arsiv_{aylik|yillik}_{YYYYMM|YYYY}_{db|uploads|sistem}_{TIMESTAMP}.{sql.gz|zip}.gpg` + `.gpg.sha256` olarak mühürlenir.
+3. **5–10 Yıllık Ayrı Rotasyon (`apply_archive_retention_policy`):**
+   - Minimum saklama süresi **1825 gün (5 yıl — VUK md. 253)** altında yapılandırılamaz.
+   - Varsayılan saklama süresi **3650 gün (10 yıl — TTK md. 82)**, üst sınır 7300 gündür (20 yıl).
+4. **Yerel Salt-Okunur (WORM) ve S3 Object Lock Desteği:**
+   - `BACKUP_ARCHIVE_IMMUTABLE=true` (varsayılan) ile yerel `.gpg` ve `.sha256` arşiv dosyaları işletim sistemi düzeyinde salt-okunur (`read-only`) işaretlenir.
+   - Fidye yazılımı ve bulut hesabı ele geçirilmesine karşı `BACKUP_ARCHIVE_RCLONE_REMOTE` değişkeniyle **S3 Object Lock (Compliance/Governance WORM)** veya değiştirilemez soğuk depolama (AWS S3 Glacier / Backblaze B2 Object Lock / MinIO WORM) hedefi tanımlanması önerilir.
+
+### Yapılandırma ve Komut Satırı Kullanımı
+```dotenv
+# .env içinde 5–10 yıllık GPG şifreli yasal arşiv ayarları
+BACKUP_GPG_PASSPHRASE=cok-guclu-uzun-yedek-sifreleme-parolasi
+BACKUP_ARCHIVE_ENABLED=true
+BACKUP_ARCHIVE_RETENTION_DAYS=3650
+BACKUP_ARCHIVE_CADENCE=monthly
+BACKUP_ARCHIVE_IMMUTABLE=true
+# Opsiyonel ayrı WORM / Object-Lock hedefi (boşsa BACKUP_RCLONE_REMOTE/arsiv kullanılır):
+# BACKUP_ARCHIVE_RCLONE_REMOTE=s3_worm:mermererp-legal-archive
+```
+
+- **Otomatik Gece Görevinde (`scripts/auto_backup.py`):** GPG yapılandırılmışsa her ayın ilk çalışmasında o aya ait `arsiv_aylik_YYYYMM_*` arşivi otomatik üretilir (aynı ay içinde mükerrer üretilmez).
+- **Manuel Aylık / Yıllık Yasal Arşiv Alma:**
+  ```powershell
+  .venv\Scripts\python.exe scripts\auto_backup.py --archive --archive-period aylik
+  .venv\Scripts\python.exe scripts\auto_backup.py --archive --archive-period yillik
+  ```
+- **Web Arayüzünden:** Admin Panosu → **Yedekleme & Kurtarma** ekranındaki **GPG Arşiv Yedeği Al (5–10 Yıl)** butonuyla tek tıkla üretilebilir ve doğrudan **Geri Yükle** modalıyla (SHA-256 + GPG şifre çözme + `pre_restore` güvenlik yedeği ile) geri yüklenebilir.
+
+---
+
+## 4. Aylık Geri Yükleme Tatbikatı Kontrol Listesi (15 Dakika)
 
 Test edilmemiş yedek, yedek değildir. Her ayın ilk iş günü **üretim (canlı) veritabanına dokunmadan**, ayrı bir test makinesinde veya geçici `mermer_erp_tatbikat` veritabanında aşağıdaki 7 adımlık kontrol listesini uygulayın:
 

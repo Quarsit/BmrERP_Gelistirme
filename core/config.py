@@ -72,6 +72,17 @@ class Config:
     BACKUP_GPG_PASSPHRASE: str = os.getenv("BACKUP_GPG_PASSPHRASE", "").strip()
     BACKUP_GPG_RECIPIENT: str = os.getenv("BACKUP_GPG_RECIPIENT", "").strip()
     BACKUP_RETENTION_DAYS: int = max(1, int(os.getenv("BACKUP_RETENTION_DAYS", "30") or "30"))
+    # P0-7: 5–10 Yıllık Yasal Arşiv Yedeği Katmanı (VUK md. 253 min 1825 gün / TTK md. 82 varsayılan 3650 gün)
+    BACKUP_ARCHIVE_ENABLED: bool = _parse_bool_env("BACKUP_ARCHIVE_ENABLED", True)
+    BACKUP_ARCHIVE_RETENTION_DAYS: int = max(
+        1825,
+        min(7300, int(os.getenv("BACKUP_ARCHIVE_RETENTION_DAYS", "3650") or "3650")),
+    )
+    BACKUP_ARCHIVE_CADENCE: str = (
+        os.getenv("BACKUP_ARCHIVE_CADENCE", "monthly") or "monthly"
+    ).strip().lower()
+    BACKUP_ARCHIVE_IMMUTABLE: bool = _parse_bool_env("BACKUP_ARCHIVE_IMMUTABLE", True)
+    BACKUP_ARCHIVE_RCLONE_REMOTE: str = os.getenv("BACKUP_ARCHIVE_RCLONE_REMOTE", "").strip()
     MAX_ATTACHMENT_BYTES: int = 15 * 1024 * 1024  # 15 MB
 
     # Türkiye KDV Beyanname Takvimi: Takip eden ayın 28'i geçildiğinde (gun >= 29) önceki ay otomatik kilitlenir
