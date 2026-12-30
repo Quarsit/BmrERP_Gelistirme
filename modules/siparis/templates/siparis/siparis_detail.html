@@ -350,6 +350,73 @@
 
 {% include 'partials/_document_flow_panel.html' %}
 
+{% if can_write('siparis') and kasa_banka_hesaplari is defined %}
+<section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
+  <h2 class="fiori-section-heading" style="margin-bottom:0.6rem;">Hızlı Satış Gideri Ekle &amp; Dosyaya Bağla</h2>
+  {% if kasa_banka_hesaplari %}
+    <form method="post" action="{{ url_for('siparis.siparis_gider_ekle', siparis_id=siparis.id) }}">
+      <div class="fiori-form-grid" style="grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:0.6rem; align-items:end;">
+        <div class="fiori-field">
+          <label class="fiori-label" for="gider_turu" style="white-space:nowrap;">Gider Türü <span class="req">*</span></label>
+          <select id="gider_turu" name="gider_turu" class="fiori-select" required>
+            {% for kod, etiket in satis_gider_turleri %}
+              <option value="{{ kod }}">{{ etiket }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="gider_kasa_banka_id" style="white-space:nowrap;">Ödeme Hesabı <span class="req">*</span></label>
+          <select id="gider_kasa_banka_id" name="kasa_banka_id" class="fiori-select" required>
+            <option value="">Hesap Seçin...</option>
+            {% for h in kasa_banka_hesaplari %}
+              <option value="{{ h.id }}">{{ h.hesap_adi }} ({{ h.guncel_bakiye|tr_money(h.para_birimi) }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="gider_tarih" style="white-space:nowrap;">Tarih <span class="req">*</span></label>
+          <input id="gider_tarih" name="tarih" type="date" class="fiori-input" value="{{ today_iso }}" required>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="gider_tutar" style="white-space:nowrap;">Tutar <span class="req">*</span></label>
+          <input id="gider_tutar" name="tutar" type="text" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="0,00" required>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="gider_kur" style="white-space:nowrap;">Kur (Dövizli ise)</label>
+          <input id="gider_kur" name="kur_degeri" type="text" inputmode="decimal" class="fiori-input fiori-input--num" placeholder="Otomatik TCMB">
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="gider_sevkiyat_id" style="white-space:nowrap;">Sevkiyat (Opsiyonel)</label>
+          <select id="gider_sevkiyat_id" name="sevkiyat_id" class="fiori-select">
+            <option value="">Tüm Sipariş</option>
+            {% if document_flow and document_flow.sevkiyatlar %}
+              {% for sv in document_flow.sevkiyatlar %}
+                <option value="{{ sv.id }}">{{ sv.belge_no }}</option>
+              {% endfor %}
+            {% endif %}
+          </select>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="gider_belge_no" style="white-space:nowrap;">Belge / Dekont No</label>
+          <input id="gider_belge_no" name="belge_no" type="text" class="fiori-input" placeholder="Örn: DKT-2026-01">
+        </div>
+        <div class="fiori-field" style="grid-column:span 2;">
+          <label class="fiori-label" for="gider_aciklama" style="white-space:nowrap;">Açıklama</label>
+          <input id="gider_aciklama" name="aciklama" type="text" class="fiori-input" placeholder="Örn: İzmir Liman THC ve ardiye bedeli">
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; margin-top:0.65rem;">
+        <button type="submit" class="fiori-btn fiori-btn--emphasized">+ Gideri Kaydet &amp; Bağla</button>
+      </div>
+    </form>
+  {% else %}
+    <div class="fiori-empty" style="padding:0.65rem;">
+      Hızlı gider eklemek için aktif bir Kasa / Banka hesabı tanımlanmalıdır.
+    </div>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if can_write('siparis') and siparis.durum not in ('İPTAL', 'REVİZE EDİLDİ', 'SEVK EDİLDİ') %}
   <!-- Revizyon Oluştur Modalı -->
   <div

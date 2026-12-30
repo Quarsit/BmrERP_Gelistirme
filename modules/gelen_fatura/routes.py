@@ -32,7 +32,15 @@ from core.auth import (
     verify_record_company,
 )
 from core.database import get_db
-from core.models import BELGE_TURLERI, MONEY_QUANT, PARA_BIRIMLERI, CariHareketleri, KasaBanka
+from core.document_flow import list_active_sales_orders, list_active_shipments
+from core.models import (
+    BELGE_TURLERI,
+    MONEY_QUANT,
+    PARA_BIRIMLERI,
+    SATIS_GIDER_TURLERI,
+    CariHareketleri,
+    KasaBanka,
+)
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
 from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date, normalize_kur_turu
 from core.utils import (
@@ -63,9 +71,12 @@ gelen_fatura_bp = Blueprint(
 
 
 def _form_context(db, *, fatura: GelenFaturalar | None = None, form_data: dict | None = None) -> dict:
+    firma_id = fatura.firma_id if fatura is not None else get_active_firma_id()
     cariler = services.list_supplier_cariler(db)
     kdv_oranlari = services.list_active_kdv_oranlari(db)
     tevkifat_oranlari = services.list_active_tevkifat_oranlari(db)
+    siparisler = list_active_sales_orders(db, firma_id=firma_id)
+    sevkiyatlar = list_active_shipments(db, firma_id=firma_id)
 
     if form_data is not None:
         fd = form_data
@@ -88,6 +99,9 @@ def _form_context(db, *, fatura: GelenFaturalar | None = None, form_data: dict |
             "kdv_orani": format_input_decimal(fatura.kdv_orani, 2),
             "tevkifat_orani": fatura.tevkifat_orani or "",
             "kur_farkina_tabi": "1" if fatura.kur_farkina_tabi else "",
+            "siparis_id": str(fatura.siparis_id) if fatura.siparis_id is not None else "",
+            "sevkiyat_id": str(fatura.sevkiyat_id) if fatura.sevkiyat_id is not None else "",
+            "gider_turu": fatura.gider_turu or "",
             "aciklama": fatura.aciklama or "",
         }
     else:
@@ -106,6 +120,9 @@ def _form_context(db, *, fatura: GelenFaturalar | None = None, form_data: dict |
             "kdv_orani": format_input_decimal(default_kdv, 2),
             "tevkifat_orani": "",
             "kur_farkina_tabi": "1",
+            "siparis_id": request.args.get("siparis_id", "").strip(),
+            "sevkiyat_id": request.args.get("sevkiyat_id", "").strip(),
+            "gider_turu": request.args.get("gider_turu", "").strip().upper(),
             "aciklama": "",
         }
 
@@ -117,6 +134,9 @@ def _form_context(db, *, fatura: GelenFaturalar | None = None, form_data: dict |
         "para_birimleri": PARA_BIRIMLERI,
         "kdv_oranlari": kdv_oranlari,
         "tevkifat_oranlari": tevkifat_oranlari,
+        "siparisler": siparisler,
+        "sevkiyatlar": sevkiyatlar,
+        "satis_gider_turleri": SATIS_GIDER_TURLERI,
     }
 
 

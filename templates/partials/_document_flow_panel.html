@@ -137,4 +137,92 @@
     {% endif %}
   </div>
 </section>
+
+{% if document_flow.pnl is defined and document_flow.pnl %}
+{% set pnl = document_flow.pnl %}
+<section class="fiori-card fiori-object-section" id="satis-dosyasi-pnl-paneli" style="margin-top:0.85rem;">
+  <div class="fiori-toolbar" style="padding-left:0; padding-right:0; border-bottom:1px solid var(--fiori-border); margin-bottom:0.65rem;">
+    <h2 class="fiori-toolbar-title" style="margin:0;">
+      Satış Dosyası Giderleri ve Net Kârlılık
+      <span class="fiori-count-badge">{{ pnl.gider_sayisi }} Gider</span>
+    </h2>
+    <span class="muted-cell" style="font-size:0.78rem;">Gelir Bazı: {{ pnl.gelir_kaynagi }} &bull; Rapor Birimi: TRY</span>
+  </div>
+
+  <div class="fiori-kpi-strip" style="margin-bottom:0.75rem;" aria-label="Satış Dosyası Kârlılık Özeti">
+    <div class="fiori-kpi-card">
+      <div class="fiori-kpi-label">Onaylı Satış Geliri</div>
+      <div class="fiori-kpi-value" style="font-variant-numeric:tabular-nums;">{{ pnl.satis_geliri_try|tr_money('TRY') }}</div>
+    </div>
+    <div class="fiori-kpi-card">
+      <div class="fiori-kpi-label">İade / Reklamasyon</div>
+      <div class="fiori-kpi-value" style="font-variant-numeric:tabular-nums; color:var(--fiori-neg-text);">{{ pnl.iade_reklamasyon_try|tr_money('TRY') }}</div>
+    </div>
+    <div class="fiori-kpi-card">
+      <div class="fiori-kpi-label">Ürün / Lot Maliyeti</div>
+      <div class="fiori-kpi-value" style="font-variant-numeric:tabular-nums;">{{ pnl.urun_maliyeti_try|tr_money('TRY') }}</div>
+    </div>
+    <div class="fiori-kpi-card">
+      <div class="fiori-kpi-label">Bağlı Satış Giderleri</div>
+      <div class="fiori-kpi-value" style="font-variant-numeric:tabular-nums;">{{ pnl.dogrudan_gider_try|tr_money('TRY') }}</div>
+    </div>
+    <div class="fiori-kpi-card">
+      <div class="fiori-kpi-label">Net Kâr / Marj</div>
+      <div class="fiori-kpi-value" style="font-variant-numeric:tabular-nums; color:{{ 'var(--fiori-pos-text)' if pnl.net_kar_try >= 0 else 'var(--fiori-neg-text)' }};">
+        {{ pnl.net_kar_try|tr_money('TRY') }}
+        <span style="font-size:0.78rem; font-weight:600;">(%{{ pnl.kar_marji_yuzde|tr_num(2) }})</span>
+      </div>
+    </div>
+  </div>
+
+  {% if pnl.gider_kalemleri %}
+    <div class="fiori-table-wrap">
+      <table class="fiori-table fiori-table--compact">
+        <thead>
+          <tr>
+            <th style="width:12%;">Kaynak</th>
+            <th style="width:15%;">Gider Türü</th>
+            <th style="width:10%;">Tarih</th>
+            <th style="width:14%;">Belge No</th>
+            <th>Açıklama</th>
+            <th class="num" style="width:13%;">Tutar</th>
+            <th class="num" style="width:9%;">Kur</th>
+            <th class="num" style="width:13%;">TL Karşılığı</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in pnl.gider_kalemleri %}
+            <tr>
+              <td><span class="fiori-status fiori-status--neutral">{{ g.kaynak }}</span></td>
+              <td>{{ g.gider_turu_etiketi }}</td>
+              <td>{{ g.tarih|tr_date if g.tarih else '-' }}</td>
+              <td class="code-cell">
+                {% if g.kaynak_url %}
+                  <a href="{{ g.kaynak_url }}" style="text-decoration:underline;">{{ g.belge_no }}</a>
+                {% else %}
+                  {{ g.belge_no }}
+                {% endif %}
+              </td>
+              <td class="muted-cell">{{ g.aciklama }}</td>
+              <td class="num">{{ g.tutar|tr_money(g.para_birimi) }}</td>
+              <td class="num">{{ g.kur|tr_rate }}</td>
+              <td class="num"><strong>{{ g.tl_tutar|tr_money('TRY') }}</strong></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="7" class="num"><strong>Toplam Doğrudan Satış Gideri</strong></td>
+            <td class="num"><strong>{{ pnl.dogrudan_gider_try|tr_money('TRY') }}</strong></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  {% else %}
+    <div class="fiori-empty" style="padding:0.75rem;">
+      Bu satış dosyasına bağlı doğrudan gider (navlun, liman, gümrük, sigorta, komisyon vb.) kaydı bulunmuyor.
+    </div>
+  {% endif %}
+</section>
+{% endif %}
 {% endif %}

@@ -24,6 +24,7 @@ from core.models import (
     PARA_BIRIMLERI,
     RATE_QUANT,
     SABIT_GIDER_KATEGORI_KODLARI,
+    SATIS_GIDER_TURU_KODLARI,
     Cariler,
     KasaBanka,
     KasaBankaHareketleri,
@@ -172,6 +173,20 @@ def record_cari_payment(
         except ValueError as exc:
             errors.append(f"İşlem Kuru: {exc}")
 
+    def _opt_int(key: str) -> int | None:
+        raw = str(form.get(key) or "").strip()
+        if not raw or not raw.isdigit():
+            return None
+        val = int(raw)
+        return val if val > 0 else None
+
+    siparis_id = _opt_int("siparis_id") if islem_turu == "ODEME" else None
+    sevkiyat_id = _opt_int("sevkiyat_id") if islem_turu == "ODEME" else None
+    raw_gider_turu = code_upper_opt(form.get("gider_turu")) if islem_turu == "ODEME" else None
+    gider_turu = raw_gider_turu if raw_gider_turu in SATIS_GIDER_TURU_KODLARI else None
+    if raw_gider_turu and gider_turu is None:
+        errors.append("Geçersiz satış gider türü seçimi.")
+
     if errors or cari is None or hesap is None:
         return None, errors
 
@@ -234,6 +249,9 @@ def record_cari_payment(
             cari_id=cari.id,
             cari_hareket_id=cari_hrk.id,
             fatura_id=fatura_id,
+            siparis_id=siparis_id,
+            sevkiyat_id=sevkiyat_id,
+            gider_turu=gider_turu,
             tarih=tarih,
             islem_turu=islem_turu,
             belge_no=belge_no,

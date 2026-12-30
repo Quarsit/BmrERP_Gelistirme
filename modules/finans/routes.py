@@ -17,6 +17,7 @@ from core.auth import (
 )
 from core.cashflow import HORIZON_OPTIONS, build_cashflow_projection
 from core.database import get_db
+from core.document_flow import list_active_sales_orders, list_active_shipments
 from core.gcb import list_company_gcb_records
 from core.idempotency import idempotent_post
 from core.inventory import get_sales_invoice_snapshot
@@ -38,6 +39,7 @@ from core.models import (
     NAKIT_PLAN_YONLERI,
     PARA_BIRIMLERI,
     SABIT_GIDER_KATEGORILERI,
+    SATIS_GIDER_TURLERI,
     KasaBankaHareketleri,
     KdvIadeDosyalari,
     NakitPlanKalemleri,
@@ -157,6 +159,8 @@ def hareket_create():
     db = get_db()
     firma_id = get_active_firma_id()
     hesaplar, cariler, faturalar = services.list_form_options(db, firma_id=firma_id)
+    siparisler = list_active_sales_orders(db, firma_id=firma_id)
+    sevkiyatlar = list_active_shipments(db, firma_id=firma_id)
 
     if request.method == "POST":
         form_data = request.form.to_dict()
@@ -185,6 +189,9 @@ def hareket_create():
             hesaplar=hesaplar,
             cariler=cariler,
             faturalar=faturalar,
+            siparisler=siparisler,
+            sevkiyatlar=sevkiyatlar,
+            satis_gider_turleri=SATIS_GIDER_TURLERI,
             islem_turleri=services.FINANS_ISLEM_TURLERI,
             para_birimleri=PARA_BIRIMLERI,
         )
@@ -210,6 +217,9 @@ def hareket_create():
         "islem_turu": pre_tip,
         "cari_id": pre_cari_id,
         "fatura_id": pre_fatura_id,
+        "siparis_id": request.args.get("siparis_id", "").strip(),
+        "sevkiyat_id": request.args.get("sevkiyat_id", "").strip(),
+        "gider_turu": request.args.get("gider_turu", "").strip().upper(),
         "cari_para_birimi": pre_cari_pb,
         "tutar": pre_tutar,
         "tarih": date.today().isoformat(),
@@ -223,6 +233,9 @@ def hareket_create():
         hesaplar=hesaplar,
         cariler=cariler,
         faturalar=faturalar,
+        siparisler=siparisler,
+        sevkiyatlar=sevkiyatlar,
+        satis_gider_turleri=SATIS_GIDER_TURLERI,
         islem_turleri=services.FINANS_ISLEM_TURLERI,
         para_birimleri=PARA_BIRIMLERI,
     )

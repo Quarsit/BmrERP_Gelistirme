@@ -9,7 +9,7 @@ tek bir veri yapısında toplar. Modüller arası cross-module import yasağına
 from __future__ import annotations
 
 import hashlib
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from flask import url_for
@@ -19,11 +19,327 @@ from sqlalchemy.orm import Session
 from core.attachments import list_attachments_by_sources, resolve_attachment_abs_path
 from core.database import Base
 from core.models import (
+    MONEY_QUANT,
+    RATE_QUANT,
+    SATIS_GIDER_TURU_ETIKETLERI,
     CariHareketleri,
+    KasaBankaHareketleri,
     Reklamasyonlar,
     ReklamasyonMahsuplari,
     SatisIadeleri,
 )
+
+
+def _to_try_amount(amount: Decimal | None, para_birimi: str | None, kur: Decimal | None) -> tuple[Decimal, Decimal]:
+    """Verilen tutarı Decimal hassasiyetiyle TRY karşılığına çevirir."""
+    val = Decimal(str(amount)) if amount is not None else Decimal("0.00")
+    pb = (para_birimi or "TRY").strip().upper()
+    if pb == "TRY":
+        return val.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP), Decimal("1.0000")
+    rate = Decimal(str(kur)) if kur is not None and Decimal(str(kur)) > Decimal("0") else Decimal("1.0000")
+    rate_q = rate.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+    return (val * rate_q).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP), rate_q
+
+
+def _map_gelen_fatura_gider_turu(gider_turu: str | None, gider_tipi: str | None) -> str:
+    gt = (gider_turu or "").strip().upper()
+    if gt in SATIS_GIDER_TURU_ETIKETLERI:
+        return gt
+    tip = (gider_tipi or "").strip().upper()
+    if tip == "NAKLIYE":
+        return "NAVLUN"
+    if tip == "GUMRUK_LIMAN":
+        return "GUMRUK"
+    return "DIGER"
+
+
+def build_sales_file_pnl(
+    session: Session,
+    *,
+    firma_id: int | None,
+    siparis_ids: set[int],
+    sevkiyat_ids: set[int],
+    siparis_rows: list[Any],
+    fatura_rows: list[Any],
+    iade_rows: list[SatisIadeleri],
+    reklamasyon_rows: list[Reklamasyonlar],
+) -> dict[str, Any]:
+    """Sipariş/Sevkiyat dosyası için Order-Level P&L (Satış Gideri & Net Kârlılık) özeti üretir."""
+    siparis_tbl = Base.metadata.tables.get("siparisler")
+    fatura_tbl = Base.metadata.tables.get("faturalar")
+    siparis_kalem_tbl = Base.metadata.tables.get("siparis_kalemleri")
+    siparis_plaka_tbl = Base.metadata.tables.get("siparis_kalem_plakalari")
+    stok_lot_tbl = Base.metadata.tables.get("stok_lotlari")
+    gelen_fatura_tbl = Base.metadata.tables.get("gelen_faturalar")
+
+    # 1) Onaylı Satış Geliri (öncelik: onaylı fatura, yoksa aktif sipariş/proforma)
+    satis_geliri_try = Decimal("0.00")
+    gelir_kaynagi = "Satış Faturası"
+    default_kur_by_pb: dict[str, Decimal] = {"TRY": Decimal("1.0000")}
+
+    onayli_fatura_ids: list[int] = [
+        int(r.id)
+        for r in fatura_rows
+        if (r.durum or "").strip().upper() not in {"TASLAK", "IPTAL", "İPTAL"}
+    ]
+    if fatura_tbl is not None and onayli_fatura_ids:
+        cols = [
+            fatura_tbl.c.id,
+            fatura_tbl.c.para_birimi,
+            fatura_tbl.c.genel_toplam,
+        ]
+        if "ara_toplam" in fatura_tbl.c:
+            cols.append(fatura_tbl.c.ara_toplam)
+        if "kur" in fatura_tbl.c:
+            cols.append(fatura_tbl.c.kur)
+        f_stmt = select(*cols).where(fatura_tbl.c.id.in_(onayli_fatura_ids))
+        if firma_id is not None:
+            f_stmt = f_stmt.where(fatura_tbl.c.firma_id == int(firma_id))
+        for row in session.execute(f_stmt).all():
+            baz = getattr(row, "ara_toplam", None)
+            if baz is None or Decimal(str(baz)) <= Decimal("0"):
+                baz = row.genel_toplam
+            pb = (row.para_birimi or "TRY").strip().upper()
+            tl_val, rate_q = _to_try_amount(baz, pb, getattr(row, "kur", None))
+            satis_geliri_try += tl_val
+            if pb != "TRY" and rate_q > Decimal("0"):
+                default_kur_by_pb[pb] = rate_q
+    elif siparis_tbl is not None and siparis_ids:
+        gelir_kaynagi = "Sipariş / Proforma"
+        cols = [
+            siparis_tbl.c.id,
+            siparis_tbl.c.durum,
+            siparis_tbl.c.para_birimi,
+            siparis_tbl.c.genel_toplam,
+        ]
+        if "kdv_matrahi" in siparis_tbl.c:
+            cols.append(siparis_tbl.c.kdv_matrahi)
+        if "tcmb_kuru" in siparis_tbl.c:
+            cols.append(siparis_tbl.c.tcmb_kuru)
+        s_stmt = select(*cols).where(siparis_tbl.c.id.in_(siparis_ids))
+        if firma_id is not None:
+            s_stmt = s_stmt.where(siparis_tbl.c.firma_id == int(firma_id))
+        for row in session.execute(s_stmt).all():
+            d = (row.durum or "").strip().upper()
+            if d in {"IPTAL", "İPTAL", "REVIZE EDILDI", "REVİZE EDİLDİ"}:
+                continue
+            baz = getattr(row, "kdv_matrahi", None)
+            if baz is None or Decimal(str(baz)) <= Decimal("0"):
+                baz = row.genel_toplam
+            pb = (row.para_birimi or "TRY").strip().upper()
+            tl_val, rate_q = _to_try_amount(baz, pb, getattr(row, "tcmb_kuru", None))
+            satis_geliri_try += tl_val
+            if pb != "TRY" and rate_q > Decimal("0"):
+                default_kur_by_pb[pb] = rate_q
+
+    # 2) İade / Reklamasyon
+    iade_reklamasyon_try = Decimal("0.00")
+    for iade in iade_rows:
+        if (iade.durum or "").strip().upper() in {"IPTAL", "İPTAL", "REDDEDILDI", "REDDEDİLDİ"}:
+            continue
+        pb = (iade.para_birimi or "TRY").strip().upper()
+        kur = getattr(iade, "kur", None) or getattr(iade, "tcmb_kuru", None)
+        if pb != "TRY" and (kur is None or Decimal(str(kur)) in (Decimal("0"), Decimal("1"))):
+            kur = default_kur_by_pb.get(pb, kur)
+        tl_val, _ = _to_try_amount(iade.tutar, pb, kur)
+        iade_reklamasyon_try += tl_val
+    for cn in reklamasyon_rows:
+        if (cn.durum or "").strip().upper() in {"IPTAL", "İPTAL", "REDDEDILDI", "REDDEDİLDİ"}:
+            continue
+        pb = (cn.para_birimi or "TRY").strip().upper()
+        kur = getattr(cn, "kur", None) or getattr(cn, "tcmb_kuru", None)
+        if pb != "TRY" and (kur is None or Decimal(str(kur)) in (Decimal("0"), Decimal("1"))):
+            kur = default_kur_by_pb.get(pb, kur)
+        tl_val, _ = _to_try_amount(cn.tutar, pb, kur)
+        iade_reklamasyon_try += tl_val
+
+    # 3) Ürün / Lot Maliyeti
+    urun_maliyeti_try = Decimal("0.00")
+    if siparis_kalem_tbl is not None and stok_lot_tbl is not None and siparis_ids:
+        kalem_rows = session.execute(
+            select(
+                siparis_kalem_tbl.c.id,
+                siparis_kalem_tbl.c.miktar,
+                siparis_kalem_tbl.c.rezerve_lot_id,
+            ).where(siparis_kalem_tbl.c.siparis_id.in_(siparis_ids))
+        ).all()
+        plaka_by_kalem: dict[int, list[int]] = {}
+        lot_ids: set[int] = set()
+        kalem_ids = [int(k.id) for k in kalem_rows]
+        if siparis_plaka_tbl is not None and kalem_ids:
+            for p_row in session.execute(
+                select(
+                    siparis_plaka_tbl.c.siparis_kalem_id,
+                    siparis_plaka_tbl.c.stok_lot_id,
+                ).where(siparis_plaka_tbl.c.siparis_kalem_id.in_(kalem_ids))
+            ).all():
+                kid = int(p_row.siparis_kalem_id)
+                lid = int(p_row.stok_lot_id)
+                plaka_by_kalem.setdefault(kid, []).append(lid)
+                lot_ids.add(lid)
+        for k in kalem_rows:
+            if k.rezerve_lot_id:
+                lot_ids.add(int(k.rezerve_lot_id))
+        lot_cost_map: dict[int, tuple[Decimal, Decimal]] = {}
+        if lot_ids:
+            lot_stmt = select(
+                stok_lot_tbl.c.id,
+                stok_lot_tbl.c.mevcut_miktar,
+                stok_lot_tbl.c.birim_maliyet,
+            ).where(stok_lot_tbl.c.id.in_(lot_ids))
+            if firma_id is not None and "firma_id" in stok_lot_tbl.c:
+                lot_stmt = lot_stmt.where(stok_lot_tbl.c.firma_id == int(firma_id))
+            for lrow in session.execute(lot_stmt).all():
+                lmiktar = Decimal(str(lrow.mevcut_miktar or 0))
+                lmaliyet = Decimal(str(lrow.birim_maliyet or 0))
+                lot_cost_map[int(lrow.id)] = (lmiktar, lmaliyet)
+        for k in kalem_rows:
+            plakalar = plaka_by_kalem.get(int(k.id))
+            if plakalar:
+                for lid in plakalar:
+                    if lid in lot_cost_map:
+                        lmiktar, lmaliyet = lot_cost_map[lid]
+                        urun_maliyeti_try += (lmiktar * lmaliyet).quantize(
+                            MONEY_QUANT, rounding=ROUND_HALF_UP
+                        )
+            elif k.rezerve_lot_id and int(k.rezerve_lot_id) in lot_cost_map:
+                lmiktar, lmaliyet = lot_cost_map[int(k.rezerve_lot_id)]
+                kmiktar = Decimal(str(k.miktar or 0))
+                baz_miktar = kmiktar if kmiktar > Decimal("0") else lmiktar
+                urun_maliyeti_try += (baz_miktar * lmaliyet).quantize(
+                    MONEY_QUANT, rounding=ROUND_HALF_UP
+                )
+
+    # 4) Bağlı Doğrudan Satış Giderleri (Gelen Fatura + Kasa/Banka)
+    gider_kalemleri: list[dict[str, Any]] = []
+    dogrudan_gider_try = Decimal("0.00")
+    gf_cari_hareket_ids: set[int] = set()
+    gf_ids: set[int] = set()
+
+    if gelen_fatura_tbl is not None and (siparis_ids or sevkiyat_ids):
+        gf_conds = []
+        if "siparis_id" in gelen_fatura_tbl.c and siparis_ids:
+            gf_conds.append(gelen_fatura_tbl.c.siparis_id.in_(siparis_ids))
+        if "sevkiyat_id" in gelen_fatura_tbl.c and sevkiyat_ids:
+            gf_conds.append(gelen_fatura_tbl.c.sevkiyat_id.in_(sevkiyat_ids))
+        if gf_conds:
+            gf_cols = [
+                gelen_fatura_tbl.c.id,
+                gelen_fatura_tbl.c.fatura_no,
+                gelen_fatura_tbl.c.fatura_tarihi,
+                gelen_fatura_tbl.c.gider_tipi,
+                gelen_fatura_tbl.c.para_birimi,
+                gelen_fatura_tbl.c.kur,
+                gelen_fatura_tbl.c.matrah,
+                gelen_fatura_tbl.c.genel_toplam,
+                gelen_fatura_tbl.c.durum,
+                gelen_fatura_tbl.c.cari_hareket_id,
+                gelen_fatura_tbl.c.aciklama,
+            ]
+            if "gider_turu" in gelen_fatura_tbl.c:
+                gf_cols.append(gelen_fatura_tbl.c.gider_turu)
+            gf_stmt = select(*gf_cols).where(
+                or_(*gf_conds),
+                gelen_fatura_tbl.c.durum.notin_(("IPTAL", "İPTAL")),
+            )
+            if firma_id is not None:
+                gf_stmt = gf_stmt.where(gelen_fatura_tbl.c.firma_id == int(firma_id))
+            for gf in session.execute(gf_stmt).all():
+                gf_ids.add(int(gf.id))
+                if gf.cari_hareket_id:
+                    gf_cari_hareket_ids.add(int(gf.cari_hareket_id))
+                gturu = _map_gelen_fatura_gider_turu(getattr(gf, "gider_turu", None), gf.gider_tipi)
+                baz = gf.matrah if (gf.matrah is not None and Decimal(str(gf.matrah)) > Decimal("0")) else gf.genel_toplam
+                tl_val, rate_q = _to_try_amount(baz, gf.para_birimi, gf.kur)
+                dogrudan_gider_try += tl_val
+                gider_kalemleri.append(
+                    {
+                        "kaynak": "Gelen Fatura",
+                        "kaynak_url": _safe_url("gelen_fatura.gelen_fatura_detail", fatura_id=int(gf.id)),
+                        "gider_turu": gturu,
+                        "gider_turu_etiketi": SATIS_GIDER_TURU_ETIKETLERI.get(gturu, gturu),
+                        "tarih": gf.fatura_tarihi,
+                        "belge_no": gf.fatura_no,
+                        "aciklama": gf.aciklama or "-",
+                        "tutar": Decimal(str(baz or 0)).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+                        "para_birimi": (gf.para_birimi or "TRY").strip().upper(),
+                        "kur": rate_q,
+                        "tl_tutar": tl_val,
+                    }
+                )
+
+    if siparis_ids or sevkiyat_ids:
+        kb_conds = []
+        if siparis_ids:
+            kb_conds.append(KasaBankaHareketleri.siparis_id.in_(siparis_ids))
+        if sevkiyat_ids:
+            kb_conds.append(KasaBankaHareketleri.sevkiyat_id.in_(sevkiyat_ids))
+        kb_stmt = (
+            select(KasaBankaHareketleri)
+            .where(
+                or_(*kb_conds),
+                KasaBankaHareketleri.aktif.is_(True),
+                KasaBankaHareketleri.islem_turu == "ODEME",
+                KasaBankaHareketleri.durum.notin_(("IPTAL", "İPTAL")),
+            )
+            .order_by(KasaBankaHareketleri.tarih.asc(), KasaBankaHareketleri.id.asc())
+        )
+        if firma_id is not None:
+            kb_stmt = kb_stmt.where(KasaBankaHareketleri.firma_id == int(firma_id))
+        for kb in session.scalars(kb_stmt).all():
+            if kb.cari_hareket_id and int(kb.cari_hareket_id) in gf_cari_hareket_ids:
+                continue
+            gturu = (kb.gider_turu or "DIGER").strip().upper()
+            if gturu not in SATIS_GIDER_TURU_ETIKETLERI:
+                gturu = "DIGER"
+            tl_val, rate_q = _to_try_amount(kb.tutar, kb.para_birimi, kb.kur_degeri)
+            dogrudan_gider_try += tl_val
+            gider_kalemleri.append(
+                {
+                    "kaynak": "Kasa / Banka",
+                    "kaynak_url": None,
+                    "gider_turu": gturu,
+                    "gider_turu_etiketi": SATIS_GIDER_TURU_ETIKETLERI.get(gturu, gturu),
+                    "tarih": kb.tarih,
+                    "belge_no": kb.belge_no or f"KB-{kb.id}",
+                    "aciklama": kb.aciklama or "-",
+                    "tutar": Decimal(str(kb.tutar or 0)).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+                    "para_birimi": (kb.para_birimi or "TRY").strip().upper(),
+                    "kur": rate_q,
+                    "tl_tutar": tl_val,
+                }
+            )
+
+    gider_kalemleri.sort(key=lambda x: (x["tarih"] or 0, x["belge_no"]))
+
+    satis_geliri_try = satis_geliri_try.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    iade_reklamasyon_try = iade_reklamasyon_try.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    urun_maliyeti_try = urun_maliyeti_try.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    dogrudan_gider_try = dogrudan_gider_try.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    toplam_maliyet_try = (iade_reklamasyon_try + urun_maliyeti_try + dogrudan_gider_try).quantize(
+        MONEY_QUANT, rounding=ROUND_HALF_UP
+    )
+    net_kar_try = (satis_geliri_try - toplam_maliyet_try).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    if satis_geliri_try > Decimal("0.00"):
+        kar_marji_yuzde = (net_kar_try / satis_geliri_try * Decimal("100")).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+    else:
+        kar_marji_yuzde = Decimal("0.00")
+
+    return {
+        "para_birimi": "TRY",
+        "gelir_kaynagi": gelir_kaynagi,
+        "satis_geliri_try": satis_geliri_try,
+        "iade_reklamasyon_try": iade_reklamasyon_try,
+        "urun_maliyeti_try": urun_maliyeti_try,
+        "dogrudan_gider_try": dogrudan_gider_try,
+        "toplam_maliyet_try": toplam_maliyet_try,
+        "net_kar_try": net_kar_try,
+        "kar_marji_yuzde": kar_marji_yuzde,
+        "gider_kalemleri": gider_kalemleri,
+        "gider_sayisi": len(gider_kalemleri),
+    }
 
 
 def _safe_url(endpoint: str, **values: Any) -> str | None:
@@ -544,6 +860,16 @@ def build_document_flow(
         + len(iadeler_out)
         + len(reklamasyonlar_out)
     )
+    pnl = build_sales_file_pnl(
+        session,
+        firma_id=firma_id,
+        siparis_ids=siparis_ids,
+        sevkiyat_ids=sevkiyat_ids,
+        siparis_rows=siparis_rows,
+        fatura_rows=fatura_rows,
+        iade_rows=iade_rows,
+        reklamasyon_rows=reklamasyon_rows,
+    )
     return {
         "root_tip": "FATURA" if fatura_id else "SIPARIS",
         "siparisler": siparisler_out,
@@ -555,5 +881,90 @@ def build_document_flow(
         "ekler": ekler_out,
         "toplam_belge_sayisi": toplam_belge,
         "toplam_ek_sayisi": len(ekler_out),
-        "has_any": bool(toplam_belge > 0 or ekler_out),
+        "has_any": bool(toplam_belge > 0 or ekler_out or pnl["gider_sayisi"] > 0),
+        "pnl": pnl,
     }
+
+
+def list_active_sales_orders(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Aktif (iptal/revize edilmemiş) satış siparişlerini seçim kutuları için döndürür."""
+    siparis_tbl = Base.metadata.tables.get("siparisler")
+    if siparis_tbl is None:
+        return []
+    cariler_tbl = Base.metadata.tables.get("cariler")
+
+    cols = [
+        siparis_tbl.c.id,
+        siparis_tbl.c.siparis_no,
+        siparis_tbl.c.durum,
+        siparis_tbl.c.para_birimi,
+    ]
+    if cariler_tbl is not None:
+        cols.append(cariler_tbl.c.unvan.label("cari_unvan"))
+        stmt = select(*cols).outerjoin(cariler_tbl, cariler_tbl.c.id == siparis_tbl.c.cari_id)
+    else:
+        stmt = select(*cols)
+
+    stmt = stmt.where(~siparis_tbl.c.durum.in_(("İPTAL", "IPTAL", "REVİZE EDİLDİ", "REVIZE EDILDI")))
+    if firma_id is not None and "firma_id" in siparis_tbl.c:
+        stmt = stmt.where(siparis_tbl.c.firma_id == int(firma_id))
+    stmt = stmt.order_by(siparis_tbl.c.id.desc())
+
+    out: list[dict[str, Any]] = []
+    for row in session.execute(stmt).all():
+        out.append(
+            {
+                "id": int(row.id),
+                "siparis_no": row.siparis_no,
+                "durum": row.durum,
+                "para_birimi": row.para_birimi,
+                "cari_unvan": getattr(row, "cari_unvan", None) or "",
+            }
+        )
+    return out
+
+
+def list_active_shipments(
+    session: Session,
+    *,
+    firma_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Aktif (iptal edilmemiş) sevkiyatları seçim kutuları için döndürür."""
+    sevkiyat_tbl = Base.metadata.tables.get("sevkiyatlar")
+    if sevkiyat_tbl is None:
+        return []
+    cariler_tbl = Base.metadata.tables.get("cariler")
+
+    cols = [
+        sevkiyat_tbl.c.id,
+        sevkiyat_tbl.c.sevkiyat_no,
+        sevkiyat_tbl.c.siparis_id,
+        sevkiyat_tbl.c.durum,
+    ]
+    if cariler_tbl is not None:
+        cols.append(cariler_tbl.c.unvan.label("cari_unvan"))
+        stmt = select(*cols).outerjoin(cariler_tbl, cariler_tbl.c.id == sevkiyat_tbl.c.cari_id)
+    else:
+        stmt = select(*cols)
+
+    stmt = stmt.where(~sevkiyat_tbl.c.durum.in_(("İPTAL", "IPTAL")))
+    if firma_id is not None and "firma_id" in sevkiyat_tbl.c:
+        stmt = stmt.where(sevkiyat_tbl.c.firma_id == int(firma_id))
+    stmt = stmt.order_by(sevkiyat_tbl.c.id.desc())
+
+    out: list[dict[str, Any]] = []
+    for row in session.execute(stmt).all():
+        out.append(
+            {
+                "id": int(row.id),
+                "sevkiyat_no": row.sevkiyat_no,
+                "siparis_id": int(row.siparis_id) if row.siparis_id is not None else None,
+                "durum": row.durum,
+                "cari_unvan": getattr(row, "cari_unvan", None) or "",
+            }
+        )
+    return out

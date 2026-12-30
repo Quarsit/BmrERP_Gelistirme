@@ -137,6 +137,9 @@ class GelenFaturalar(TimestampMixin, Base):
         index=True,
     )
     cari_hareket_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    siparis_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    sevkiyat_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    gider_turu: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     aciklama: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     olusturan_id: Mapped[int | None] = mapped_column(

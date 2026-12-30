@@ -16,7 +16,7 @@ from core.auth import (
     require_permission,
     verify_record_company,
 )
-from core.database import get_db
+from core.database import get_db, safe_commit
 from core.document_flow import build_document_flow
 from core.i18n_docs import get_active_countries, resolve_doc_lang
 from core.inventory import (
@@ -24,7 +24,16 @@ from core.inventory import (
     get_lots_by_ids,
     list_reservable_lots_for_company,
 )
-from core.models import MONEY_QUANT, PARA_BIRIMLERI, Cariler
+from core.models import (
+    MONEY_QUANT,
+    PARA_BIRIMLERI,
+    RATE_QUANT,
+    SATIS_GIDER_TURLERI,
+    SATIS_GIDER_TURU_KODLARI,
+    Cariler,
+    KasaBanka,
+    KasaBankaHareketleri,
+)
 from core.params import list_active_gtip_kodlari, list_active_limanlar
 from core.reklamasyon import (
     build_mahsup_display_rows,
@@ -39,6 +48,8 @@ from core.utils import (
     format_rate,
     format_tr_date,
     format_tr_number,
+    parse_decimal,
+    tr_upper_opt,
 )
 from modules.siparis.models import (
     BELGE_TIPLERI,
@@ -646,6 +657,15 @@ def siparis_detail(siparis_id: int):
     document_flow = build_document_flow(
         db, firma_id=siparis.firma_id, siparis_id=siparis.id
     )
+    from sqlalchemy import select as sa_select
+
+    kasa_banka_hesaplari = list(
+        db.scalars(
+            sa_select(KasaBanka)
+            .where(KasaBanka.firma_id == siparis.firma_id, KasaBanka.aktif.is_(True))
+            .order_by(KasaBanka.hesap_tipi.asc(), KasaBanka.hesap_adi.asc())
+        ).all()
+    )
     return render_template(
         "siparis/siparis_detail.html",
         siparis=siparis,
@@ -654,7 +674,114 @@ def siparis_detail(siparis_id: int):
         siparis_durumlari=SIPARIS_DURUMLARI,
         reklamasyon_indirim_satirlari=reklamasyon_indirim_satirlari_tr,
         document_flow=document_flow,
+        kasa_banka_hesaplari=kasa_banka_hesaplari,
+        satis_gider_turleri=SATIS_GIDER_TURLERI,
+        today_iso=date.today().isoformat(),
     )
+
+
+@siparis_bp.route("/<int:siparis_id>/satis-gideri-ekle", methods=["POST"])
+@require_permission("siparis", "yazma")
+def siparis_gider_ekle(siparis_id: int):
+    """Sipariş / sevkiyat dosyasına doğrudan satış gideri (Kasa/Banka ödemesi) ekleyip bağlar."""
+    db = get_db()
+    siparis = get_siparis_by_id(db, siparis_id)
+    if siparis is None or not verify_record_company(siparis):
+        abort(404)
+
+    gider_turu = (request.form.get("gider_turu") or "DIGER").strip().upper()
+    if gider_turu not in SATIS_GIDER_TURU_KODLARI:
+        gider_turu = "DIGER"
+
+    raw_kb_id = (request.form.get("kasa_banka_id") or "").strip()
+    if not raw_kb_id.isdigit():
+        flash_error("Lütfen geçerli bir Kasa / Banka hesabı seçin.")
+        return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+    hesap = db.get(KasaBanka, int(raw_kb_id))
+    if hesap is None or hesap.firma_id != siparis.firma_id or not hesap.aktif:
+        flash_error("Seçilen Kasa / Banka hesabı bulunamadı veya aktif değil.")
+        return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+
+    raw_tarih = (request.form.get("tarih") or "").strip()
+    try:
+        islem_tarihi = date.fromisoformat(raw_tarih) if raw_tarih else date.today()
+    except ValueError:
+        flash_error("Geçersiz gider tarihi.")
+        return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+
+    try:
+        tutar = parse_decimal(request.form.get("tutar"), default=Decimal("0.00"), allow_negative=False)
+        tutar = tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    except (ValueError, TypeError) as exc:
+        flash_error(f"Tutar geçersiz: {exc}")
+        return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+    if tutar <= Decimal("0.00"):
+        flash_error("Gider tutarı sıfırdan büyük olmalıdır.")
+        return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+
+    para_birimi = (hesap.para_birimi or "TRY").strip().upper()
+    if para_birimi == "TRY":
+        kur_degeri = Decimal("1.0000")
+    else:
+        raw_kur = (request.form.get("kur_degeri") or "").strip()
+        if raw_kur:
+            try:
+                kur_degeri = parse_decimal(
+                    raw_kur, decimals=4, default=Decimal("1.0000"), allow_negative=False
+                ).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+            except (ValueError, TypeError) as exc:
+                flash_error(f"Kur değeri geçersiz: {exc}")
+                return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+        else:
+            try:
+                kur_degeri, _ = get_tcmb_rate_for_date(db, islem_tarihi, para_birimi)
+            except KurBulunamadiError:
+                kur_degeri = Decimal(str(siparis.tcmb_kuru or "1.0000")).quantize(
+                    RATE_QUANT, rounding=ROUND_HALF_UP
+                )
+        if kur_degeri <= Decimal("0"):
+            flash_error("Kur değeri sıfırdan büyük olmalıdır.")
+            return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+
+    raw_svk = (request.form.get("sevkiyat_id") or "").strip()
+    sevkiyat_id = int(raw_svk) if raw_svk.isdigit() and int(raw_svk) > 0 else None
+    belge_no = tr_upper_opt(request.form.get("belge_no"))
+    aciklama = tr_upper_opt(request.form.get("aciklama")) or f"{siparis.siparis_no} {gider_turu} GİDERİ"
+
+    try:
+        hesap.apply_balance_change(-tutar)
+    except ValueError as exc:
+        db.rollback()
+        flash_error(str(exc))
+        return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+
+    user = get_current_user()
+    hareket = KasaBankaHareketleri(
+        firma_id=siparis.firma_id,
+        kasa_banka_id=hesap.id,
+        siparis_id=siparis.id,
+        sevkiyat_id=sevkiyat_id,
+        gider_turu=gider_turu,
+        tarih=islem_tarihi,
+        islem_turu="ODEME",
+        belge_no=belge_no[:60] if belge_no else None,
+        aciklama=aciklama[:300],
+        tutar=tutar,
+        para_birimi=para_birimi,
+        cari_tutar=tutar,
+        cari_para_birimi=para_birimi,
+        kur_degeri=kur_degeri,
+        durum="AKTİF",
+        aktif=True,
+        olusturan_id=user.id if user else None,
+    )
+    db.add(hareket)
+    ok, err = safe_commit(db)
+    if not ok:
+        flash_error(err or "Satış gideri kaydedilemedi.")
+        return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+    flash_success(f"Satış gideri ({gider_turu} • {format_tr_number(tutar, 2)} {para_birimi}) dosyaya eklendi.")
+    return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id) + "#satis-dosyasi-pnl-paneli")
 
 
 @siparis_bp.route("/<int:siparis_id>/evrak/<int:belge_id>")

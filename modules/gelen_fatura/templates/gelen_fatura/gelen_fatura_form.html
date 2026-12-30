@@ -152,7 +152,44 @@
   </section>
 
   <section class="fiori-card fiori-object-section">
-    <h2 class="fiori-section-heading">3. Açıklama{% if not is_edit %} &amp; Fatura Kopyası (Opsiyonel){% endif %}</h2>
+    <h2 class="fiori-section-heading">3. Satış Dosyası Bağlantısı <span class="muted-cell" style="font-weight:400; font-size:12px;">(Opsiyonel — Navlun, Liman, Gümrük, Komisyon vb.)</span></h2>
+    <div class="fiori-form-grid fiori-form-grid--3">
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_siparis_id">Satış Siparişi</label>
+        <select id="gf_siparis_id" name="siparis_id" class="fiori-select">
+          <option value="">— Sipariş Bağlantısı Yok —</option>
+          {% for s in siparisler %}
+            <option value="{{ s.id }}" {% if form_data.siparis_id|string == s.id|string %}selected{% endif %}>
+              {{ s.siparis_no }}{% if s.cari_unvan %} — {{ s.cari_unvan }}{% endif %} ({{ s.durum }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_sevkiyat_id">Sevkiyat (Opsiyonel)</label>
+        <select id="gf_sevkiyat_id" name="sevkiyat_id" class="fiori-select">
+          <option value="">— Sevkiyat Bağlantısı Yok —</option>
+          {% for sv in sevkiyatlar %}
+            <option value="{{ sv.id }}" {% if form_data.sevkiyat_id|string == sv.id|string %}selected{% endif %}>
+              {{ sv.sevkiyat_no }}{% if sv.cari_unvan %} — {{ sv.cari_unvan }}{% endif %}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="fiori-field">
+        <label class="fiori-label" for="gf_gider_turu">Satış Gider Türü</label>
+        <select id="gf_gider_turu" name="gider_turu" class="fiori-select">
+          <option value="">— Otomatik / Seçilmedi —</option>
+          {% for kod, etiket in satis_gider_turleri %}
+            <option value="{{ kod }}" {% if (form_data.gider_turu or '')|upper == kod %}selected{% endif %}>{{ etiket }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section class="fiori-card fiori-object-section">
+    <h2 class="fiori-section-heading">4. Açıklama{% if not is_edit %} &amp; Fatura Kopyası (Opsiyonel){% endif %}</h2>
     <div class="fiori-form-grid fiori-form-grid--3">
       <div class="fiori-field" style="grid-column: span {{ 3 if is_edit else 2 }};">
         <label class="fiori-label" for="gf_aciklama">Açıklama / Gider Notu</label>

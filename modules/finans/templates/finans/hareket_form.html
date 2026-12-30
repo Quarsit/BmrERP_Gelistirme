@@ -103,6 +103,45 @@
         <input id="aciklama" name="aciklama" type="text" class="fiori-input" value="{{ form_data.aciklama or '' }}" placeholder="SWIFT referansı, banka dekont notu vb.">
       </div>
     </div>
+
+    <div id="satisDosyasiBaglanti" style="margin-top:0.85rem; padding-top:0.75rem; border-top:1px solid var(--fiori-border);{% if form_data.islem_turu != 'ODEME' %} display:none;{% endif %}">
+      <div class="fiori-label" style="margin-bottom:0.45rem; font-weight:600; color:var(--fiori-text-muted);">
+        Satış Dosyası Bağlantısı <span style="font-weight:400;">(Opsiyonel — Navlun, Liman, Gümrük, Komisyon vb. çıkışlar için)</span>
+      </div>
+      <div class="fiori-form-grid fiori-form-grid--3">
+        <div class="fiori-field">
+          <label class="fiori-label" for="kb_siparis_id">Satış Siparişi</label>
+          <select id="kb_siparis_id" name="siparis_id" class="fiori-select">
+            <option value="">— Sipariş Bağlantısı Yok —</option>
+            {% for s in siparisler %}
+              <option value="{{ s.id }}" {% if form_data.siparis_id|string == s.id|string %}selected{% endif %}>
+                {{ s.siparis_no }}{% if s.cari_unvan %} — {{ s.cari_unvan }}{% endif %} ({{ s.durum }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="kb_sevkiyat_id">Sevkiyat (Opsiyonel)</label>
+          <select id="kb_sevkiyat_id" name="sevkiyat_id" class="fiori-select">
+            <option value="">— Sevkiyat Bağlantısı Yok —</option>
+            {% for sv in sevkiyatlar %}
+              <option value="{{ sv.id }}" {% if form_data.sevkiyat_id|string == sv.id|string %}selected{% endif %}>
+                {{ sv.sevkiyat_no }}{% if sv.cari_unvan %} — {{ sv.cari_unvan }}{% endif %}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="fiori-field">
+          <label class="fiori-label" for="kb_gider_turu">Satış Gider Türü</label>
+          <select id="kb_gider_turu" name="gider_turu" class="fiori-select">
+            <option value="">— Seçilmedi —</option>
+            {% for kod, etiket in satis_gider_turleri %}
+              <option value="{{ kod }}" {% if (form_data.gider_turu or '')|upper == kod %}selected{% endif %}>{{ etiket }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
   </section>
 
   <div class="fiori-object-footer">
@@ -110,4 +149,19 @@
     <button type="submit" class="fiori-btn fiori-btn--emphasized">Kaydet ve İşle</button>
   </div>
 </form>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    const sel = document.getElementById("islem_turu");
+    const box = document.getElementById("satisDosyasiBaglanti");
+    if (!sel || !box) return;
+    function syncVisibility() {
+      box.style.display = sel.value === "ODEME" ? "" : "none";
+    }
+    sel.addEventListener("change", syncVisibility);
+    syncVisibility();
+  })();
+</script>
 {% endblock %}

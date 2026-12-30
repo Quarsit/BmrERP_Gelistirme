@@ -1285,6 +1285,19 @@ class KasaBanka(TimestampMixin, Base):
         return f"<KasaBanka {self.hesap_kodu} - {self.hesap_adi} ({self.para_birimi})>"
 
 
+SATIS_GIDER_TURLERI: tuple[tuple[str, str], ...] = (
+    ("NAVLUN", "Navlun / Taşıma"),
+    ("LIMAN", "Liman / THC / Ardiye"),
+    ("GUMRUK", "Gümrük Masrafı"),
+    ("KOMISYON", "Komisyon / Acente"),
+    ("SIGORTA", "Nakliyat Sigortası"),
+    ("BANKA_SWIFT", "Banka / Swift Masrafı"),
+    ("DIGER", "Diğer Satış Gideri"),
+)
+SATIS_GIDER_TURU_KODLARI: tuple[str, ...] = tuple(k for k, _ in SATIS_GIDER_TURLERI)
+SATIS_GIDER_TURU_ETIKETLERI: dict[str, str] = dict(SATIS_GIDER_TURLERI)
+
+
 class KasaBankaHareketleri(TimestampMixin, Base):
     """Kasa ve Banka tahsilat/ödeme hareket defteri (çoklu döviz + cari/fatura bağlantılı)."""
 
@@ -1312,6 +1325,9 @@ class KasaBankaHareketleri(TimestampMixin, Base):
         index=True,
     )
     fatura_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    siparis_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    sevkiyat_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    gider_turu: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     tarih: Mapped[date] = mapped_column(Date, nullable=False, default=date.today, index=True)
     islem_turu: Mapped[str] = mapped_column(String(20), nullable=False, index=True)  # TAHSILAT | ODEME
     belge_no: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)

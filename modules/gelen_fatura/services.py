@@ -446,6 +446,16 @@ def _validate_and_parse_form(
     else:
         kur_farkina_tabi = True
 
+    def _opt_int(key: str) -> int | None:
+        raw = str(form.get(key) or "").strip()
+        if not raw:
+            return None
+        try:
+            val = int(raw)
+            return val if val > 0 else None
+        except ValueError:
+            return None
+
     return {
         "firma_id": firma_id,
         "cari": cari,
@@ -467,6 +477,9 @@ def _validate_and_parse_form(
         "tevkifat_tutari": totals["tevkifat_tutari"],
         "genel_toplam": totals["genel_toplam"],
         "kur_farkina_tabi": kur_farkina_tabi,
+        "siparis_id": _opt_int("siparis_id"),
+        "sevkiyat_id": _opt_int("sevkiyat_id"),
+        "gider_turu": code_upper_opt(form.get("gider_turu")),
         "aciklama": tr_upper_opt(form.get("aciklama")),
     }, []
 
