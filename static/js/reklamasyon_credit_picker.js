@@ -100,7 +100,19 @@
       fetch(apiUrl + "?" + params.toString(), {
         headers: { "X-Requested-With": "XMLHttpRequest" }
       })
-        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          if (!r.ok) {
+            return r.text().then(function (txt) {
+              var msg = "Reklamasyon kredileri yüklenemedi (HTTP " + r.status + ").";
+              try {
+                var parsed = JSON.parse(txt);
+                if (parsed && parsed.error) msg = parsed.error;
+              } catch (_) {}
+              throw new Error(msg);
+            });
+          }
+          return r.json();
+        })
         .then(function (data) {
           var credits = (data && data.credits) ? data.credits : [];
           if (!credits.length) {
@@ -131,8 +143,14 @@
           listEl.querySelectorAll(".rek-credit-row").forEach(bindRowEvents);
           updateTotalBadge();
         })
-        .catch(function () {
-          // Sessiz hata korumasi
+        .catch(function (err) {
+          section.style.display = "";
+          var message = (err && err.message) ? err.message : "Reklamasyon kredileri yüklenirken hata oluştu.";
+          listEl.innerHTML =
+            '<div class="fiori-messagestrip fiori-messagestrip--negative" role="alert" style="margin:0;">' +
+              escapeHtml(message) +
+            '</div>';
+          updateTotalBadge();
         });
     }
 

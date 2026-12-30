@@ -61,9 +61,14 @@ def _to_try(amount: Any, para_birimi: str | None, kur: Any) -> Decimal:
     pb = (para_birimi or "TRY").strip().upper()
     if pb == "TRY":
         return amt
-    rate = Decimal(str(kur)) if kur is not None else Decimal("1.0000")
+    if kur is None or str(kur).strip() == "":
+        raise ValueError(f"Dövizli fatura ({pb}) için geçerli bir kur tanımlı olmalıdır.")
+    try:
+        rate = Decimal(str(kur))
+    except Exception as exc:
+        raise ValueError(f"Dövizli fatura ({pb}) için geçersiz kur değeri: {kur!r}.") from exc
     if rate <= Decimal("0.0000"):
-        rate = Decimal("1.0000")
+        raise ValueError(f"Dövizli fatura ({pb}) için kur sıfırdan büyük olmalıdır; gelen değer: {kur!r}.")
     return (amt * rate).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
@@ -494,6 +499,7 @@ def calculate_monthly_kdv_summary(
     resolved_donem, start_d, end_d = parse_donem(donem, today=today)
 
     hesaplanan_kdv = Decimal("0.00")
+    ihrac_kayitli_kdv = Decimal("0.00")
     satis_matrah = Decimal("0.00")
     ihracat_matrah = Decimal("0.00")
     satis_fatura_sayisi = 0
@@ -525,11 +531,16 @@ def calculate_monthly_kdv_summary(
             satis_fatura_sayisi += 1
             pb = r["para_birimi"]
             kur = r["kur"]
+            ftip = (r["fatura_tipi"] or "").upper()
             m_try = _to_try(r["ara_toplam"], pb, kur)
             k_try = _to_try(r["kdv_tutari"], pb, kur)
             satis_matrah = _q2(satis_matrah + m_try)
-            hesaplanan_kdv = _q2(hesaplanan_kdv + k_try)
-            if (r["fatura_tipi"] or "").upper() == "SATIS_IHRACAT":
+            if ftip == "SATIS_IHRAC_KAYITLI":
+                # 3065/11-1c tecil-terkin kapsamında tahsil edilmeyen KDV ayrı izlenir.
+                ihrac_kayitli_kdv = _q2(ihrac_kayitli_kdv + k_try)
+            else:
+                hesaplanan_kdv = _q2(hesaplanan_kdv + k_try)
+            if ftip == "SATIS_IHRACAT":
                 ihracat_matrah = _q2(ihracat_matrah + m_try)
 
     indirilecek_kdv = Decimal("0.00")
@@ -568,7 +579,8 @@ def calculate_monthly_kdv_summary(
             indirilecek_kdv = _q2(indirilecek_kdv + _to_try(r["kdv_tutari"], pb, kur))
             tevkifat_kdv = _q2(tevkifat_kdv + _to_try(r["tevkifat_tutari"], pb, kur))
 
-    net_fark = _q2(hesaplanan_kdv - indirilecek_kdv)
+    # KDV-2 tevkifatı alıcı tarafından vergi dairesine ödeneceği için net yükümlülüğe eklenir.
+    net_fark = _q2(hesaplanan_kdv + tevkifat_kdv - indirilecek_kdv)
     if net_fark > Decimal("0.00"):
         odenecek_kdv = net_fark
         devreden_iade_kdv = Decimal("0.00")
@@ -617,6 +629,7 @@ def calculate_monthly_kdv_summary(
         "donem_kilidi": donem_kilit_rec,
         "para_birimi": "TRY",
         "hesaplanan_kdv": hesaplanan_kdv,
+        "ihrac_kayitli_kdv": ihrac_kayitli_kdv,
         "indirilecek_kdv": indirilecek_kdv,
         "tevkifat_kdv": tevkifat_kdv,
         "net_fark": net_fark,
@@ -1365,6 +1378,7 @@ def serialize_kdv_summary_json(summary: dict[str, Any]) -> dict[str, Any]:
         "donem_kilit_durumu": summary.get("donem_kilit_durumu", "acik"),
         "para_birimi": summary["para_birimi"],
         "hesaplanan_kdv": str(summary["hesaplanan_kdv"]),
+        "ihrac_kayitli_kdv": str(summary.get("ihrac_kayitli_kdv", Decimal("0.00"))),
         "indirilecek_kdv": str(summary["indirilecek_kdv"]),
         "tevkifat_kdv": str(summary["tevkifat_kdv"]),
         "net_fark": str(summary["net_fark"]),

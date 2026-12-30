@@ -175,6 +175,7 @@ class FaturaKalemleri(Base):
     sira_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     stok_lot_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     stok_kodu: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    gtip_kodu: Mapped[str | None] = mapped_column(String(32), nullable=True)
     aciklama: Mapped[str] = mapped_column(String(240), nullable=False)
     miktar: Mapped[Decimal] = mapped_column(
         Numeric(12, 3),

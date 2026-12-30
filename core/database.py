@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from collections.abc import Iterator
@@ -42,7 +43,7 @@ def _ensure_postgres_client_runtime() -> None:
 
 _ensure_postgres_client_runtime()
 
-from sqlalchemy import case, create_engine, event, select, text
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -68,6 +69,8 @@ SessionLocal = sessionmaker(
     class_=Session,
 )
 
+logger = logging.getLogger(__name__)
+
 _AUTO_FIRMA_TABLENAMES: frozenset[str] = frozenset(
     {
         "cariler",
@@ -89,7 +92,7 @@ def _auto_assign_default_firma_id_on_flush(
     flush_context: object,
     instances: object,
 ) -> None:
-    """Firma bazlı ana/alt kartlar firma_id verilmeden oluşturulduğunda aktif veya varsayılan firmaya bağlar."""
+    """Firma bazlı ana/alt kartlar firma_id verilmeden oluşturulduğunda aktif istek firmasını atar; bağlam yoksa hata fırlatır."""
     _ = (flush_context, instances)
     targets = [
         obj
@@ -106,24 +109,36 @@ def _auto_assign_default_firma_id_on_flush(
         if raw_fid is not None:
             active_fid = int(raw_fid)
 
-    if active_fid is None:
+    if active_fid is None and not has_request_context():
         firmalar_tbl = Base.metadata.tables.get("firmalar")
         if firmalar_tbl is not None:
             conn = session.connection()
-            row_fid = conn.execute(
-                select(firmalar_tbl.c.id)
-                .order_by(
-                    case((firmalar_tbl.c.kod == "FRM-001", 0), else_=1),
-                    firmalar_tbl.c.id.asc(),
+            firma_ids = conn.execute(select(firmalar_tbl.c.id).limit(2)).scalars().all()
+            if len(firma_ids) == 1:
+                active_fid = int(firma_ids[0])
+                missing_tables = sorted(
+                    {
+                        getattr(obj.__class__, "__tablename__", obj.__class__.__name__)
+                        for obj in targets
+                    }
                 )
-                .limit(1)
-            ).scalar()
-            if row_fid is not None:
-                active_fid = int(row_fid)
+                logger.warning(
+                    "firma_id eksik (%s): istek bağlamı dışında tek mevcut firma (id=%s) atandı.",
+                    ", ".join(missing_tables),
+                    active_fid,
+                )
 
-    if active_fid is not None:
-        for obj in targets:
-            obj.firma_id = active_fid
+    if active_fid is None:
+        missing_tables = sorted(
+            {getattr(obj.__class__, "__tablename__", obj.__class__.__name__) for obj in targets}
+        )
+        raise ValueError(
+            "firma_id eksik: Aktif firma bağlamı (g.active_firma_id) olmadan veya çoklu firma "
+            f"ortamında belirsiz şekilde {', '.join(missing_tables)} kaydı oluşturulamaz."
+        )
+
+    for obj in targets:
+        obj.firma_id = active_fid
 
 
 def get_db() -> Session:

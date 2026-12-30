@@ -216,6 +216,8 @@
   </div>
 </section>
 
+{% include 'partials/_document_flow_panel.html' %}
+
 {% if fatura.durum != 'İPTAL' and can_write('finans') %}
   <section class="fiori-card fiori-object-section" style="margin-top:0.85rem;">
     <h2 class="fiori-section-heading" style="color:var(--fiori-neg-text);">Faturayı İptal Et</h2>

@@ -1786,6 +1786,7 @@ class BelgeEkleri(Base):
         nullable=False,
         default="application/octet-stream",
     )
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     aciklama: Mapped[str | None] = mapped_column(Text, nullable=True)
     yukleyen_id: Mapped[int | None] = mapped_column(
         ForeignKey("kullanicilar.id", ondelete="SET NULL"),

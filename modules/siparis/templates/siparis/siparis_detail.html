@@ -348,6 +348,8 @@
   {% endif %}
 </section>
 
+{% include 'partials/_document_flow_panel.html' %}
+
 {% if can_write('siparis') and siparis.durum not in ('İPTAL', 'REVİZE EDİLDİ', 'SEVK EDİLDİ') %}
   <!-- Revizyon Oluştur Modalı -->
   <div

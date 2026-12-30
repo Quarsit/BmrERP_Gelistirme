@@ -398,11 +398,12 @@ def require_permission(module_key: str, action: str = "okuma") -> Callable:
 
 
 def require_admin(fn: Callable) -> Callable:
-    """Yalnızca sistem yöneticisi veya aktif firmada YÖNETİCİ rolüne izin verir."""
+    """Yalnızca aktif sistem yöneticisi (sistem_yoneticisi=True) rolüne izin verir."""
 
     @wraps(fn)
     def wrapper(*args: Any, **kwargs: Any):
-        if not can_manage_system():
+        user = get_current_user()
+        if user is None or not user.aktif or not user.sistem_yoneticisi:
             return (
                 render_template(
                     "403.html",

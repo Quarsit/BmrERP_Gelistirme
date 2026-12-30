@@ -7,7 +7,14 @@ from typing import Any
 
 from flask import Blueprint, redirect, render_template, request, url_for
 
-from core.auth import can_manage_system, can_read, can_write, verify_record_company
+from core.auth import (
+    can_manage_system,
+    can_read,
+    can_write,
+    get_active_firma_id,
+    get_current_user,
+    verify_record_company,
+)
 from core.database import get_db
 from core.i18n_docs import get_active_countries
 from core.models import (
@@ -90,6 +97,15 @@ def _require_tanimlamalar(action: str = "okuma"):
     return decorator
 
 
+def _is_own_firma_record(firma_record: Firmalar) -> bool:
+    """Firma kaydının aktif oturumdaki firmaya ait olduğunu (veya sistem yöneticisi olduğunu) doğrular."""
+    user = get_current_user()
+    if user is not None and user.aktif and user.sistem_yoneticisi:
+        return True
+    active_firma_id = get_active_firma_id()
+    return active_firma_id is not None and firma_record.id == active_firma_id
+
+
 def _get_tab_model(tab: str):
     return {
         "kdv": KdvOranlari,
@@ -119,9 +135,18 @@ def index():
         model_cls = _get_tab_model(active_tab)
         if model_cls is not None:
             candidate = db.get(model_cls, int(edit_id_raw))
-            if candidate is not None and (
-                active_tab != "depolar" or verify_record_company(candidate)
-            ):
+            if candidate is not None:
+                if active_tab == "depolar" and not verify_record_company(candidate):
+                    candidate = None
+                elif active_tab == "firma-kisaltmalari" and not _is_own_firma_record(candidate):
+                    return (
+                        render_template(
+                            "403.html",
+                            required_module="master_data",
+                            required_action="yazma",
+                        ),
+                        403,
+                    )
                 edit_record = candidate
 
     records_map = {
@@ -175,6 +200,15 @@ def save_item(tab: str):
         if (record_id_raw.isdigit() and model_cls is not None)
         else None
     )
+    if tab == "firma-kisaltmalari" and instance is not None and not _is_own_firma_record(instance):
+        return (
+            render_template(
+                "403.html",
+                required_module="master_data",
+                required_action="yazma",
+            ),
+            403,
+        )
 
     saver_map = {
         "kdv": save_kdv_orani,
@@ -206,6 +240,17 @@ def toggle_item(tab: str, record_id: int):
         return redirect(url_for("tanimlamalar.index"))
 
     db = get_db()
+    if tab == "firma-kisaltmalari":
+        firma_rec = db.get(Firmalar, record_id)
+        if firma_rec is not None and not _is_own_firma_record(firma_rec):
+            return (
+                render_template(
+                    "403.html",
+                    required_module="master_data",
+                    required_action="yazma",
+                ),
+                403,
+            )
     ok, msg = toggle_tanim_status(db, tab, record_id)
     if ok:
         flash_success(msg)
@@ -222,6 +267,17 @@ def delete_item(tab: str, record_id: int):
         return redirect(url_for("tanimlamalar.index"))
 
     db = get_db()
+    if tab == "firma-kisaltmalari":
+        firma_rec = db.get(Firmalar, record_id)
+        if firma_rec is not None and not _is_own_firma_record(firma_rec):
+            return (
+                render_template(
+                    "403.html",
+                    required_module="master_data",
+                    required_action="yazma",
+                ),
+                403,
+            )
     ok, msg, is_usage_warning = delete_tanim_item(db, tab, record_id)
     if ok:
         flash_success(msg)

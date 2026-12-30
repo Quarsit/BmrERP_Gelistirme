@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from core.attachments import count_attachments_by_source, list_attachments
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import Base, safe_commit
 from core.gcb import get_company_gcb
 from core.inventory import (
     SHIPPABLE_ORDER_STATUSES,
@@ -562,6 +562,40 @@ def cancel_shipment(
         return False, [
             f"Yalnızca 'HAZIRLANIYOR' durumundaki sevkiyatlar iptal edilebilir (Mevcut: {sevkiyat.durum})."
         ]
+
+    # Sessiz veri kopukluğunu önle: bağlı fatura veya sevk edilmiş stok hareketi varsa iptali engelle.
+    ftr_tbl = Base.metadata.tables.get("faturalar")
+    if ftr_tbl is not None:
+        linked_invoice = session.execute(
+            select(ftr_tbl.c.id, ftr_tbl.c.fatura_no, ftr_tbl.c.durum)
+            .where(
+                ftr_tbl.c.sevkiyat_id == sevkiyat.id,
+                ftr_tbl.c.durum != "İPTAL",
+            )
+            .limit(1)
+        ).first()
+        if linked_invoice is not None:
+            raise ValueError(
+                f"'{sevkiyat.sevkiyat_no}' sevkiyatına bağlı aktif fatura "
+                f"({linked_invoice.fatura_no}, durum: {linked_invoice.durum}) bulunduğundan iptal edilemez."
+            )
+
+    stk_tbl = Base.metadata.tables.get("stok_hareketleri")
+    if stk_tbl is not None:
+        conds = [
+            stk_tbl.c.belge_no == sevkiyat.sevkiyat_no,
+            stk_tbl.c.hareket_tipi == "Sevkiyat Çıkışı",
+        ]
+        if "firma_id" in stk_tbl.c:
+            conds.append(stk_tbl.c.firma_id == sevkiyat.firma_id)
+        shipped_move = session.execute(
+            select(stk_tbl.c.id, stk_tbl.c.belge_no).where(*conds).limit(1)
+        ).first()
+        if shipped_move is not None:
+            raise ValueError(
+                f"'{sevkiyat.sevkiyat_no}' sevkiyatına ait sevk edilmiş stok hareketi "
+                f"(ID: {shipped_move.id}) bulunduğundan iptal edilemez."
+            )
 
     sevkiyat.durum = "İPTAL"
     note = f"İPTAL GEREKÇESİ: {tr_upper(clean_reason)}"

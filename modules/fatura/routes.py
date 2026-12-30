@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, send_file, url_for
 from sqlalchemy import select
 
 from core.accounting import get_invoice_paid_amount, list_active_bank_accounts
+from core.attachments import get_attachment, resolve_attachment_abs_path
 from core.auth import (
     get_active_firma_id,
     get_current_user,
@@ -16,6 +17,7 @@ from core.auth import (
     verify_record_company,
 )
 from core.database import get_db
+from core.document_flow import build_document_flow
 from core.gcb import get_company_gcb
 from core.i18n_docs import get_active_countries, resolve_doc_lang
 from core.idempotency import idempotent_post
@@ -612,11 +614,40 @@ def fatura_detail(fatura_id: int):
             MONEY_QUANT, rounding=ROUND_HALF_UP
         ),
     )
+    document_flow = build_document_flow(
+        db, firma_id=fatura.firma_id, fatura_id=fatura.id
+    )
     return render_template(
         "fatura/fatura_detail.html",
         odenen_tutar=odenen_tutar,
         kalan_tutar=kalan_tutar,
+        document_flow=document_flow,
         **detail,
+    )
+
+
+@fatura_bp.route("/<int:fatura_id>/evrak/<int:belge_id>")
+@require_permission("finans", "okuma")
+def fatura_evrak_indir(fatura_id: int, belge_id: int):
+    """Satış faturası ekini tarayıcıda önizler veya ?download=1 ile indirir."""
+    db = get_db()
+    fatura = db.get(Faturalar, fatura_id)
+    if fatura is None or not verify_record_company(fatura):
+        abort(404)
+    belge = get_attachment(
+        db, belge_id, firma_id=fatura.firma_id, kaynak_tip="FATURA", kaynak_id=fatura.id
+    )
+    if belge is None:
+        abort(404)
+    abs_path = resolve_attachment_abs_path(belge)
+    if abs_path is None or not abs_path.is_file():
+        abort(404)
+    as_download = request.args.get("download", "").strip() == "1"
+    return send_file(
+        abs_path,
+        mimetype=belge.mime_tipi,
+        as_attachment=as_download,
+        download_name=belge.dosya_adi,
     )
 
 

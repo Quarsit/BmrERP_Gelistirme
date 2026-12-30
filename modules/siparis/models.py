@@ -410,6 +410,7 @@ class SiparisKalemleri(TimestampMixin, Base):
         nullable=True,
         index=True,
     )
+    gtip_kodu: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     boy_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     yukseklik_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)

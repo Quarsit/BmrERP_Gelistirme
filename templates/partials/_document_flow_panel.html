@@ -1,0 +1,140 @@
+{% if document_flow is defined and document_flow %}
+<section class="fiori-card fiori-object-section" id="belge-akisi-paneli" style="margin-top:0.85rem;">
+  <div class="fiori-toolbar" style="padding-left:0; padding-right:0; border-bottom:1px solid var(--fiori-border); margin-bottom:0.65rem;">
+    <h2 class="fiori-toolbar-title" style="margin:0;">
+      Belge Akışı / Tüm Evraklar
+      <span class="fiori-count-badge">{{ document_flow.toplam_belge_sayisi }} Belge</span>
+      <span class="fiori-count-badge" style="margin-left:0.25rem;">{{ document_flow.toplam_ek_sayisi }} Ek</span>
+    </h2>
+    <span class="muted-cell" style="font-size:0.78rem;">Salt Okunur Zincir Görünümü</span>
+  </div>
+
+  {% set df_groups = [
+    ("Sipariş / Proforma", document_flow.siparisler),
+    ("Bağlı Sevkiyatlar", document_flow.sevkiyatlar),
+    ("Bağlı Satış Faturaları", document_flow.faturalar),
+    ("Tahsilat / Cari Hareketleri", document_flow.cari_hareketler),
+    ("Satış İadeleri", document_flow.iadeler),
+    ("Reklamasyonlar", document_flow.reklamasyonlar),
+  ] %}
+
+  <div class="fiori-table-wrap">
+    <table class="fiori-table fiori-table--compact">
+      <thead>
+        <tr>
+          <th style="width:15%;">Aşama / Tip</th>
+          <th style="width:11%;">Tarih</th>
+          <th style="width:18%;">Belge No</th>
+          <th style="width:15%;">Durum</th>
+          <th class="num" style="width:16%;">Tutar</th>
+          <th>Özet</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% set ns = namespace(row_count=0) %}
+        {% for group_label, items in df_groups %}
+          {% for item in items %}
+            {% set ns.row_count = ns.row_count + 1 %}
+            <tr{% if item.is_current %} style="background:var(--fiori-surface-subtle);"{% endif %}>
+              <td>
+                <span class="fiori-status fiori-status--neutral">{{ item.tip }}</span>
+              </td>
+              <td>{{ item.tarih|tr_date if item.tarih else '-' }}</td>
+              <td class="code-cell">
+                {% if item.detail_url and not item.is_current %}
+                  <a href="{{ item.detail_url }}" style="font-weight:600; text-decoration:underline;">{{ item.belge_no }}</a>
+                {% elif item.detail_url and item.is_current %}
+                  <strong>{{ item.belge_no }}</strong>
+                  <span class="muted-cell" style="font-size:0.74rem;">(Mevcut)</span>
+                {% else %}
+                  {{ item.belge_no }}
+                {% endif %}
+              </td>
+              <td>
+                <span class="fiori-status {{ item.durum_class }}">{{ item.durum }}</span>
+              </td>
+              <td class="num">
+                {% if item.tutar is not none and item.para_birimi %}
+                  {{ item.tutar|tr_money(item.para_birimi) }}
+                {% else %}
+                  <span class="muted-cell">-</span>
+                {% endif %}
+              </td>
+              <td class="muted-cell">{{ item.ozet or '-' }}</td>
+            </tr>
+          {% endfor %}
+        {% endfor %}
+        {% if ns.row_count == 0 %}
+          <tr>
+            <td colspan="6" class="fiori-empty" style="padding:0.9rem;">
+              Bu belgeye bağlı zincir kaydı bulunamadı.
+            </td>
+          </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+
+  <div style="margin-top:0.85rem;">
+    <h3 class="fiori-section-heading" style="margin-bottom:0.4rem;">
+      Dijital Arşiv / Tüm Evrak Ekleri
+      <span class="fiori-count-badge">{{ document_flow.toplam_ek_sayisi }}</span>
+    </h3>
+    {% if document_flow.ekler %}
+      <div class="fiori-table-wrap">
+        <table class="fiori-table fiori-table--compact">
+          <thead>
+            <tr>
+              <th>Kaynak</th>
+              <th>Belge Türü</th>
+              <th>Dosya Adı</th>
+              <th class="num">Boyut</th>
+              <th>SHA-256 Durumu</th>
+              <th class="num">İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for ek in document_flow.ekler %}
+              <tr>
+                <td>
+                  {% if ek.kaynak_url %}
+                    <a href="{{ ek.kaynak_url }}">{{ ek.kaynak_etiket }}</a>
+                  {% else %}
+                    {{ ek.kaynak_etiket }}
+                  {% endif %}
+                </td>
+                <td>{{ ek.belge_turu_etiketi }}</td>
+                <td class="primary-cell">{{ ek.dosya_adi }}</td>
+                <td class="num">{{ ek.boyut_metni }}</td>
+                <td>
+                  <span class="fiori-status {{ ek.sha256_class }}" title="{{ ek.sha256 or '' }}">
+                    {{ ek.sha256_etiket }}
+                  </span>
+                  {% if ek.sha256_kisa %}
+                    <span class="code-cell muted-cell" style="font-size:0.74rem; margin-left:0.25rem;">{{ ek.sha256_kisa }}…</span>
+                  {% endif %}
+                </td>
+                <td class="num" style="white-space:nowrap;">
+                  {% if ek.preview_url %}
+                    <a href="{{ ek.preview_url }}" target="_blank" class="fiori-btn fiori-btn--sm">Önizle</a>
+                  {% endif %}
+                  {% if ek.download_url %}
+                    <a href="{{ ek.download_url }}" class="fiori-btn fiori-btn--sm">İndir</a>
+                  {% endif %}
+                  {% if not ek.preview_url and not ek.download_url %}
+                    <span class="muted-cell">-</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="fiori-empty" style="padding:0.75rem;">
+        Bu belge akışına bağlı yüklenmiş evrak eki bulunmuyor.
+      </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}

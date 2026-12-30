@@ -27,6 +27,8 @@ from core.models import (
     PARA_BIRIMLERI,
     RATE_QUANT,
     Cariler,
+    KasaBanka,
+    KasaBankaHareketleri,
     KdvOranlari,
     TevkifatOranlari,
 )
@@ -712,26 +714,111 @@ def approve_gelen_fatura(
 def mark_gelen_fatura_paid(
     session: Session,
     fatura: GelenFaturalar,
+    *,
+    kasa_banka_id: int | None = None,
+    odeme_tarihi: date | None = None,
+    user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
-    """Onaylı gelen faturayı ÖDENDİ durumuna geçirir (denetim iziyle)."""
+    """Onaylı gelen faturayı atomik kasa/banka çıkışı ve cari BORÇ hareketiyle ÖDENDİ durumuna geçirir."""
     if fatura.durum != "ONAYLANDI":
         return False, [
             f"Yalnızca 'ONAYLANDI' durumundaki faturalar ödendi olarak işaretlenebilir (Mevcut: {fatura.durum_etiketi})."
         ]
-    fatura.durum = "ODENDI"
-    log_audit(
-        session,
-        modul="FATURA",
-        islem_turu="ODEME",
-        belge_kodu=fatura.fatura_no,
-        gerekce="Gelen fatura ÖDENDİ durumuna alındı",
-        onceki={"durum": "ONAYLANDI"},
-        sonraki={"durum": "ODENDI", "genel_toplam": fatura.genel_toplam},
-        firma_id=fatura.firma_id,
+    genel_toplam = Decimal(fatura.genel_toplam or Decimal("0.00")).quantize(
+        MONEY_QUANT, rounding=ROUND_HALF_UP
     )
+    if genel_toplam <= Decimal("0.00"):
+        return False, ["Genel toplamı sıfır olan bir gelen fatura ödenemez."]
+
+    if kasa_banka_id is None:
+        return False, ["Ödeme için geçerli bir kasa/banka hesabı seçilmelidir."]
+
+    hesap = session.get(KasaBanka, kasa_banka_id)
+    if hesap is None or not hesap.aktif:
+        return False, ["Seçilen kasa/banka hesabı bulunamadı veya pasif durumda."]
+    if hesap.firma_id is not None and fatura.firma_id is not None and hesap.firma_id != fatura.firma_id:
+        return False, ["Seçilen kasa/banka hesabı bu firmaya ait değil."]
+    if (hesap.para_birimi or "").upper() != (fatura.para_birimi or "").upper():
+        return False, [
+            f"Ödeme hesabı para birimi ({hesap.para_birimi}) ile fatura para birimi "
+            f"({fatura.para_birimi}) aynı olmalıdır."
+        ]
+
+    pay_date = odeme_tarihi or date.today()
+    kur_degeri = Decimal(fatura.kur or Decimal("1.0000")).quantize(
+        RATE_QUANT, rounding=ROUND_HALF_UP
+    )
+
+    try:
+        hesap.check_and_withdraw(genel_toplam)
+
+        cari_hareket = create_cari_hareket(
+            session,
+            firma_id=fatura.firma_id,
+            cari_id=fatura.cari_id,
+            tarih=pay_date,
+            hareket_tipi="ODEME",
+            islem_alt_tipi="ODEME",
+            yon="BORC",
+            belge_no=fatura.fatura_no,
+            aciklama=f"{fatura.fatura_no} - Gelen Fatura Ödemesi ({hesap.hesap_adi})"[:300],
+            para_birimi=fatura.para_birimi,
+            borc=genel_toplam,
+            alacak=Decimal("0.00"),
+            kur_degeri=kur_degeri,
+            kaynak_modul="gelen_fatura",
+            kaynak_id=fatura.id,
+            olusturan_id=user_id,
+        )
+
+        kasa_hareket = KasaBankaHareketleri(
+            firma_id=fatura.firma_id,
+            kasa_banka_id=hesap.id,
+            cari_id=fatura.cari_id,
+            cari_hareket_id=cari_hareket.id,
+            fatura_id=None,
+            tarih=pay_date,
+            islem_turu="ODEME",
+            belge_no=fatura.fatura_no,
+            aciklama=f"{fatura.fatura_no} - Gelen Fatura Ödemesi"[:300],
+            tutar=genel_toplam,
+            para_birimi=hesap.para_birimi,
+            cari_tutar=genel_toplam,
+            cari_para_birimi=fatura.para_birimi,
+            kur_degeri=kur_degeri,
+            durum="AKTİF",
+            aktif=True,
+            olusturan_id=user_id,
+        )
+        session.add(kasa_hareket)
+        session.flush()
+
+        fatura.durum = "ODENDI"
+        log_audit(
+            session,
+            modul="FATURA",
+            islem_turu="ODEME",
+            belge_kodu=fatura.fatura_no,
+            gerekce=f"Gelen fatura {hesap.hesap_adi} hesabından ödenerek ÖDENDİ durumuna alındı",
+            onceki={"durum": "ONAYLANDI"},
+            sonraki={
+                "durum": "ODENDI",
+                "genel_toplam": genel_toplam,
+                "kasa_banka_id": hesap.id,
+                "kasa_hareket_id": kasa_hareket.id,
+                "cari_hareket_id": cari_hareket.id,
+                "odeme_tarihi": pay_date.isoformat(),
+            },
+            firma_id=fatura.firma_id,
+        )
+        session.flush()
+    except (ValueError, TypeError) as exc:
+        session.rollback()
+        return False, [str(exc)]
+
     ok, err = safe_commit(session)
     if not ok:
-        return False, [err or "Fatura durumu güncellenemedi."]
+        return False, [err or "Fatura ödemesi kaydedilemedi."]
     return True, []
 
 

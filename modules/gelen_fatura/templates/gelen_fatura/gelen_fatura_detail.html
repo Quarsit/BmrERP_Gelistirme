@@ -42,7 +42,13 @@
       </form>
     {% endif %}
     {% if fatura.durum == 'ONAYLANDI' and can_write('finans') %}
-      <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_mark_paid', fatura_id=fatura.id) }}" style="display:inline;" onsubmit="return confirm('Bu faturayı ÖDENDİ olarak işaretlemek istiyor musunuz?');">
+      <form method="post" action="{{ url_for('gelen_fatura.gelen_fatura_mark_paid', fatura_id=fatura.id) }}" style="display:inline-flex; align-items:center; gap:0.35rem;" onsubmit="return confirm('Seçili hesaptan ödeme çıkışı yapılıp fatura ÖDENDİ olarak işaretlensin mi?');">
+        <select name="kasa_banka_id" class="fiori-select" style="height:32px; min-width:170px;" required aria-label="Ödeme Hesabı">
+          <option value="">Ödeme Hesabı Seçin...</option>
+          {% for h in odeme_hesaplari %}
+            <option value="{{ h.id }}">{{ h.hesap_adi }} ({{ h.guncel_bakiye|tr_money(h.para_birimi) }})</option>
+          {% endfor %}
+        </select>
         <button type="submit" class="fiori-btn">Ödendi İşaretle</button>
       </form>
     {% endif %}

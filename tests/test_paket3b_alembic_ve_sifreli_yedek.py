@@ -58,7 +58,7 @@ def test_alembic_stamp_head_preserves_existing_sqlite_database(tmp_path: Path):
         ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         firma_kod = conn.execute(text("SELECT kod FROM firmalar LIMIT 1")).scalar_one()
 
-    assert ver == "0001_baseline"
+    assert ver == "0002_gtip_and_sha256"
     assert firma_kod == "FRM-001"
 
     # Yanlışlıkla upgrade head tekrar çağrılsa bile idempotent olmalı ve mevcut veriyi bozmamalı
@@ -102,8 +102,14 @@ def test_alembic_upgrade_and_downgrade_on_fresh_sqlite_database(
     ):
         assert expected_tbl in tables, f"Alembic upgrade head sonrasında '{expected_tbl}' tablosu eksik!"
 
-    # Baseline downgrade -1 çağrısı tabloları silmeden güvenli şekilde sürüm kaydını geri alabilmeli
+    # Downgrade -1 çağrısı 0002_gtip_and_sha256 -> 0001_baseline sürümünü geri alabilmeli
     command.downgrade(cfg, "-1")
+    with eng.connect() as conn:
+        ver_rows = conn.execute(text("SELECT version_num FROM alembic_version")).fetchall()
+    assert ver_rows == [("0001_baseline",)]
+
+    # Baseline downgrade base çağrısı tabloları silmeden güvenli şekilde sürüm kaydını geri alabilmeli
+    command.downgrade(cfg, "base")
     with eng.connect() as conn:
         ver_rows = conn.execute(text("SELECT version_num FROM alembic_version")).fetchall()
     assert ver_rows == []

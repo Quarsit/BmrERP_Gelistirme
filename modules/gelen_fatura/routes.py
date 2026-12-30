@@ -15,6 +15,7 @@ from flask import (
     send_file,
     url_for,
 )
+from sqlalchemy import select
 
 from core.attachments import (
     count_attachments_by_source,
@@ -31,7 +32,7 @@ from core.auth import (
     verify_record_company,
 )
 from core.database import get_db
-from core.models import BELGE_TURLERI, MONEY_QUANT, PARA_BIRIMLERI, CariHareketleri
+from core.models import BELGE_TURLERI, MONEY_QUANT, PARA_BIRIMLERI, CariHareketleri, KasaBanka
 from core.reporting import ReportColumn, build_filter_summary, send_table_export
 from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date, normalize_kur_turu
 from core.utils import (
@@ -330,12 +331,26 @@ def gelen_fatura_detail(fatura_id: int):
         kaynak_tip="GELEN_FATURA",
         kaynak_id=fatura.id,
     )
+    odeme_hesaplari = (
+        db.scalars(
+            select(KasaBanka)
+            .where(
+                KasaBanka.aktif.is_(True),
+                KasaBanka.para_birimi == fatura.para_birimi,
+                (KasaBanka.firma_id == fatura.firma_id) | KasaBanka.firma_id.is_(None),
+            )
+            .order_by(KasaBanka.hesap_adi.asc())
+        ).all()
+        if fatura.durum == "ONAYLANDI"
+        else []
+    )
     return render_template(
         "gelen_fatura/gelen_fatura_detail.html",
         fatura=fatura,
         cari_hareket=cari_hareket,
         evraklar=evraklar,
         belge_turleri=BELGE_TURLERI,
+        odeme_hesaplari=odeme_hesaplari,
     )
 
 
@@ -403,9 +418,28 @@ def gelen_fatura_mark_paid(fatura_id: int):
     if fatura is None or not verify_record_company(fatura):
         abort(404)
 
-    ok, errors = services.mark_gelen_fatura_paid(db, fatura)
+    user = get_current_user()
+    kasa_banka_id = request.form.get("kasa_banka_id", type=int)
+    odeme_tarihi_raw = (request.form.get("odeme_tarihi") or "").strip()
+    odeme_tarihi = None
+    if odeme_tarihi_raw:
+        try:
+            odeme_tarihi = date.fromisoformat(odeme_tarihi_raw)
+        except ValueError:
+            flash_error("Geçersiz ödeme tarihi formatı (YYYY-AA-GG bekleniyor).")
+            return redirect(url_for("gelen_fatura.gelen_fatura_detail", fatura_id=fatura.id))
+
+    ok, errors = services.mark_gelen_fatura_paid(
+        db,
+        fatura,
+        kasa_banka_id=kasa_banka_id,
+        odeme_tarihi=odeme_tarihi,
+        user_id=user.id if user is not None else None,
+    )
     if ok:
-        flash_success(f"'{fatura.fatura_no}' ÖDENDİ olarak işaretlendi.")
+        flash_success(
+            f"'{fatura.fatura_no}' ÖDENDİ olarak işaretlendi; kasa/banka çıkışı ve cari BORÇ hareketi oluşturuldu."
+        )
     else:
         for err in errors:
             flash_error(err)

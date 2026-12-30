@@ -6,9 +6,10 @@ import json
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, send_file, url_for
 
 from core.accounting import list_active_bank_accounts
+from core.attachments import get_attachment, resolve_attachment_abs_path
 from core.auth import (
     get_active_firma_id,
     get_current_user,
@@ -16,6 +17,7 @@ from core.auth import (
     verify_record_company,
 )
 from core.database import get_db
+from core.document_flow import build_document_flow
 from core.i18n_docs import get_active_countries, resolve_doc_lang
 from core.inventory import (
     build_sellable_stock_facets,
@@ -641,6 +643,9 @@ def siparis_detail(siparis_id: int):
     reklamasyon_indirim_satirlari_tr = build_mahsup_display_rows(
         mahsuplar, siparis.para_birimi, lang="tr"
     )
+    document_flow = build_document_flow(
+        db, firma_id=siparis.firma_id, siparis_id=siparis.id
+    )
     return render_template(
         "siparis/siparis_detail.html",
         siparis=siparis,
@@ -648,6 +653,36 @@ def siparis_detail(siparis_id: int):
         revisions=revisions,
         siparis_durumlari=SIPARIS_DURUMLARI,
         reklamasyon_indirim_satirlari=reklamasyon_indirim_satirlari_tr,
+        document_flow=document_flow,
+    )
+
+
+@siparis_bp.route("/<int:siparis_id>/evrak/<int:belge_id>")
+@require_permission("siparis", "okuma")
+def siparis_evrak_indir(siparis_id: int, belge_id: int):
+    """Sipariş veya proforma ekini tarayıcıda önizler veya ?download=1 ile indirir."""
+    db = get_db()
+    siparis = get_siparis_by_id(db, siparis_id)
+    if siparis is None or not verify_record_company(siparis):
+        abort(404)
+    belge = get_attachment(
+        db, belge_id, firma_id=siparis.firma_id, kaynak_tip="SIPARIS", kaynak_id=siparis.id
+    )
+    if belge is None:
+        belge = get_attachment(
+            db, belge_id, firma_id=siparis.firma_id, kaynak_tip="PROFORMA", kaynak_id=siparis.id
+        )
+    if belge is None:
+        abort(404)
+    abs_path = resolve_attachment_abs_path(belge)
+    if abs_path is None or not abs_path.is_file():
+        abort(404)
+    as_download = request.args.get("download", "").strip() == "1"
+    return send_file(
+        abs_path,
+        mimetype=belge.mime_tipi,
+        as_attachment=as_download,
+        download_name=belge.dosya_adi,
     )
 
 

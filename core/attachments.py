@@ -6,6 +6,7 @@ Desteklenen kaynak tipleri: SEVKIYAT, SIPARIS, PROFORMA, FATURA, GELEN_FATURA, C
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from datetime import datetime
@@ -153,6 +154,7 @@ def save_attachment(
         ]
 
     mime_tipi = EXT_TO_MIME[ext]
+    file_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     now = datetime.now()
     rel_dir = Path(f"firma_{firma_id}") / kaynak_norm.lower() / str(kaynak_id)
     stored_filename = f"{now.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:10]}{ext}"
@@ -177,6 +179,7 @@ def save_attachment(
         saklama_yolu=rel_path,
         boyut=len(raw_bytes),
         mime_tipi=mime_tipi,
+        sha256=file_sha256,
         aciklama=(aciklama or "").strip() or None,
         yukleyen_id=yukleyen_id,
         yukleme_tarihi=now,
@@ -201,6 +204,7 @@ def save_attachment(
             "belge_turu": belge.belge_turu,
             "dosya_adi": belge.dosya_adi,
             "boyut": belge.boyut,
+            "sha256": belge.sha256,
         },
         firma_id=firma_id,
     )
@@ -312,14 +316,23 @@ def get_attachment(
 
 
 def read_attachment_bytes(belge: BelgeEkleri) -> bytes | None:
-    """Evrak dosyasının ham baytlarını diskten güvenli okur."""
+    """Evrak dosyasının ham baytlarını diskten güvenli okur ve varsa SHA-256 bütünlüğünü doğrular."""
     abs_path = resolve_attachment_abs_path(belge)
     if abs_path is None or not abs_path.is_file():
         return None
     try:
-        return abs_path.read_bytes()
+        data = abs_path.read_bytes()
     except OSError:
         return None
+    expected = (belge.sha256 or "").strip().lower()
+    if expected:
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != expected:
+            raise ValueError(
+                f"Belge bütünlük doğrulaması başarısız ({belge.dosya_adi}): "
+                f"beklenen SHA-256 {expected}, okunan {actual}."
+            )
+    return data
 
 
 def _check_source_invoice_deletable(

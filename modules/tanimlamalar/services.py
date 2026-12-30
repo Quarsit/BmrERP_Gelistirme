@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from core.audit import log_audit
-from core.auth import get_active_firma_id
+from core.auth import get_active_firma_id, get_current_user
 from core.database import Base, safe_commit
 from core.models import (
     DEPO_TIPLERI,
@@ -136,7 +136,12 @@ def add_recommended_gtip_codes(session: Session) -> tuple[int, list[str]]:
 
 
 def list_firmalar_for_tanim(session: Session) -> list[Firmalar]:
-    return list(session.scalars(select(Firmalar).order_by(Firmalar.kod.asc())).all())
+    stmt = select(Firmalar)
+    user = get_current_user()
+    active_firma = get_active_firma_id()
+    if active_firma is not None and (user is None or not user.sistem_yoneticisi):
+        stmt = stmt.where(Firmalar.id == active_firma)
+    return list(session.scalars(stmt.order_by(Firmalar.kod.asc())).all())
 
 
 def list_depolar_for_tanim(
@@ -229,6 +234,14 @@ def save_firma_kisa_kod(
 ) -> tuple[Firmalar | None, list[str]]:
     if instance is None:
         return None, ["Kısaltma güncellemek için listeden bir firma seçiniz."]
+    active_firma = get_active_firma_id()
+    user = get_current_user()
+    if (
+        active_firma is not None
+        and (user is None or not user.sistem_yoneticisi)
+        and instance.id != active_firma
+    ):
+        return None, ["Bu firma aktif oturuma ait değil; düzenlenemez."]
     raw_kisa = str(form.get("kisa_kod") or "").strip()
     tr_map = str.maketrans("ÇĞİÖŞÜçğıöşü", "CGIOSUCGIOSU")
     cleaned = "".join(ch for ch in raw_kisa.translate(tr_map).upper() if ch.isalnum())[:10]
@@ -718,6 +731,16 @@ def delete_tanim_item(session: Session, tab: str, record_id: int) -> tuple[bool,
         active_firma = get_active_firma_id()
         if active_firma is not None and rec.firma_id is not None and rec.firma_id != active_firma:
             return False, "Bu depo aktif firmaya ait değil.", False
+
+    if tab == "firma-kisaltmalari":
+        active_firma = get_active_firma_id()
+        user = get_current_user()
+        if (
+            active_firma is not None
+            and (user is None or not user.sistem_yoneticisi)
+            and rec.id != active_firma
+        ):
+            return False, "Bu firma aktif oturuma ait değil.", False
 
     usage_count = count_tanim_usage(session, tab, rec)
     if usage_count > 0:

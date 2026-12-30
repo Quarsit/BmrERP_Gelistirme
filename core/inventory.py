@@ -2675,7 +2675,7 @@ def list_profitability_rows(
             if not any(lot_tas_map.get(lid, (None, ""))[0] == tas_filter_id for lid in lot_ids):
                 continue
 
-        # Onaylı/taslak fatura varsa net satış tutarını (KDV hariç ara_toplam) faturadan al; yoksa sevkiyat kalem toplamı
+        # Onaylı fatura varsa net satış tutarını (KDV hariç ara_toplam) faturadan al; yoksa sevkiyat kalem toplamı
         fatura_no = None
         pb = str(sh.get("siparis_pb") or "USD").upper()
         net_satis_orig = sum(
@@ -2694,7 +2694,7 @@ def list_profitability_rows(
                     )
                     .where(
                         ftr_tbl.c.sevkiyat_id == sid,
-                        ftr_tbl.c.durum != "İPTAL",
+                        ftr_tbl.c.durum == "ONAYLANDI",
                     )
                     .order_by(desc(ftr_tbl.c.id))
                     .limit(1)
@@ -3019,7 +3019,7 @@ def list_company_sales_invoices_brief(
     cari_tbl = Base.metadata.tables.get("cariler")
     if ftr_tbl is None:
         return []
-    conds = [ftr_tbl.c.durum != "İPTAL"]
+    conds = [ftr_tbl.c.durum == "ONAYLANDI"]
     if firma_id is not None:
         conds.append(ftr_tbl.c.firma_id == firma_id)
     cols = [

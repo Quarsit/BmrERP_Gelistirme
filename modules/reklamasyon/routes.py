@@ -58,6 +58,10 @@ REKLAMASYON_BELGE_TURLERI = tuple(
 @reklamasyon_bp.before_request
 def _enforce_reklamasyon_access():
     """Sevkiyat rolü ve yetkisiz kullanıcılar reklamasyon tutar ve onay ekranlarını göremez."""
+    if request.endpoint == "reklamasyon.api_cari_kredileri":
+        if not (can_access_reklamasyon() or can_read("siparis")):
+            return jsonify({"error": "Bu işlem için yetkiniz yok.", "credits": []}), 403
+        return None
     if not can_access_reklamasyon():
         return (
             render_template(
@@ -504,7 +508,7 @@ def konsinye_satis_delete(konsinye_id: int, satis_id: int):
 @reklamasyon_bp.route("/api/cari-kredileri")
 def api_cari_kredileri():
     if not (can_access_reklamasyon() or can_read("siparis")):
-        abort(403)
+        return jsonify({"error": "Bu işlem için yetkiniz yok.", "credits": []}), 403
     db = get_db()
     firma_id = get_active_firma_id()
     cari_id = request.args.get("cari_id", type=int)

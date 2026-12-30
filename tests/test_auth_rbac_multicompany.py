@@ -464,3 +464,129 @@ class TestRbacReadWritePermissions:
             assert yetki is not None
             assert yetki.can("stok", "okuma") is True
             assert yetki.can("stok", "yazma") is True
+
+
+class TestP0SecurityFixes:
+    def test_require_admin_blocks_non_system_admin_manager(self, auth_app) -> None:
+        """SEC-RBAC-01: Tek firma YÖNETİCİ rolü (sistem_yoneticisi=False) @require_admin rotalarına erişememeli."""
+        app, TestSession = auth_app
+        with TestSession() as s:
+            f1 = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
+            assert f1 is not None
+            f1_id = f1.id
+            mgr, _ = validate_and_save_kullanici(
+                s,
+                {
+                    "kullanici_adi": "FIRMA_YONETICI",
+                    "ad_soyad": "FİRMA YÖNETİCİSİ",
+                    "sifre": "GucluSifre123!",
+                    "sifre_tekrar": "GucluSifre123!",
+                    "aktif": "on",
+                },
+            )
+            assert mgr is not None
+            assert mgr.sistem_yoneticisi is False
+            save_kullanici_firma_yetki(
+                s,
+                kullanici=mgr,
+                firma_id=f1_id,
+                rol_adi="YÖNETİCİ",
+                form={
+                    f"perm_{m}_{a}": "on"
+                    for m, acts in build_default_permissions("YÖNETİCİ").items()
+                    for a, val in acts.items()
+                    if val
+                },
+            )
+
+        client = app.test_client()
+        client.post(
+            "/auth/login",
+            data={"kullanici_adi": "FIRMA_YONETICI", "sifre": "GucluSifre123!"},
+        )
+        client.post("/auth/firma-sec", data={"firma_id": str(f1_id)})
+
+        assert client.get("/auth/kullanicilar").status_code == 403
+        assert client.get("/admin/yedekleme").status_code == 403
+
+    def test_firma_kisaltmalari_enforces_company_ownership(self, auth_app) -> None:
+        """SEC-IDOR-02/03: Başka firmanın firma-kisaltmalari kaydına düzenleme/kaydetme/silme 403 dönmeli."""
+        app, TestSession = auth_app
+        with TestSession() as s:
+            f1 = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
+            f2, _ = validate_and_save_firma(
+                s,
+                {
+                    "kod": "FRM-002",
+                    "unvan": "B FİRMASI A.Ş.",
+                    "varsayilan_para_birimi": "TRY",
+                    "aktif": "on",
+                },
+            )
+            assert f1 is not None and f2 is not None
+            f1_id, f2_id = f1.id, f2.id
+            f2_old_kisa = f2.kisa_kod
+            mgr, _ = validate_and_save_kullanici(
+                s,
+                {
+                    "kullanici_adi": "FIRMA_A_MGR",
+                    "ad_soyad": "FİRMA A YÖNETİCİSİ",
+                    "sifre": "GucluSifre123!",
+                    "sifre_tekrar": "GucluSifre123!",
+                    "aktif": "on",
+                },
+            )
+            assert mgr is not None
+            save_kullanici_firma_yetki(
+                s,
+                kullanici=mgr,
+                firma_id=f1_id,
+                rol_adi="YÖNETİCİ",
+                form={
+                    f"perm_{m}_{a}": "on"
+                    for m, acts in build_default_permissions("YÖNETİCİ").items()
+                    for a, val in acts.items()
+                    if val
+                },
+            )
+
+        client = app.test_client()
+        client.post(
+            "/auth/login",
+            data={"kullanici_adi": "FIRMA_A_MGR", "sifre": "GucluSifre123!"},
+        )
+        client.post("/auth/firma-sec", data={"firma_id": str(f1_id)})
+
+        # Liste yalnızca kendi firmasını göstermeli
+        list_resp = client.get("/tanimlamalar/?tab=firma-kisaltmalari")
+        assert list_resp.status_code == 200
+        assert "B FİRMASI A.Ş." not in list_resp.text
+
+        # Başka firmayı düzenleme ekranında açma -> 403
+        assert (
+            client.get(f"/tanimlamalar/?tab=firma-kisaltmalari&edit_id={f2_id}").status_code == 403
+        )
+        # Başka firmanın kısaltmasını POST ile güncelleme -> 403
+        assert (
+            client.post(
+                "/tanimlamalar/firma-kisaltmalari/kaydet",
+                data={"record_id": str(f2_id), "kisa_kod": "HACK"},
+            ).status_code
+            == 403
+        )
+        # Başka firmayı silme -> 403
+        assert client.post(f"/tanimlamalar/firma-kisaltmalari/{f2_id}/sil").status_code == 403
+
+        # Kendi firmasının kısaltmasını güncelleme -> başarılı
+        own_resp = client.post(
+            "/tanimlamalar/firma-kisaltmalari/kaydet",
+            data={"record_id": str(f1_id), "kisa_kod": "MRM1"},
+            follow_redirects=False,
+        )
+        assert own_resp.status_code == 302
+
+        with TestSession() as s:
+            f1_db = s.get(Firmalar, f1_id)
+            f2_db = s.get(Firmalar, f2_id)
+            assert f1_db is not None and f1_db.kisa_kod == "MRM1"
+            assert f2_db is not None and f2_db.kisa_kod == f2_old_kisa
