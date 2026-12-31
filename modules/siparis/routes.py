@@ -1104,6 +1104,7 @@ def karlilik_raporu():
     """Tüm aktif/onaylı satış siparişlerinin gider ve net kârlılık raporu."""
     db = get_db()
     firma_id = get_active_firma_id()
+    q = request.args.get("q", "").strip()
     baslangic = request.args.get("baslangic", "").strip()
     bitis = request.args.get("bitis", "").strip()
     cari_id_raw = request.args.get("cari_id", "").strip()
@@ -1115,6 +1116,7 @@ def karlilik_raporu():
         baslangic=baslangic,
         bitis=bitis,
         cari_id=cari_id,
+        q=q,
     )
     musteriler = list_musteri_cariler(db, firma_id)
 
@@ -1122,6 +1124,7 @@ def karlilik_raporu():
         "siparis/karlilik_raporu.html",
         report=report,
         musteriler=musteriler,
+        q=q,
         baslangic=baslangic,
         bitis=bitis,
         selected_cari_id=cari_id_raw,
@@ -1135,6 +1138,7 @@ def karlilik_raporu_export():
     db = get_db()
     firma_id = get_active_firma_id()
     fmt = request.args.get("format", "excel").strip().lower()
+    q = request.args.get("q", "").strip()
     baslangic = request.args.get("baslangic", "").strip()
     bitis = request.args.get("bitis", "").strip()
     cari_id_raw = request.args.get("cari_id", "").strip()
@@ -1146,6 +1150,7 @@ def karlilik_raporu_export():
         baslangic=baslangic,
         bitis=bitis,
         cari_id=cari_id,
+        q=q,
     )
     cari_label = ""
     if cari_id:
@@ -1154,6 +1159,7 @@ def karlilik_raporu_export():
 
     filter_summary = build_filter_summary(
         [
+            ("Arama / Fatura No", q),
             ("Başlangıç", baslangic),
             ("Bitiş", bitis),
             ("Müşteri", cari_label),
@@ -1161,9 +1167,10 @@ def karlilik_raporu_export():
     )
 
     columns = [
-        ReportColumn("Sipariş No", align="left", weight=13),
+        ReportColumn("Sipariş No", align="left", weight=12),
+        ReportColumn("Fatura No", align="left", weight=14),
         ReportColumn("Tarih", align="center", weight=9),
-        ReportColumn("Müşteri", align="left", weight=20),
+        ReportColumn("Müşteri", align="left", weight=18),
         ReportColumn("Satış Geliri (TRY)", align="right", num_format="#,##0.00", pdf_decimals=2, weight=11),
         ReportColumn("İade/Reklamasyon", align="right", num_format="#,##0.00", pdf_decimals=2, weight=10),
         ReportColumn("Ürün/Lot Maliyeti", align="right", num_format="#,##0.00", pdf_decimals=2, weight=10),
@@ -1174,6 +1181,7 @@ def karlilik_raporu_export():
     export_rows = [
         [
             r["siparis_no"],
+            r["fatura_no_ozeti"] or "-",
             format_tr_date(r["tarih"]) if r["tarih"] else "-",
             r["cari_unvan"],
             r["satis_geliri_try"],
@@ -1189,6 +1197,7 @@ def karlilik_raporu_export():
     totals_rows = [
         [
             "GENEL TOPLAM",
+            "",
             f"{report['count']} Sipariş",
             "",
             t["satis_geliri_try"],

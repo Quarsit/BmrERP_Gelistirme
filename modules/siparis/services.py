@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import Base, safe_commit
 from core.document_flow import build_document_flow
 from core.inventory import get_lots_by_ids, sync_lot_reservations
 from core.models import (
@@ -212,6 +212,50 @@ def generate_next_siparis_no(
     return f"{stem}{max_seq + 1:02d}"
 
 
+def _find_siparis_ids_by_fatura_no(
+    session: Session,
+    q: str,
+    *,
+    firma_id: int | None = None,
+) -> set[int]:
+    """Arama metniyle eşleşen satış faturalarının bağlı olduğu sipariş ID'lerini döndürür."""
+    term = (q or "").strip()
+    if not term:
+        return set()
+    fatura_tbl = Base.metadata.tables.get("faturalar")
+    if fatura_tbl is None:
+        return set()
+    like_term = f"%{term}%"
+    f_stmt = select(fatura_tbl.c.siparis_id, fatura_tbl.c.sevkiyat_id).where(
+        fatura_tbl.c.fatura_no.ilike(like_term)
+    )
+    if firma_id is not None and "firma_id" in fatura_tbl.c:
+        f_stmt = f_stmt.where(fatura_tbl.c.firma_id == int(firma_id))
+
+    siparis_ids: set[int] = set()
+    sevkiyat_ids: set[int] = set()
+    for row in session.execute(f_stmt).all():
+        if row.siparis_id:
+            siparis_ids.add(int(row.siparis_id))
+        if row.sevkiyat_id:
+            sevkiyat_ids.add(int(row.sevkiyat_id))
+
+    if sevkiyat_ids:
+        sevkiyat_tbl = Base.metadata.tables.get("sevkiyatlar")
+        if sevkiyat_tbl is not None:
+            s_stmt = select(sevkiyat_tbl.c.siparis_id).where(
+                sevkiyat_tbl.c.id.in_(sevkiyat_ids),
+                sevkiyat_tbl.c.siparis_id.is_not(None),
+            )
+            if firma_id is not None and "firma_id" in sevkiyat_tbl.c:
+                s_stmt = s_stmt.where(sevkiyat_tbl.c.firma_id == int(firma_id))
+            for row in session.execute(s_stmt).all():
+                if row.siparis_id:
+                    siparis_ids.add(int(row.siparis_id))
+
+    return siparis_ids
+
+
 def list_siparisler(
     session: Session,
     *,
@@ -242,16 +286,19 @@ def list_siparisler(
     if cari_id:
         stmt = stmt.where(Siparisler.cari_id == cari_id)
     if q:
-        like_term = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                Siparisler.siparis_no.ilike(like_term),
-                Cariler.unvan.ilike(like_term),
-                Cariler.cari_kodu.ilike(like_term),
-                Siparisler.yukleme_limani.ilike(like_term),
-                Siparisler.varis_limani.ilike(like_term),
-            )
-        )
+        q_clean = q.strip()
+        like_term = f"%{q_clean}%"
+        conds = [
+            Siparisler.siparis_no.ilike(like_term),
+            Cariler.unvan.ilike(like_term),
+            Cariler.cari_kodu.ilike(like_term),
+            Siparisler.yukleme_limani.ilike(like_term),
+            Siparisler.varis_limani.ilike(like_term),
+        ]
+        matched_sip_ids = _find_siparis_ids_by_fatura_no(session, q_clean, firma_id=firma_id)
+        if matched_sip_ids:
+            conds.append(Siparisler.id.in_(matched_sip_ids))
+        stmt = stmt.where(or_(*conds))
     return list(
         session.scalars(
             stmt.order_by(desc(Siparisler.siparis_tarihi), desc(Siparisler.id))
@@ -1864,11 +1911,13 @@ def build_sales_profitability_report(
     baslangic: str = "",
     bitis: str = "",
     cari_id: int | None = None,
+    q: str = "",
 ) -> dict[str, Any]:
     """Aktif/onaylı satış siparişleri için build_sales_file_pnl bazlı kârlılık raporu üretir."""
     stmt = (
         select(Siparisler)
         .options(selectinload(Siparisler.cari))
+        .outerjoin(Cariler, Siparisler.cari_id == Cariler.id)
         .where(
             ~Siparisler.durum.in_(("İPTAL", "IPTAL", "REVİZE EDİLDİ", "REVIZE EDILDI"))
         )
@@ -1887,6 +1936,18 @@ def build_sales_profitability_report(
             stmt = stmt.where(Siparisler.siparis_tarihi <= date.fromisoformat(bitis))
         except ValueError:
             pass
+    q_clean = (q or "").strip()
+    if q_clean:
+        like_term = f"%{q_clean}%"
+        q_conds = [
+            Siparisler.siparis_no.ilike(like_term),
+            Cariler.unvan.ilike(like_term),
+            Cariler.cari_kodu.ilike(like_term),
+        ]
+        matched_sip_ids = _find_siparis_ids_by_fatura_no(session, q_clean, firma_id=firma_id)
+        if matched_sip_ids:
+            q_conds.append(Siparisler.id.in_(matched_sip_ids))
+        stmt = stmt.where(or_(*q_conds))
 
     orders = list(
         session.scalars(
@@ -1908,6 +1969,18 @@ def build_sales_profitability_report(
             siparis_id=sip.id,
         )
         pnl = flow["pnl"]
+        fatura_items = [
+            {
+                "id": f.get("id"),
+                "fatura_no": f.get("belge_no"),
+                "url": f.get("detail_url"),
+            }
+            for f in flow.get("faturalar", [])
+            if f.get("belge_no")
+        ]
+        fatura_nolar = [it["fatura_no"] for it in fatura_items]
+        fatura_no_ozeti = ", ".join(fatura_nolar)
+
         gelir = Decimal(pnl["satis_geliri_try"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
         iade = Decimal(pnl["iade_reklamasyon_try"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
         urun = Decimal(pnl["urun_maliyeti_try"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
@@ -1925,6 +1998,9 @@ def build_sales_profitability_report(
             {
                 "siparis_id": sip.id,
                 "siparis_no": sip.siparis_no,
+                "fatura_items": fatura_items,
+                "fatura_nolar": fatura_nolar,
+                "fatura_no_ozeti": fatura_no_ozeti,
                 "tarih": sip.siparis_tarihi,
                 "durum": sip.durum,
                 "cari_unvan": sip.cari.unvan if sip.cari else "-",

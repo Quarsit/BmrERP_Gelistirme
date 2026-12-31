@@ -132,6 +132,24 @@ def pnl_env(monkeypatch):
         s.add(ftr)
         s.flush()
 
+        krf = Faturalar(
+            firma_id=firma.id,
+            fatura_no="BMR-KRF-26122301",
+            fatura_tipi="KUR_FARKI",
+            cari_id=musteri.id,
+            siparis_id=None,
+            sevkiyat_id=None,
+            fatura_tarihi=date(2026, 12, 23),
+            para_birimi="TRY",
+            kur=Decimal("1.0000"),
+            ara_toplam=Decimal("5000.00"),
+            genel_toplam=Decimal("5000.00"),
+            durum="ONAYLANDI",
+            olusturan_id=admin.id,
+        )
+        s.add(krf)
+        s.flush()
+
         s.add(
             Reklamasyonlar(
                 firma_id=firma.id,
@@ -193,6 +211,8 @@ def pnl_env(monkeypatch):
             "admin_id": admin.id,
             "siparis_id": sip.id,
             "sevkiyat_id": svk.id,
+            "fatura_id": ftr.id,
+            "krf_id": krf.id,
             "kasa_id": kasa.id,
         }
 
@@ -274,3 +294,46 @@ def test_sales_profitability_report_and_exports(pnl_env):
     assert pdf_resp.status_code == 200
     assert "application/pdf" in pdf_resp.content_type
     assert pdf_resp.data.startswith(b"%PDF")
+
+
+def test_invoice_no_search_and_fatura_detail_pnl(pnl_env):
+    app = create_app()
+    app.config["TESTING"] = True
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["user_id"] = pnl_env["admin_id"]
+        sess["aktif_firma_id"] = pnl_env["firma_id"]
+
+    # Sipariş listesi fatura no ile arama
+    resp_list = client.get("/siparis/?q=FTR-PNL-2026-0001")
+    assert resp_list.status_code == 200
+    assert "SIP-PNL-2026-0001" in resp_list.get_data(as_text=True)
+
+    # Kârlılık raporu fatura no ile arama ve sütun gösterimi
+    resp_kr = client.get("/siparis/karlilik-raporu?q=FTR-PNL-2026-0001")
+    assert resp_kr.status_code == 200
+    kr_html = resp_kr.get_data(as_text=True)
+    assert "SIP-PNL-2026-0001" in kr_html
+    assert "FTR-PNL-2026-0001" in kr_html
+
+    # Kârlılık raporu Excel/PDF fatura no filtreli export
+    for fmt in ("excel", "pdf"):
+        exp_resp = client.get(f"/siparis/karlilik-raporu/export?format={fmt}&q=FTR-PNL-2026-0001")
+        assert exp_resp.status_code == 200
+        assert len(exp_resp.data) > 0
+
+    # Siparişe bağlı fatura detayında P&L özeti
+    resp_ftr = client.get(f"/fatura/{pnl_env['fatura_id']}")
+    assert resp_ftr.status_code == 200
+    ftr_html = resp_ftr.get_data(as_text=True)
+    assert "Satış Dosyası Giderleri ve Net Kârlılık" in ftr_html
+    assert "40.000,00 TRY" in ftr_html
+    assert "25.000,00 TRY" in ftr_html
+
+    # Doğrudan kesilmiş (siparis_id=None) Kur Farkı Faturası detayında P&L özeti
+    resp_krf = client.get(f"/fatura/{pnl_env['krf_id']}")
+    assert resp_krf.status_code == 200
+    krf_html = resp_krf.get_data(as_text=True)
+    assert "Satış Dosyası Giderleri ve Net Kârlılık" in krf_html
+    assert "5.000,00 TRY" in krf_html
+    assert "100,00" in krf_html
