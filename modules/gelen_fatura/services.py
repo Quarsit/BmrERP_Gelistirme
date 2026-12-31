@@ -22,6 +22,7 @@ from core.kdv import (
     assert_kdv_donemi_acik,
     get_gelen_fatura_dagitilan_kdv_toplami,
 )
+from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
@@ -228,8 +229,8 @@ def list_gelen_faturalar(
 def summarize_gelen_faturalar_kdv(records: list[GelenFaturalar]) -> dict[str, Any]:
     """Listelenen (dönem/filtre bazlı) gelen faturalar için KDV, Tevkifat ve Alış/Gider özeti üretir.
 
-    İptal (IPTAL) kayıtlar mali toplamlara dahil edilmez; dövizli faturalar fatura kuru üzerinden
-    TRY karşılığına da toplanır.
+    Yalnızca onaylanmış ve ödenmiş (ONAYLANDI, ODENDI) faturalar mali toplamlara dahil edilir;
+    TASLAK ve IPTAL kayıtlar hariç tutulur. Dövizli faturalar fatura kuru üzerinden TRY karşılığına da toplanır.
     """
     toplam_count = len(records)
     taslak_count = sum(1 for r in records if r.durum == "TASLAK")
@@ -247,7 +248,7 @@ def summarize_gelen_faturalar_kdv(records: list[GelenFaturalar]) -> dict[str, An
     alis_by_pb: dict[str, Decimal] = {}
 
     for r in records:
-        if r.durum == "IPTAL":
+        if r.durum not in ("ONAYLANDI", "ODENDI"):
             continue
         pb = (r.para_birimi or "TRY").upper()
         kur = (
@@ -763,6 +764,12 @@ def mark_gelen_fatura_paid(
     )
 
     try:
+        validate_gecmis_tarihli_cikis(
+            session,
+            hesap,
+            tarih=pay_date,
+            tutar=genel_toplam,
+        )
         hesap.check_and_withdraw(genel_toplam)
 
         cari_hareket = create_cari_hareket(
@@ -793,7 +800,7 @@ def mark_gelen_fatura_paid(
             tarih=pay_date,
             islem_turu="ODEME",
             belge_no=fatura.fatura_no,
-            aciklama=f"{fatura.fatura_no} - Gelen Fatura Ödemesi"[:300],
+            aciklama=f"{fatura.fatura_no} - Gelen Fatura Ödemesi (GF#{fatura.id})"[:300],
             tutar=genel_toplam,
             para_birimi=hesap.para_birimi,
             cari_tutar=genel_toplam,
@@ -863,6 +870,11 @@ def cancel_gelen_fatura(
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
     if fatura.durum in ("IPTAL", "İPTAL"):
         return False, ["Bu gelen fatura zaten İPTAL durumundadır."]
+    if fatura.durum == "ODENDI":
+        return False, [
+            "Ödenmiş ('ODENDI') gelen fatura doğrudan iptal edilemez. "
+            "Önce ilgili ödeme (kasa/banka ve cari) hareketini iptal ediniz veya tersleyiniz."
+        ]
 
     prev_durum = fatura.durum
     cancelled_ch_id: int | None = None

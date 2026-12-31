@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from core.accounting import cancel_cari_hareket, create_cari_hareket
+from core.accounting import cancel_cari_hareket, create_cari_hareket, get_invoice_paid_amount
 from core.attachments import stage_delete_attachments_for_source, unlink_attachment_files
 from core.audit import log_audit
 from core.auth import get_active_firma_id
@@ -1140,6 +1140,19 @@ def cancel_sales_invoice(
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
     if fatura.durum == "İPTAL":
         return False, ["Bu fatura zaten İPTAL durumundadır."]
+
+    paid_amount = get_invoice_paid_amount(session, fatura.id)
+    if paid_amount > Decimal("0.00"):
+        return False, [
+            f"Bu satış faturasına bağlı aktif tahsilat/kapama ({paid_amount} {fatura.para_birimi}) bulunduğu için "
+            "doğrudan iptal edilemez. Önce bağlı tahsilatları iptal ediniz."
+        ]
+
+    if fatura.sevkiyat_id is not None:
+        return False, [
+            "Bu satış faturası bir sevkiyata bağlı olduğu için doğrudan iptal edilemez. "
+            "Önce ilgili sevkiyatın ve lot çıkışlarının geri alınması gerekmektedir."
+        ]
 
     prev_durum = fatura.durum
     restored_lot_ids: list[int] = []

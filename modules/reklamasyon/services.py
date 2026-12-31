@@ -308,16 +308,19 @@ def create_reklamasyon(
 
     kur = Decimal("1.0000")
     raw_kur = str(form.get("kur") or "").strip()
-    if raw_kur:
-        try:
-            kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
-        except ValueError:
-            kur = Decimal("1.0000")
-    elif para_birimi != "TRY":
-        try:
-            kur, _ = get_tcmb_rate_for_date(session, tarih, para_birimi)
-        except KurBulunamadiError as exc:
-            return None, [str(exc)]
+    if para_birimi != "TRY":
+        if raw_kur:
+            try:
+                kur = parse_decimal(raw_kur, decimals=4, allow_negative=False)
+                if kur <= Decimal("0.0000"):
+                    return None, ["Döviz kuru sıfırdan büyük olmalıdır."]
+            except ValueError as exc:
+                return None, [f"Döviz kuru geçersiz: {exc}"]
+        else:
+            try:
+                kur, _ = get_tcmb_rate_for_date(session, tarih, para_birimi)
+            except KurBulunamadiError as exc:
+                return None, [str(exc)]
 
     reklamasyon_no = (
         str(form.get("reklamasyon_no") or "").strip().upper()[:40]

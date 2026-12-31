@@ -13,11 +13,12 @@ from core.accounting import get_cari_statement
 from core.audit import log_audit
 from core.auth import (
     can_manage_system,
-    can_read,
+    can_write,
     get_active_firma,
     get_active_firma_id,
     get_current_user,
     require_admin,
+    verify_record_company,
 )
 from core.database import Base, get_db, safe_commit
 from core.eposta import (
@@ -338,8 +339,8 @@ def _log_sent_crm_and_audit(
 
 @eposta_bp.route("/api/proforma/<int:siparis_id>/eposta", methods=["POST"])
 def api_send_proforma_email(siparis_id: int):
-    if not can_read("siparis"):
-        return jsonify({"error": "Sipariş / Proforma erişim yetkiniz yok."}), 403
+    if not can_write("siparis"):
+        return jsonify({"error": "Sipariş / Proforma gönderim (yazma) yetkiniz yok."}), 403
 
     db = get_db()
     firma = get_active_firma()
@@ -484,8 +485,8 @@ def api_send_proforma_email(siparis_id: int):
 
 @eposta_bp.route("/api/fatura/<int:fatura_id>/eposta", methods=["POST"])
 def api_send_fatura_email(fatura_id: int):
-    if not can_read("finans"):
-        return jsonify({"error": "Satış Faturası erişim yetkiniz yok."}), 403
+    if not can_write("finans"):
+        return jsonify({"error": "Satış Faturası gönderim (yazma) yetkiniz yok."}), 403
 
     db = get_db()
     firma = get_active_firma()
@@ -616,8 +617,8 @@ def api_send_fatura_email(fatura_id: int):
 
 @eposta_bp.route("/api/cari/<int:cari_id>/ekstre/eposta", methods=["POST"])
 def api_send_ekstre_email(cari_id: int):
-    if not can_read("master_data"):
-        return jsonify({"error": "Cari hesap erişim yetkiniz yok."}), 403
+    if not can_write("master_data"):
+        return jsonify({"error": "Cari hesap ekstre gönderim (yazma) yetkiniz yok."}), 403
 
     db = get_db()
     firma = get_active_firma()
@@ -625,7 +626,7 @@ def api_send_ekstre_email(cari_id: int):
     firma_id = get_active_firma_id()
 
     cari = db.get(Cariler, cari_id)
-    if cari is None:
+    if cari is None or not verify_record_company(cari):
         return jsonify({"error": "Cari kartı bulunamadı."}), 404
 
     account, acc_err = hesap_coz(user, firma)

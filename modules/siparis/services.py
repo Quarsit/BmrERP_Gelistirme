@@ -492,22 +492,25 @@ def validate_and_save_siparis(
         errors.append("Geçersiz para birimi.")
 
     kur_raw = str(form.get("tcmb_kuru", "")).strip()
-    if not kur_raw:
+    tcmb_kuru: Decimal | None = None
+    if para_birimi == "TRY":
+        tcmb_kuru = Decimal("1.0000")
+    elif not kur_raw:
         try:
             tcmb_kuru, _ = get_tcmb_rate_for_date(
                 session, siparis_tarihi or date.today(), para_birimi
             )
         except KurBulunamadiError as exc:
             errors.append(str(exc))
-            tcmb_kuru = Decimal("1.0000")
     else:
         try:
             tcmb_kuru = parse_decimal(kur_raw, decimals=4)
             if tcmb_kuru <= Decimal("0.0000"):
                 errors.append("TCMB kuru sıfırdan büyük olmalıdır.")
+                tcmb_kuru = None
         except ValueError as exc:
             errors.append(f"TCMB Kuru: {exc}")
-            tcmb_kuru = Decimal("1.0000")
+            tcmb_kuru = None
 
     # Ek masraf tutarı (boş ise 0,00)
     ek_masraf_raw = str(form.get("ek_masraf_tutari", "")).strip()

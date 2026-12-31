@@ -469,11 +469,11 @@ def init_app_auth(app: Flask) -> None:
         user_id = session.get("user_id")
         user: Kullanicilar | None = db.get(Kullanicilar, user_id) if user_id else None
 
-        # Mevcut 55+ testin kırılmadan çalışması için TESTING modunda (açıkça kapatılmadıysa) otomatik admin bağla
+        # Yalnızca TESTING=True ve açıkça TEST_BYPASS_AUTH=True/1 ayarlandığında otomatik admin bağla (üretimde her zaman kapalı)
         if (
             user is None
-            and current_app.config.get("TESTING")
-            and current_app.config.get("TEST_BYPASS_AUTH", True)
+            and current_app.config.get("TESTING") is True
+            and current_app.config.get("TEST_BYPASS_AUTH") in (True, 1, "1")
         ):
             user, default_firma = _load_test_bypass_session(db)
             if user is not None:
