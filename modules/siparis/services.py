@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
+from core.document_flow import build_document_flow
 from core.inventory import get_lots_by_ids, sync_lot_reservations
 from core.models import (
     MONEY_QUANT,
@@ -1852,5 +1853,106 @@ def build_packing_list_data(session: Session, siparis: Siparisler) -> dict[str, 
             "toplam_brut_ton": toplam_brut_ton,
             "toplam_net_kg": toplam_net_kg,
             "toplam_brut_kg": toplam_brut_kg,
+        },
+    }
+
+
+def build_sales_profitability_report(
+    session: Session,
+    *,
+    firma_id: int | None,
+    baslangic: str = "",
+    bitis: str = "",
+    cari_id: int | None = None,
+) -> dict[str, Any]:
+    """Aktif/onaylı satış siparişleri için build_sales_file_pnl bazlı kârlılık raporu üretir."""
+    stmt = (
+        select(Siparisler)
+        .options(selectinload(Siparisler.cari))
+        .where(
+            ~Siparisler.durum.in_(("İPTAL", "IPTAL", "REVİZE EDİLDİ", "REVIZE EDILDI"))
+        )
+    )
+    if firma_id is not None:
+        stmt = stmt.where(Siparisler.firma_id == firma_id)
+    if cari_id:
+        stmt = stmt.where(Siparisler.cari_id == cari_id)
+    if baslangic:
+        try:
+            stmt = stmt.where(Siparisler.siparis_tarihi >= date.fromisoformat(baslangic))
+        except ValueError:
+            pass
+    if bitis:
+        try:
+            stmt = stmt.where(Siparisler.siparis_tarihi <= date.fromisoformat(bitis))
+        except ValueError:
+            pass
+
+    orders = list(
+        session.scalars(
+            stmt.order_by(desc(Siparisler.siparis_tarihi), desc(Siparisler.id))
+        ).all()
+    )
+
+    rows: list[dict[str, Any]] = []
+    tot_gelir = Decimal("0.00")
+    tot_iade = Decimal("0.00")
+    tot_urun = Decimal("0.00")
+    tot_gider = Decimal("0.00")
+    tot_net = Decimal("0.00")
+
+    for sip in orders:
+        flow = build_document_flow(
+            session,
+            firma_id=firma_id,
+            siparis_id=sip.id,
+        )
+        pnl = flow["pnl"]
+        gelir = Decimal(pnl["satis_geliri_try"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        iade = Decimal(pnl["iade_reklamasyon_try"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        urun = Decimal(pnl["urun_maliyeti_try"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        gider = Decimal(pnl["dogrudan_gider_try"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        net = Decimal(pnl["net_kar_try"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        marj = Decimal(pnl["kar_marji_yuzde"]).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+        tot_gelir = (tot_gelir + gelir).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        tot_iade = (tot_iade + iade).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        tot_urun = (tot_urun + urun).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        tot_gider = (tot_gider + gider).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        tot_net = (tot_net + net).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+        rows.append(
+            {
+                "siparis_id": sip.id,
+                "siparis_no": sip.siparis_no,
+                "tarih": sip.siparis_tarihi,
+                "durum": sip.durum,
+                "cari_unvan": sip.cari.unvan if sip.cari else "-",
+                "satis_geliri_try": gelir,
+                "iade_reklamasyon_try": iade,
+                "urun_maliyeti_try": urun,
+                "dogrudan_gider_try": gider,
+                "net_kar_try": net,
+                "kar_marji_yuzde": marj,
+                "gider_sayisi": pnl["gider_sayisi"],
+            }
+        )
+
+    tot_marj = (
+        (tot_net / tot_gelir * Decimal("100")).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        if tot_gelir > Decimal("0.00")
+        else Decimal("0.00")
+    )
+
+    return {
+        "rows": rows,
+        "count": len(rows),
+        "totals": {
+            "satis_geliri_try": tot_gelir,
+            "iade_reklamasyon_try": tot_iade,
+            "urun_maliyeti_try": tot_urun,
+            "dogrudan_gider_try": tot_gider,
+            "net_kar_try": tot_net,
+            "kar_marji_yuzde": tot_marj,
         },
     }

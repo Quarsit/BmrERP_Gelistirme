@@ -242,3 +242,35 @@ def test_siparis_quick_expense_route(pnl_env):
         kasa = s.get(KasaBanka, pnl_env["kasa_id"])
         assert kasa is not None
         assert kasa.guncel_bakiye == Decimal("9000.00")
+
+
+def test_sales_profitability_report_and_exports(pnl_env):
+    app = create_app()
+    app.config["TESTING"] = True
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["user_id"] = pnl_env["admin_id"]
+        sess["aktif_firma_id"] = pnl_env["firma_id"]
+
+    resp = client.get("/siparis/karlilik-raporu?baslangic=2026-12-01&bitis=2026-12-31")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert "Satış Dosyası Kârlılık Raporu" in body
+    assert "SIP-PNL-2026-0001" in body
+    assert "40.000,00 TRY" in body
+    assert "11.000,00 TRY" in body
+    assert "25.000,00 TRY" in body
+    assert "62,50" in body
+
+    xlsx_resp = client.get("/siparis/karlilik-raporu/export?format=excel")
+    assert xlsx_resp.status_code == 200
+    assert (
+        "spreadsheetml.sheet" in xlsx_resp.content_type
+        or xlsx_resp.content_type.startswith("application/vnd.")
+    )
+    assert len(xlsx_resp.data) > 0
+
+    pdf_resp = client.get("/siparis/karlilik-raporu/export?format=pdf")
+    assert pdf_resp.status_code == 200
+    assert "application/pdf" in pdf_resp.content_type
+    assert pdf_resp.data.startswith(b"%PDF")

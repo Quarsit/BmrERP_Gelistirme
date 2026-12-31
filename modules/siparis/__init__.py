@@ -56,6 +56,19 @@ def get_module_spec() -> ModuleSpec:
                 show_in_nav=True,
                 permission_key="siparis",
             ),
+            TileSpec(
+                key="karlilik_raporu",
+                title="Satış Kârlılık Raporu",
+                subtitle="Sipariş Bazlı Gelir, Gider & Net Kâr",
+                endpoint="siparis.karlilik_raporu",
+                icon="chart",
+                footer="Order-Level P&L",
+                unit="Rapor",
+                accent="teal",
+                show_on_launchpad=True,
+                show_in_nav=True,
+                permission_key="siparis",
+            ),
         ],
         search_providers=[
             SearchSpec(

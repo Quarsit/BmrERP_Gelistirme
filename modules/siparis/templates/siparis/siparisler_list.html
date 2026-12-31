@@ -20,6 +20,7 @@
     <p class="fiori-page-subtitle">İhracat proformaları, kesin siparişler, TCMB kur değerlemesi ve stok lot rezervasyon takibi.</p>
   </div>
   <div class="fiori-page-actions">
+    <a href="{{ url_for('siparis.karlilik_raporu') }}" class="fiori-btn">Kârlılık Raporu</a>
     <a
       href="{{ url_for('siparis.siparisler_export', format='excel', q=q or None, belge_tipi=selected_belge_tipi or None, durum=selected_durum or None, cari_id=selected_cari_id or None) }}"
       class="fiori-btn fiori-btn--export fiori-btn--excel"

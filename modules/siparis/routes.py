@@ -65,6 +65,7 @@ from modules.siparis.models import (
 )
 from modules.siparis.services import (
     build_packing_list_data,
+    build_sales_profitability_report,
     cancel_siparis_with_reason,
     convert_proforma_to_order,
     create_siparis_revision,
@@ -1094,4 +1095,118 @@ def api_tcmb_kur():
             "kur_raw": str(rate),
             "kur_tarihi": format_tr_date(rate_date) if rate_date else "",
         }
+    )
+
+
+@siparis_bp.route("/karlilik-raporu")
+@require_permission("siparis", "okuma")
+def karlilik_raporu():
+    """Tüm aktif/onaylı satış siparişlerinin gider ve net kârlılık raporu."""
+    db = get_db()
+    firma_id = get_active_firma_id()
+    baslangic = request.args.get("baslangic", "").strip()
+    bitis = request.args.get("bitis", "").strip()
+    cari_id_raw = request.args.get("cari_id", "").strip()
+    cari_id = int(cari_id_raw) if cari_id_raw.isdigit() else None
+
+    report = build_sales_profitability_report(
+        db,
+        firma_id=firma_id,
+        baslangic=baslangic,
+        bitis=bitis,
+        cari_id=cari_id,
+    )
+    musteriler = list_musteri_cariler(db, firma_id)
+
+    return render_template(
+        "siparis/karlilik_raporu.html",
+        report=report,
+        musteriler=musteriler,
+        baslangic=baslangic,
+        bitis=bitis,
+        selected_cari_id=cari_id_raw,
+    )
+
+
+@siparis_bp.route("/karlilik-raporu/export")
+@require_permission("siparis", "okuma")
+def karlilik_raporu_export():
+    """Satış Dosyası Kârlılık Raporu Excel (.xlsx) / PDF (.pdf) dışa aktarımı."""
+    db = get_db()
+    firma_id = get_active_firma_id()
+    fmt = request.args.get("format", "excel").strip().lower()
+    baslangic = request.args.get("baslangic", "").strip()
+    bitis = request.args.get("bitis", "").strip()
+    cari_id_raw = request.args.get("cari_id", "").strip()
+    cari_id = int(cari_id_raw) if cari_id_raw.isdigit() else None
+
+    report = build_sales_profitability_report(
+        db,
+        firma_id=firma_id,
+        baslangic=baslangic,
+        bitis=bitis,
+        cari_id=cari_id,
+    )
+    cari_label = ""
+    if cari_id:
+        cobj = db.get(Cariler, cari_id)
+        cari_label = cobj.unvan if cobj else f"Cari #{cari_id}"
+
+    filter_summary = build_filter_summary(
+        [
+            ("Başlangıç", baslangic),
+            ("Bitiş", bitis),
+            ("Müşteri", cari_label),
+        ]
+    )
+
+    columns = [
+        ReportColumn("Sipariş No", align="left", weight=13),
+        ReportColumn("Tarih", align="center", weight=9),
+        ReportColumn("Müşteri", align="left", weight=20),
+        ReportColumn("Satış Geliri (TRY)", align="right", num_format="#,##0.00", pdf_decimals=2, weight=11),
+        ReportColumn("İade/Reklamasyon", align="right", num_format="#,##0.00", pdf_decimals=2, weight=10),
+        ReportColumn("Ürün/Lot Maliyeti", align="right", num_format="#,##0.00", pdf_decimals=2, weight=10),
+        ReportColumn("Doğrudan Satış Giderleri", align="right", num_format="#,##0.00", pdf_decimals=2, weight=11),
+        ReportColumn("Net Kâr (TRY)", align="right", num_format="#,##0.00", pdf_decimals=2, weight=11),
+        ReportColumn("Marj (%)", align="right", num_format="#,##0.00", pdf_decimals=2, weight=7),
+    ]
+    export_rows = [
+        [
+            r["siparis_no"],
+            format_tr_date(r["tarih"]) if r["tarih"] else "-",
+            r["cari_unvan"],
+            r["satis_geliri_try"],
+            r["iade_reklamasyon_try"],
+            r["urun_maliyeti_try"],
+            r["dogrudan_gider_try"],
+            r["net_kar_try"],
+            r["kar_marji_yuzde"],
+        ]
+        for r in report["rows"]
+    ]
+    t = report["totals"]
+    totals_rows = [
+        [
+            "GENEL TOPLAM",
+            f"{report['count']} Sipariş",
+            "",
+            t["satis_geliri_try"],
+            t["iade_reklamasyon_try"],
+            t["urun_maliyeti_try"],
+            t["dogrudan_gider_try"],
+            t["net_kar_try"],
+            t["kar_marji_yuzde"],
+        ]
+    ]
+
+    return send_table_export(
+        fmt=fmt,
+        filename_prefix="satis_dosyasi_karlilik_raporu",
+        title="SATIŞ DOSYASI KÂRLILIK RAPORU",
+        columns=columns,
+        rows=export_rows,
+        totals_rows=totals_rows,
+        filter_summary=filter_summary,
+        orientation="landscape",
     )
