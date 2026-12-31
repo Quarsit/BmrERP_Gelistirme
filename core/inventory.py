@@ -3202,6 +3202,119 @@ def list_company_lots_for_return(
     return out
 
 
+def get_source_document_qty_for_return(
+    session: Session,
+    *,
+    firma_id: int,
+    kaynak_fatura_id: int | None = None,
+    kaynak_sevkiyat_id: int | None = None,
+) -> tuple[Decimal | None, Decimal | None]:
+    """Kaynak fatura / sevkiyat kalemlerinin toplam miktarını (firma izolasyonlu) döndürür."""
+    fatura_qty: Decimal | None = None
+    sevkiyat_qty: Decimal | None = None
+
+    if kaynak_fatura_id is not None:
+        ftr_tbl = Base.metadata.tables.get("faturalar")
+        ftr_k_tbl = Base.metadata.tables.get("fatura_kalemleri")
+        if ftr_tbl is not None and ftr_k_tbl is not None:
+            owner_id = session.scalar(
+                select(ftr_tbl.c.id).where(
+                    ftr_tbl.c.id == int(kaynak_fatura_id),
+                    ftr_tbl.c.firma_id == firma_id,
+                )
+            )
+            if owner_id is not None:
+                rows = session.scalars(
+                    select(ftr_k_tbl.c.miktar).where(
+                        ftr_k_tbl.c.fatura_id == int(kaynak_fatura_id)
+                    )
+                ).all()
+                if rows:
+                    fatura_qty = sum(
+                        (Decimal(m or Decimal("0.000")) for m in rows),
+                        Decimal("0.000"),
+                    ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+    if kaynak_sevkiyat_id is not None:
+        svk_tbl = Base.metadata.tables.get("sevkiyatlar")
+        svk_k_tbl = Base.metadata.tables.get("sevkiyat_kalemleri")
+        if svk_tbl is not None and svk_k_tbl is not None:
+            owner_id = session.scalar(
+                select(svk_tbl.c.id).where(
+                    svk_tbl.c.id == int(kaynak_sevkiyat_id),
+                    svk_tbl.c.firma_id == firma_id,
+                )
+            )
+            if owner_id is not None:
+                rows = session.scalars(
+                    select(svk_k_tbl.c.miktar_m2).where(
+                        svk_k_tbl.c.sevkiyat_id == int(kaynak_sevkiyat_id)
+                    )
+                ).all()
+                if rows:
+                    sevkiyat_qty = sum(
+                        (Decimal(m or Decimal("0.000")) for m in rows),
+                        Decimal("0.000"),
+                    ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+    return fatura_qty, sevkiyat_qty
+
+
+def _resolve_return_source_unit_cost(
+    session: Session,
+    *,
+    firma_id: int,
+    lot_tbl: Any,
+    kaynak_fatura_id: int | None = None,
+    kaynak_sevkiyat_id: int | None = None,
+    kaynak_birim_maliyet: Decimal | None = None,
+) -> Decimal:
+    """Yeni iade lotu için kaynak lot birim maliyetini çözer; bulunamazsa 0,00 fallback döndürür."""
+    if kaynak_birim_maliyet is not None and Decimal(kaynak_birim_maliyet) > Decimal("0.00"):
+        return Decimal(kaynak_birim_maliyet).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    candidate_lot_ids: list[int] = []
+    if kaynak_fatura_id is not None:
+        ftr_k_tbl = Base.metadata.tables.get("fatura_kalemleri")
+        if ftr_k_tbl is not None:
+            candidate_lot_ids.extend(
+                int(lid)
+                for lid in session.scalars(
+                    select(ftr_k_tbl.c.stok_lot_id).where(
+                        ftr_k_tbl.c.fatura_id == int(kaynak_fatura_id),
+                        ftr_k_tbl.c.stok_lot_id.is_not(None),
+                    )
+                ).all()
+                if lid
+            )
+    if kaynak_sevkiyat_id is not None:
+        svk_k_tbl = Base.metadata.tables.get("sevkiyat_kalemleri")
+        if svk_k_tbl is not None:
+            candidate_lot_ids.extend(
+                int(lid)
+                for lid in session.scalars(
+                    select(svk_k_tbl.c.stok_lot_id).where(
+                        svk_k_tbl.c.sevkiyat_id == int(kaynak_sevkiyat_id),
+                        svk_k_tbl.c.stok_lot_id.is_not(None),
+                    )
+                ).all()
+                if lid
+            )
+
+    if candidate_lot_ids:
+        cost_vals = session.scalars(
+            select(lot_tbl.c.birim_maliyet).where(
+                lot_tbl.c.id.in_(set(candidate_lot_ids)),
+                lot_tbl.c.firma_id == firma_id,
+                lot_tbl.c.birim_maliyet > Decimal("0.00"),
+            )
+        ).all()
+        if cost_vals:
+            return Decimal(cost_vals[0]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    return Decimal("0.00")
+
+
 def record_sales_return_stock_entry(
     session: Session,
     *,
@@ -3218,6 +3331,9 @@ def record_sales_return_stock_entry(
     lot_no: str | None = None,
     adet: int = 0,
     urun_aciklama: str | None = None,
+    kaynak_fatura_id: int | None = None,
+    kaynak_sevkiyat_id: int | None = None,
+    kaynak_birim_maliyet: Decimal | None = None,
 ) -> tuple[int, str, int]:
     """Satıştan iade onayında seçilen depo/lota `IADE_GIRIS` stok hareketi ve miktar artışı yazar.
 
@@ -3285,6 +3401,15 @@ def record_sales_return_stock_entry(
             candidate = f"{clean_lot_no[:34]}-{suffix:02d}"
         resolved_lot_no = candidate
 
+        iade_birim_maliyet = _resolve_return_source_unit_cost(
+            session,
+            firma_id=firma_id,
+            lot_tbl=lot_tbl,
+            kaynak_fatura_id=kaynak_fatura_id,
+            kaynak_sevkiyat_id=kaynak_sevkiyat_id,
+            kaynak_birim_maliyet=kaynak_birim_maliyet,
+        )
+
         res_lot = session.execute(
             insert(lot_tbl)
             .values(
@@ -3296,7 +3421,7 @@ def record_sales_return_stock_entry(
                 cinsi=(urun_aciklama or urun.urun_adi)[:120],
                 mevcut_miktar=miktar_q,
                 adet=adet_i,
-                birim_maliyet=fiyat_q,
+                birim_maliyet=iade_birim_maliyet,
                 para_birimi=(para_birimi or "USD").upper(),
                 durum="Stokta",
                 notlar=f"Satıştan İade Girişi ({belge_no})",

@@ -476,11 +476,11 @@ def test_konsinye_excludes_from_cashflow_projection_and_settles(paket5_env):
         assert kns.durum == "KAPALI"
         assert kns.kalan_tutar == Decimal("0.00")
 
-        # Mutabakat sonrası nakit akışı: 10.000 - 600 (fiyat farkı CN) = 9.400,00 USD
+        # Mutabakat sonrası nakit akışı: Y7 gereği REKLAMASYON_KREDI fatura kapama toplamına girmediği için 10.000,00 USD
         cf_settled = build_cashflow_projection(
             s, firma_id=ids["firma_id"], ufuk="30", para_birimi="USD", today=today
         )
-        assert cf_settled["period_giris"]["USD"] == Decimal("9400.00")
+        assert cf_settled["period_giris"]["USD"] == Decimal("10000.00")
 
     # Hub kartı ve 3 sekme UI kontrolü
     r_hub = client.get("/hub/muhasebe-finans")
@@ -758,8 +758,10 @@ def test_konsinye_partial_sales_history_button_and_delete_rollback(paket5_env):
         )
         assert all(c["id"] != cn_open.id for c in avail_before_odendi)
 
-        # 2.250 USD tahsilat da faturaya işlendiğinde:
-        # Orijinal fatura genel_toplam = 10.000,00 USD korunur; kalan açık borç = 7.500,00 USD!
+        # 2.250 USD tahsilat faturaya işlendiğinde:
+        # Orijinal fatura genel_toplam = 10.000,00 USD korunur;
+        # Y7 gereği REKLAMASYON_KREDI get_invoice_paid_amount toplamına girmediği için
+        # ödenen = 2.250,00 USD, kalan = 7.750,00 USD!
         create_cari_hareket(
             s,
             firma_id=ids["firma_id"],
@@ -779,8 +781,8 @@ def test_konsinye_partial_sales_history_button_and_delete_rollback(paket5_env):
         s.refresh(ftr)
         assert ftr.genel_toplam == Decimal("10000.00")
         paid_total = get_invoice_paid_amount(s, ftr.id)
-        assert paid_total == Decimal("2500.00")
-        assert (ftr.genel_toplam - paid_total) == Decimal("7500.00")
+        assert paid_total == Decimal("2250.00")
+        assert (ftr.genel_toplam - paid_total) == Decimal("7750.00")
 
     # 2) ODENDI senaryosu: 100 m² @ 50 USD ödenmiş konsinyeye 20@48 ve 35@50 satışları
     with TestSession() as s:

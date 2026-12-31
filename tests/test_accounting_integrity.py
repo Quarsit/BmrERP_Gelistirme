@@ -12,7 +12,7 @@ from sqlalchemy import Numeric, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.database import Base
-from core.models import Cariler, DovizKurlari, KasaBanka
+from core.models import Cariler, DovizKurlari, Firmalar, KasaBanka
 from core.utils import generate_next_code
 from modules.master_data.services import validate_and_save_doviz, validate_and_save_kasabanka
 
@@ -138,6 +138,10 @@ class TestKasaBankaAccountingRules:
             )
 
     def test_service_blocks_invalid_kasa_and_banka_balances(self, memory_db: Session) -> None:
+        firma = Firmalar(kod="FRM-001", unvan="TEST FİRMA A.Ş.", aktif=True)
+        memory_db.add(firma)
+        memory_db.flush()
+
         # Negatif Kasa reddedilmeli
         hesap, errors = validate_and_save_kasabanka(
             memory_db,
@@ -149,6 +153,7 @@ class TestKasaBankaAccountingRules:
                 "guncel_bakiye": "-100,00",
                 "aktif": "on",
             },
+            firma_id=firma.id,
         )
         assert hesap is None
         assert any("sıfırın altına düşemez" in err for err in errors)
@@ -165,6 +170,7 @@ class TestKasaBankaAccountingRules:
                 "kmh_limiti": "50.000,00",
                 "aktif": "on",
             },
+            firma_id=firma.id,
         )
         assert hesap is None
         assert any("KMH limitini" in err for err in errors)
@@ -181,6 +187,7 @@ class TestKasaBankaAccountingRules:
                 "kmh_limiti": "50.000,00",
                 "aktif": "on",
             },
+            firma_id=firma.id,
         )
         assert errors == []
         assert hesap is not None
@@ -247,9 +254,17 @@ class TestExchangeRatePrecision:
 
 class TestCodeGeneratorAndArchitecture:
     def test_generate_next_code_sequence(self, memory_db: Session) -> None:
-        assert generate_next_code(memory_db, Cariler, "cari_kodu", "CRI") == "CRI-0001"
+        firma = Firmalar(kod="FRM-001", unvan="TEST FİRMA A.Ş.", aktif=True)
+        memory_db.add(firma)
+        memory_db.flush()
+
+        assert (
+            generate_next_code(memory_db, Cariler, "cari_kodu", "CRI", firma_id=firma.id)
+            == "CRI-0001"
+        )
         memory_db.add(
             Cariler(
+                firma_id=firma.id,
                 cari_kodu="CRI-0001",
                 unvan="İlk Cari",
                 cari_tipi="Müşteri",
@@ -259,7 +274,10 @@ class TestCodeGeneratorAndArchitecture:
             )
         )
         memory_db.commit()
-        assert generate_next_code(memory_db, Cariler, "cari_kodu", "CRI") == "CRI-0002"
+        assert (
+            generate_next_code(memory_db, Cariler, "cari_kodu", "CRI", firma_id=firma.id)
+            == "CRI-0002"
+        )
 
     def test_architecture_isolation_no_core_to_modules_or_cross_module_imports(self) -> None:
         """03-code-audit-architecture.md: core -> modules ve cross-module import yasağı."""

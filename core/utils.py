@@ -186,8 +186,12 @@ def parse_decimal(
             text = text.replace(",", ".")
         else:
             text = text.replace(",", "")
-    elif "." in text and text.count(".") > 1:
-        text = text.replace(".", "")
+    elif "." in text:
+        if text.count(".") > 1:
+            text = text.replace(".", "")
+        elif decimals <= 2 and re.match(r"^[+-]?[1-9]\d{0,2}\.\d{3}$", text):
+            # Tek noktalı parasal ifadelerde ('1.250' -> 1250,00) Türkçe binlik ayracı olarak yorumla.
+            text = text.replace(".", "")
 
     try:
         dec = Decimal(text)

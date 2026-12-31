@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from core.accounting import cancel_cari_hareket, create_cari_hareket
+from core.accounting import cancel_cari_hareket, create_cari_hareket, get_invoice_paid_amount
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
@@ -207,6 +207,32 @@ def record_cari_payment(
         target_pb=cari_pb,
         manual_rate=manual_rate,
     )
+
+    if islem_turu == "TAHSILAT" and fatura_id is not None and fatura_snap is not None:
+        fatura_pb = str(fatura_snap.get("para_birimi") or cari_pb).upper()
+        fatura_toplam = Decimal(fatura_snap.get("genel_toplam") or Decimal("0.00")).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+        odenen = get_invoice_paid_amount(session, fatura_id)
+        kalan = max(
+            Decimal("0.00"),
+            (fatura_toplam - odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+        )
+        if cari_pb == fatura_pb:
+            odeme_fatura_pb = cari_tutar
+        else:
+            odeme_fatura_pb, _ = _resolve_cross_conversion(
+                session,
+                tarih=tarih,
+                source_amount=tutar,
+                source_pb=hesap_pb,
+                target_pb=fatura_pb,
+                manual_rate=manual_rate,
+            )
+        if odeme_fatura_pb > kalan:
+            return None, [
+                f"Tahsilat tutarı ({odeme_fatura_pb} {fatura_pb}), faturanın kalan bakiyesini ({kalan} {fatura_pb}) aşamaz."
+            ]
 
     belge_no = code_upper_opt(form.get("belge_no"))
     raw_aciklama = tr_upper_opt(form.get("aciklama"))

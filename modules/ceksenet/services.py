@@ -1134,6 +1134,8 @@ def endorse_cek_senet(
     hedef_cari = session.get(Cariler, ciro_cari_id)
     if hedef_cari is None or not hedef_cari.aktif:
         return False, ["Ciro edilecek geçerli ve aktif bir tedarikçi carisi seçiniz."]
+    if hedef_cari.firma_id is not None and hedef_cari.firma_id != cek.firma_id:
+        return False, ["Ciro edilecek cari aktif firmaya ait değil."]
     if hedef_cari.id == cek.kesideci_cari_id:
         return False, ["Çek/senet, onu veren aynı cariye ciro edilemez."]
 
@@ -1246,6 +1248,14 @@ def mark_cek_senet_bounced(
     tutar_q = Decimal(cek.tutar).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
     kur_q = Decimal(cek.uygulanan_kur or Decimal("1.0000")).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
 
+    ciro_cari_obj: Cariler | None = None
+    if prev == "CIRO_EDILDI" and cek.ciro_cari_id:
+        ciro_cari_obj = session.get(Cariler, cek.ciro_cari_id)
+        if ciro_cari_obj is None or (
+            ciro_cari_obj.firma_id is not None and ciro_cari_obj.firma_id != cek.firma_id
+        ):
+            return False, ["Ciro edilen tedarikçi carisi bulunamadı veya aktif firmaya ait değil."]
+
     try:
         # 1) Çeki veren müşteriyi tekrar BORÇLANDIR
         ch_musteri = create_cari_hareket(
@@ -1273,14 +1283,13 @@ def mark_cek_senet_bounced(
         # 2) Daha önce bir tedarikçiye ciro edildiyse, tedarikçi borcumuzu ALACAK kaydıyla geri yükle
         ch_ciro_id: int | None = None
         ciro_cari_unvan: str | None = None
-        if prev == "CIRO_EDILDI" and cek.ciro_cari_id:
-            ciro_cari = session.get(Cariler, cek.ciro_cari_id)
-            ciro_cari_unvan = ciro_cari.unvan if ciro_cari is not None else f"#{cek.ciro_cari_id}"
+        if prev == "CIRO_EDILDI" and ciro_cari_obj is not None:
+            ciro_cari_unvan = ciro_cari_obj.unvan
             ciro_desc = f"Ciro {tur_lbl} İadesi (Karşılıksız): {cek.belge_no} - {banka_part}"[:300]
             ch_ciro = create_cari_hareket(
                 session,
                 firma_id=cek.firma_id,
-                cari_id=cek.ciro_cari_id,
+                cari_id=ciro_cari_obj.id,
                 tarih=tarih,
                 hareket_tipi="CIRO_CEK_IADE",
                 islem_alt_tipi="CIRO_CEK_IADE",

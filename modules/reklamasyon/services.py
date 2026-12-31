@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import desc, or_, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from core.accounting import cancel_cari_hareket, create_cari_hareket
@@ -14,6 +14,7 @@ from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
 from core.inventory import (
+    get_source_document_qty_for_return,
     list_company_lots_for_return,
     list_company_proformas_brief,
     list_company_sales_invoices_brief,
@@ -640,6 +641,15 @@ def create_satis_iadesi(
         except ValueError as exc:
             errors.append(f"Tutar: {exc}")
             tutar = Decimal("0.00")
+        else:
+            if miktar > Decimal("0.000") and birim_fiyat > Decimal("0.0000"):
+                beklenen_tutar = (miktar * birim_fiyat).quantize(
+                    MONEY_QUANT, rounding=ROUND_HALF_UP
+                )
+                if abs(tutar - beklenen_tutar) > Decimal("0.01"):
+                    errors.append(
+                        f"Girilen tutar ({tutar}) ile miktar × birim fiyat ({beklenen_tutar}) tutarsızdır."
+                    )
     else:
         tutar = (miktar * birim_fiyat).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
@@ -669,6 +679,50 @@ def create_satis_iadesi(
             if int(s["id"]) == kaynak_sevkiyat_id:
                 kaynak_sevkiyat_no = str(s["sevkiyat_no"])[:60]
                 break
+
+    if kaynak_fatura_id is not None or kaynak_sevkiyat_id is not None:
+        ftr_qty, svk_qty = get_source_document_qty_for_return(
+            session,
+            firma_id=resolved_firma,
+            kaynak_fatura_id=kaynak_fatura_id,
+            kaynak_sevkiyat_id=kaynak_sevkiyat_id,
+        )
+        if kaynak_fatura_id is not None and ftr_qty is not None:
+            onceki_iade = session.scalar(
+                select(func.coalesce(func.sum(SatisIadeleri.miktar), Decimal("0.000"))).where(
+                    SatisIadeleri.firma_id == resolved_firma,
+                    SatisIadeleri.kaynak_fatura_id == kaynak_fatura_id,
+                    SatisIadeleri.durum != "IPTAL",
+                )
+            )
+            kalan_ftr = max(
+                Decimal("0.000"),
+                (ftr_qty - Decimal(onceki_iade or Decimal("0.000"))).quantize(
+                    QTY_QUANT, rounding=ROUND_HALF_UP
+                ),
+            )
+            if miktar > kalan_ftr:
+                return None, [
+                    f"İade miktarı ({miktar}) kaynak faturadaki kalan iade edilebilir miktarı ({kalan_ftr}) aşamaz."
+                ]
+        if kaynak_sevkiyat_id is not None and svk_qty is not None:
+            onceki_svk_iade = session.scalar(
+                select(func.coalesce(func.sum(SatisIadeleri.miktar), Decimal("0.000"))).where(
+                    SatisIadeleri.firma_id == resolved_firma,
+                    SatisIadeleri.kaynak_sevkiyat_id == kaynak_sevkiyat_id,
+                    SatisIadeleri.durum != "IPTAL",
+                )
+            )
+            kalan_svk = max(
+                Decimal("0.000"),
+                (svk_qty - Decimal(onceki_svk_iade or Decimal("0.000"))).quantize(
+                    QTY_QUANT, rounding=ROUND_HALF_UP
+                ),
+            )
+            if miktar > kalan_svk:
+                return None, [
+                    f"İade miktarı ({miktar}) kaynak sevkiyattaki kalan iade edilebilir miktarı ({kalan_svk}) aşamaz."
+                ]
 
     raw_lot_id = str(form.get("stok_lot_id") or "").strip()
     stok_lot_id = int(raw_lot_id) if raw_lot_id.isdigit() else None
@@ -703,6 +757,8 @@ def create_satis_iadesi(
             lot_no=lot_no_input,
             adet=adet,
             urun_aciklama=urun_aciklama,
+            kaynak_fatura_id=kaynak_fatura_id,
+            kaynak_sevkiyat_id=kaynak_sevkiyat_id,
         )
 
         ch = create_cari_hareket(

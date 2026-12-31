@@ -363,6 +363,17 @@ def get_cari_bakiyeler_map_for_firma(
     return result
 
 
+INVOICE_PAYMENT_MOVEMENT_TYPES: tuple[str, ...] = (
+    "TAHSILAT",
+    "ODEME",
+    "AVANS_TAHSILATI",
+    "AVANS_ODEMESI",
+    "MAHSUP",
+    "SIPARIS_AVANS_AKTARIM",
+    "ALINAN_CEK",
+)
+
+
 def get_invoice_paid_amount(session: Session, fatura_id: int) -> Decimal:
     """Belirtilen satış faturasına bağlı aktif tahsilat/kapama toplamını döndürür."""
     kb_val = session.scalar(
@@ -376,6 +387,7 @@ def get_invoice_paid_amount(session: Session, fatura_id: int) -> Decimal:
         select(func.coalesce(func.sum(CariHareketleri.alacak), Decimal("0.00"))).where(
             CariHareketleri.bagli_fatura_id == fatura_id,
             CariHareketleri.kasa_banka_hareket_id.is_(None),
+            CariHareketleri.hareket_tipi.in_(INVOICE_PAYMENT_MOVEMENT_TYPES),
             CariHareketleri.aktif.is_(True),
             CariHareketleri.alacak > Decimal("0.00"),
         )
@@ -416,6 +428,7 @@ def get_invoices_paid_map(session: Session, fatura_ids: list[int]) -> dict[int, 
         .where(
             CariHareketleri.bagli_fatura_id.in_(clean_ids),
             CariHareketleri.kasa_banka_hareket_id.is_(None),
+            CariHareketleri.hareket_tipi.in_(INVOICE_PAYMENT_MOVEMENT_TYPES),
             CariHareketleri.aktif.is_(True),
             CariHareketleri.alacak > Decimal("0.00"),
         )

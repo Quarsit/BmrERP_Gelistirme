@@ -64,6 +64,28 @@ from modules.fatura.models import (
 QTY_QUANT = Decimal("0.001")
 
 
+def _compute_invoice_totals(
+    ara_toplam: Decimal,
+    kdv_orani: Decimal,
+    fatura_tipi: str,
+    applied_discount: Decimal = Decimal("0.00"),
+) -> tuple[Decimal, Decimal]:
+    """KDV matrahından (ara_toplam - reklamasyon_indirimi) kdv_tutari ve genel_toplam hesaplar."""
+    kdv_matrahi = max(
+        Decimal("0.00"),
+        (ara_toplam - applied_discount).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+    )
+    kdv_tutari = (kdv_matrahi * kdv_orani / Decimal("100")).quantize(
+        MONEY_QUANT, rounding=ROUND_HALF_UP
+    )
+    # 3065/11-1c İhraç Kayıtlı satışta KDV hesaplanır (tecil edilir) fakat alıcıdan tahsil edilmez
+    if fatura_tipi == "SATIS_IHRAC_KAYITLI":
+        genel_toplam = kdv_matrahi
+    else:
+        genel_toplam = (kdv_matrahi + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return kdv_tutari, genel_toplam
+
+
 def _resolve_gcb_for_invoice(
     session: Session,
     raw_gcb_id: Any,
@@ -506,14 +528,7 @@ def create_sales_invoice(
         (ln["satir_tutari"] for ln in parsed_lines),
         Decimal("0.00"),
     ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-    kdv_tutari = (ara_toplam * kdv_orani / Decimal("100")).quantize(
-        MONEY_QUANT, rounding=ROUND_HALF_UP
-    )
-    # 3065/11-1c İhraç Kayıtlı satışta KDV hesaplanır (tecil edilir) fakat alıcıdan tahsil edilmez
-    if fatura_tipi == "SATIS_IHRAC_KAYITLI":
-        genel_toplam = ara_toplam
-    else:
-        genel_toplam = (ara_toplam + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    kdv_tutari, genel_toplam = _compute_invoice_totals(ara_toplam, kdv_orani, fatura_tipi)
 
     fatura_no = code_upper_opt(form.get("fatura_no")) or generate_next_fatura_no(
         session,
@@ -603,16 +618,15 @@ def create_sales_invoice(
             para_birimi=fatura.para_birimi,
             tarih=fatura.fatura_tarihi,
             selections=mahsup_selections,
-            max_applicable_total=genel_toplam,
+            max_applicable_total=ara_toplam,
             user_id=user_id,
         )
         if mahsup_errors:
             session.rollback()
             return None, mahsup_errors
         fatura.reklamasyon_indirim_tutari = applied_discount
-        fatura.genel_toplam = max(
-            Decimal("0.00"),
-            (genel_toplam - applied_discount).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+        fatura.kdv_tutari, fatura.genel_toplam = _compute_invoice_totals(
+            ara_toplam, kdv_orani, fatura_tipi, applied_discount
         )
         session.flush()
 
@@ -793,13 +807,7 @@ def update_sales_invoice(
         (ln["satir_tutari"] for ln in parsed_lines),
         Decimal("0.00"),
     ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-    kdv_tutari = (ara_toplam * kdv_orani / Decimal("100")).quantize(
-        MONEY_QUANT, rounding=ROUND_HALF_UP
-    )
-    if fatura_tipi == "SATIS_IHRAC_KAYITLI":
-        genel_toplam = ara_toplam
-    else:
-        genel_toplam = (ara_toplam + kdv_tutari).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    kdv_tutari, genel_toplam = _compute_invoice_totals(ara_toplam, kdv_orani, fatura_tipi)
 
     fatura_no = code_upper_opt(form.get("fatura_no")) or fatura.fatura_no
     prev_total = fatura.genel_toplam
@@ -873,15 +881,14 @@ def update_sales_invoice(
         para_birimi=fatura.para_birimi,
         tarih=fatura.fatura_tarihi,
         selections=mahsup_selections,
-        max_applicable_total=genel_toplam,
+        max_applicable_total=ara_toplam,
     )
     if mahsup_errors:
         session.rollback()
         return None, mahsup_errors
     fatura.reklamasyon_indirim_tutari = applied_discount
-    fatura.genel_toplam = max(
-        Decimal("0.00"),
-        (genel_toplam - applied_discount).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+    fatura.kdv_tutari, fatura.genel_toplam = _compute_invoice_totals(
+        ara_toplam, kdv_orani, fatura_tipi, applied_discount
     )
     session.flush()
 
