@@ -306,6 +306,12 @@ def create_reklamasyon(
         ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id)
         if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
             errors.append("Seçilen kaynak satış faturası bulunamadı veya aktif firmaya ait değil.")
+        elif cari is not None and ftr_snap.get("cari_id") != cari.id:
+            errors.append("Kaynak satış faturası seçilen cari hesaba ait değil.")
+        elif ftr_snap.get("durum") != "ONAYLANDI":
+            errors.append(
+                "Yalnızca ONAYLANDI durumundaki satış faturaları için reklamasyon kaydı oluşturulabilir."
+            )
         elif not kaynak_fatura_no and ftr_snap.get("fatura_no"):
             kaynak_fatura_no = str(ftr_snap["fatura_no"])[:60]
 
@@ -1015,6 +1021,12 @@ def create_konsinye(
         ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id)
         if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
             return None, ["Seçilen kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]
+        if ftr_snap.get("cari_id") != cari.id:
+            return None, ["Kaynak satış faturası seçilen cari hesaba ait değil."]
+        if ftr_snap.get("durum") != "ONAYLANDI":
+            return None, [
+                "Yalnızca ONAYLANDI durumundaki satış faturaları için konsinye kaydı oluşturulabilir."
+            ]
         if not kaynak_fatura_no and ftr_snap.get("fatura_no"):
             kaynak_fatura_no = str(ftr_snap["fatura_no"])[:60]
         for f in list_company_sales_invoices_brief(session, resolved_firma):
@@ -1172,6 +1184,18 @@ def settle_konsinye_sale(
             kur, _ = get_tcmb_rate_for_date(session, mutabakat_tarihi, kns.para_birimi)
         except KurBulunamadiError as exc:
             return None, [str(exc)]
+
+    # Kaynak fatura bağlıysa mutabakat öncesi firma, cari ve durum doğrulaması yap
+    if kns.kaynak_fatura_id is not None:
+        ftr_snap = get_sales_invoice_snapshot(session, kns.kaynak_fatura_id)
+        if ftr_snap is None or ftr_snap.get("firma_id") != kns.firma_id:
+            return None, ["Bağlı kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]
+        if ftr_snap.get("cari_id") != kns.cari_id:
+            return None, ["Bağlı kaynak satış faturası bu konsinyenin carisine ait değil."]
+        if ftr_snap.get("durum") != "ONAYLANDI":
+            return None, [
+                "Yalnızca ONAYLANDI durumundaki satış faturalarına bağlı konsinyeler için mutabakat yapılabilir."
+            ]
 
     created_ch_id: int | None = None
     # Kaynak fatura yoksa satılan tutarı kesin cari borç (alacak) olarak işle

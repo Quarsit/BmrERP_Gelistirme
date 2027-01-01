@@ -405,7 +405,7 @@ def cancel_cari_payment(
     if not hareket.aktif or hareket.durum == "İPTAL":
         return False, ["Bu finans hareketi zaten iptal edilmiş."]
 
-    hesap = session.get(KasaBanka, hareket.kasa_banka_id)
+    hesap = lock_for_update(session, KasaBanka, hareket.kasa_banka_id)
     if hesap is None:
         return False, ["Bağlı Kasa/Banka hesabı bulunamadı."]
 

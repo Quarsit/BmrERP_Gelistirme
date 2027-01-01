@@ -25,7 +25,7 @@ from core.accounting import (
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import lock_for_update, safe_commit
 from core.inventory import (
     create_kur_farki_sales_invoice_core,
     get_order_numbers_map,
@@ -726,6 +726,9 @@ def create_cari_hareket_full(
 
         # 2) Kasa/Banka gerektiren işlemlerde atomik Kasa/Banka hareketi & KMH/eksi bakiye kontrolü
         if tip_meta["kasa_gerekli"] and hesap is not None:
+            hesap = lock_for_update(session, KasaBanka, hesap.id)
+            if hesap is None:
+                raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
             kb_pb = (hesap.para_birimi or "TRY").upper()
             kb_tutar, kb_rate = _convert_cari_to_kb_amount(
                 session,
@@ -953,7 +956,15 @@ def update_cari_hareket_full(
             new_signed_delta = new_kb_tutar if new_kb_turu == "TAHSILAT" else -new_kb_tutar
 
             if old_kb_hrk is not None and old_kb_hrk.aktif:
-                old_hesap = session.get(KasaBanka, old_kb_hrk.kasa_banka_id)
+                lock_ids = sorted({old_kb_hrk.kasa_banka_id, new_hesap.id})
+                locked_map = {
+                    kid: lock_for_update(session, KasaBanka, kid)
+                    for kid in lock_ids
+                }
+                old_hesap = locked_map.get(old_kb_hrk.kasa_banka_id)
+                new_hesap = locked_map.get(new_hesap.id)
+                if new_hesap is None:
+                    raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
                 old_kb_tutar = Decimal(old_kb_hrk.tutar or Decimal("0.00")).quantize(
                     MONEY_QUANT, rounding=ROUND_HALF_UP
                 )
@@ -1009,6 +1020,9 @@ def update_cari_hareket_full(
                 new_kb_hrk_id = old_kb_hrk.id
                 new_kb_hesap_id = new_hesap.id
             else:
+                new_hesap = lock_for_update(session, KasaBanka, new_hesap.id)
+                if new_hesap is None:
+                    raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
                 if new_kb_turu == "TAHSILAT":
                     new_hesap.apply_balance_change(new_kb_tutar)
                 else:
@@ -1041,7 +1055,7 @@ def update_cari_hareket_full(
                 new_kb_hesap_id = new_hesap.id
         elif old_kb_hrk is not None and old_kb_hrk.aktif:
             # Artık kasa/banka gerektirmeyen tipe çevrildi -> eski kasa/banka hareketini geri al
-            old_hesap = session.get(KasaBanka, old_kb_hrk.kasa_banka_id)
+            old_hesap = lock_for_update(session, KasaBanka, old_kb_hrk.kasa_banka_id)
             old_kb_tutar = Decimal(old_kb_hrk.tutar or Decimal("0.00")).quantize(
                 MONEY_QUANT, rounding=ROUND_HALF_UP
             )
@@ -1229,7 +1243,7 @@ def cancel_cari_hareket_full(
                 )
             )
         if kb_hrk is not None and kb_hrk.aktif:
-            hesap = session.get(KasaBanka, kb_hrk.kasa_banka_id)
+            hesap = lock_for_update(session, KasaBanka, kb_hrk.kasa_banka_id)
             kb_tutar = Decimal(kb_hrk.tutar or Decimal("0.00")).quantize(
                 MONEY_QUANT, rounding=ROUND_HALF_UP
             )

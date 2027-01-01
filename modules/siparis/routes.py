@@ -16,7 +16,7 @@ from core.auth import (
     require_permission,
     verify_record_company,
 )
-from core.database import get_db, safe_commit
+from core.database import get_db, lock_for_update, safe_commit
 from core.document_flow import build_document_flow
 from core.i18n_docs import get_active_countries, resolve_doc_lang
 from core.inventory import (
@@ -750,6 +750,9 @@ def siparis_gider_ekle(siparis_id: int):
     aciklama = tr_upper_opt(request.form.get("aciklama")) or f"{siparis.siparis_no} {gider_turu} GİDERİ"
 
     try:
+        hesap = lock_for_update(db, KasaBanka, hesap.id)
+        if hesap is None or not hesap.aktif:
+            raise ValueError("Seçilen Kasa / Banka hesabı bulunamadı veya aktif değil.")
         hesap.apply_balance_change(-tutar)
     except ValueError as exc:
         db.rollback()
