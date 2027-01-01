@@ -416,6 +416,8 @@ def sync_target_reklamasyon_mahsuplari(
 def get_konsinye_blocked_amounts_by_invoice(
     session: Session,
     fatura_ids: list[int],
+    *,
+    firma_id: int | None = None,
 ) -> dict[int, Decimal]:
     """Açık/Kısmi Satıldı konsinye kayıtlarının kaynak satış faturalarından düşülecek tutarlarını döndürür.
 
@@ -424,16 +426,19 @@ def get_konsinye_blocked_amounts_by_invoice(
     clean_ids = [int(i) for i in fatura_ids if i]
     if not clean_ids:
         return {}
+    conds = [
+        KonsinyeKayitlari.kaynak_fatura_id.in_(clean_ids),
+        KonsinyeKayitlari.durum.in_(("ACIK", "KISMI_SATILDI")),
+        KonsinyeKayitlari.kalan_tutar > Decimal("0.00"),
+    ]
+    if firma_id is not None:
+        conds.append(KonsinyeKayitlari.firma_id == int(firma_id))
     rows = session.execute(
         select(
             KonsinyeKayitlari.kaynak_fatura_id,
             func.coalesce(func.sum(KonsinyeKayitlari.kalan_tutar), Decimal("0.00")),
         )
-        .where(
-            KonsinyeKayitlari.kaynak_fatura_id.in_(clean_ids),
-            KonsinyeKayitlari.durum.in_(("ACIK", "KISMI_SATILDI")),
-            KonsinyeKayitlari.kalan_tutar > Decimal("0.00"),
-        )
+        .where(*conds)
         .group_by(KonsinyeKayitlari.kaynak_fatura_id)
     ).all()
     return {

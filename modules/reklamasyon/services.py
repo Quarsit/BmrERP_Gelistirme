@@ -1006,14 +1006,19 @@ def create_konsinye(
         return None, errors
 
     raw_ftr_id = str(form.get("kaynak_fatura_id") or "").strip()
-    kaynak_fatura_id = int(raw_ftr_id) if raw_ftr_id.isdigit() else None
+    if raw_ftr_id and not raw_ftr_id.isdigit():
+        return None, ["Geçersiz kaynak satış faturası ID değeri."]
+    kaynak_fatura_id = int(raw_ftr_id) if raw_ftr_id else None
     kaynak_fatura_no = (str(form.get("kaynak_fatura_no") or "").strip().upper()[:60]) or None
     detected_odeme_durumu = "ODENMEDI"
-    if kaynak_fatura_id:
+    if kaynak_fatura_id is not None:
+        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id)
+        if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
+            return None, ["Seçilen kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]
+        if not kaynak_fatura_no and ftr_snap.get("fatura_no"):
+            kaynak_fatura_no = str(ftr_snap["fatura_no"])[:60]
         for f in list_company_sales_invoices_brief(session, resolved_firma):
             if int(f["id"]) == kaynak_fatura_id:
-                if not kaynak_fatura_no:
-                    kaynak_fatura_no = str(f["fatura_no"])[:60]
                 detected_odeme_durumu = str(f.get("odeme_durumu") or "ODENMEDI")
                 break
 
@@ -1023,13 +1028,16 @@ def create_konsinye(
     )
 
     raw_svk_id = str(form.get("kaynak_sevkiyat_id") or "").strip()
-    kaynak_sevkiyat_id = int(raw_svk_id) if raw_svk_id.isdigit() else None
+    if raw_svk_id and not raw_svk_id.isdigit():
+        return None, ["Geçersiz kaynak sevkiyat ID değeri."]
+    kaynak_sevkiyat_id = int(raw_svk_id) if raw_svk_id else None
     kaynak_sevkiyat_no = (str(form.get("kaynak_sevkiyat_no") or "").strip().upper()[:60]) or None
-    if kaynak_sevkiyat_id and not kaynak_sevkiyat_no:
-        for s in list_company_shipments_brief(session, resolved_firma):
-            if int(s["id"]) == kaynak_sevkiyat_id:
-                kaynak_sevkiyat_no = str(s["sevkiyat_no"])[:60]
-                break
+    if kaynak_sevkiyat_id is not None:
+        svk_snap = get_shipment_detail_for_invoice(session, kaynak_sevkiyat_id)
+        if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
+            return None, ["Seçilen kaynak sevkiyat bulunamadı veya aktif firmaya ait değil."]
+        if not kaynak_sevkiyat_no and svk_snap.get("sevkiyat_no"):
+            kaynak_sevkiyat_no = str(svk_snap["sevkiyat_no"])[:60]
 
     toplam_tutar = (miktar * birim_fiyat).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
     konsinye_no = _generate_yearly_code(

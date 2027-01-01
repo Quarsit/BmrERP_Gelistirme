@@ -207,7 +207,9 @@ def _collect_open_sales_invoices(
 
     fatura_ids = [int(r["id"]) for r in rows]
     paid_map = get_invoices_paid_map(session, fatura_ids)
-    konsinye_map = get_konsinye_blocked_amounts_by_invoice(session, fatura_ids)
+    konsinye_map = get_konsinye_blocked_amounts_by_invoice(
+        session, fatura_ids, firma_id=firma_id
+    )
     items: list[CashflowItem] = []
     for r in rows:
         fid = int(r["id"])
