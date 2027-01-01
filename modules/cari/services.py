@@ -1229,6 +1229,28 @@ def cancel_cari_hareket_full(
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
+
+    # Kilit sırası: varsa KasaBanka -> hareket (CariHareketleri) -> CariFirmaBakiyeleri
+    kb_hrk_preview: KasaBankaHareketleri | None = (
+        session.get(KasaBankaHareketleri, hareket.kasa_banka_hareket_id)
+        if hareket.kasa_banka_hareket_id
+        else None
+    )
+    if kb_hrk_preview is None:
+        kb_hrk_preview = session.scalar(
+            select(KasaBankaHareketleri).where(
+                KasaBankaHareketleri.cari_hareket_id == hareket.id,
+                KasaBankaHareketleri.aktif.is_(True),
+            )
+        )
+    locked_hesap: KasaBanka | None = None
+    if kb_hrk_preview is not None and kb_hrk_preview.aktif:
+        locked_hesap = lock_for_update(session, KasaBanka, kb_hrk_preview.kasa_banka_id)
+
+    locked_hareket = lock_for_update(session, CariHareketleri, hareket.id)
+    if locked_hareket is None:
+        return False, ["Cari hareket kaydı bulunamadı."]
+    hareket = locked_hareket
     if not is_hareket_editable_in_cari(hareket):
         return False, ["Bu hareket zaten iptal edilmiş veya başka bir modül belgesine bağlı olduğu için buradan iptal edilemez."]
 
@@ -1236,21 +1258,16 @@ def cancel_cari_hareket_full(
     resolved_firma = hareket.firma_id
 
     try:
-        # 1) Bağlı Kasa/Banka hareketini geri al
-        kb_hrk: KasaBankaHareketleri | None = (
-            session.get(KasaBankaHareketleri, hareket.kasa_banka_hareket_id)
-            if hareket.kasa_banka_hareket_id
-            else None
-        )
-        if kb_hrk is None:
-            kb_hrk = session.scalar(
-                select(KasaBankaHareketleri).where(
-                    KasaBankaHareketleri.cari_hareket_id == hareket.id,
-                    KasaBankaHareketleri.aktif.is_(True),
-                )
-            )
+        # 1) Bağlı Kasa/Banka hareketini kilitle ve geri al
+        kb_hrk: KasaBankaHareketleri | None = None
+        if kb_hrk_preview is not None:
+            kb_hrk = lock_for_update(session, KasaBankaHareketleri, kb_hrk_preview.id)
         if kb_hrk is not None and kb_hrk.aktif:
-            hesap = lock_for_update(session, KasaBanka, kb_hrk.kasa_banka_id)
+            hesap = (
+                locked_hesap
+                if locked_hesap is not None and locked_hesap.id == kb_hrk.kasa_banka_id
+                else lock_for_update(session, KasaBanka, kb_hrk.kasa_banka_id)
+            )
             kb_tutar = Decimal(kb_hrk.tutar or Decimal("0.00")).quantize(
                 MONEY_QUANT, rounding=ROUND_HALF_UP
             )
@@ -1261,8 +1278,13 @@ def cancel_cari_hareket_full(
             kb_hrk.durum = "İPTAL"
             kb_hrk.aciklama = f"{kb_hrk.aciklama} | İPTAL: {tr_upper(clean_reason)}"[:300]
 
-        # 2) Karşı Cari transfer/mahsup hareketini geri al
-        partner = _find_partner_hareket(session, hareket)
+        # 2) Karşı Cari transfer/mahsup hareketini kilitle ve geri al
+        partner_ref = _find_partner_hareket(session, hareket)
+        partner = (
+            lock_for_update(session, CariHareketleri, partner_ref.id)
+            if partner_ref is not None
+            else None
+        )
         if partner is not None and partner.aktif:
             if partner.firma_id is not None:
                 reverse_cari_firma_bakiye_delta(

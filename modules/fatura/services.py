@@ -13,7 +13,7 @@ from core.accounting import cancel_cari_hareket, create_cari_hareket, get_invoic
 from core.attachments import stage_delete_attachments_for_source, unlink_attachment_files
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import lock_for_update, safe_commit
 from core.gcb import (
     calculate_invoice_gcb_kur_farki_info,
     compute_ihrac_kayitli_sure_bilgisi,
@@ -41,6 +41,7 @@ from core.models import (
     GcbKayitlari,
     KasaBanka,
     KdvOranlari,
+    KonsinyeKayitlari,
     Reklamasyonlar,
     SatisIadeleri,
     TasCinsleri,
@@ -1021,6 +1022,11 @@ def approve_sales_invoice(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Satış faturasını ONAYLANDI yapar, cari borç işler ve doğrudan stoktan kesildiyse lotları Sevk Edildi yapar."""
+    locked_fatura = lock_for_update(session, Faturalar, fatura.id)
+    if locked_fatura is None:
+        return False, ["Satış faturası kaydı bulunamadı."]
+    fatura = locked_fatura
+
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
     except KdvDonemKilitliError as exc:
@@ -1058,6 +1064,20 @@ def approve_sales_invoice(
     cari_unvan = cari_obj.unvan if cari_obj is not None else f"Cari #{fatura.cari_id}"
 
     try:
+        pb = (fatura.para_birimi or "TRY").upper()
+        if pb == "TRY":
+            fatura_kur = Decimal("1.0000")
+        else:
+            fatura_kur = (
+                Decimal(fatura.kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+                if fatura.kur is not None
+                else Decimal("0.0000")
+            )
+            if fatura_kur <= Decimal("0.0000"):
+                raise ValueError(
+                    f"Satış faturası {fatura.fatura_no} ({pb}) için geçerli bir kur değeri tanımlı olmalıdır."
+                )
+
         ch_tip = "KUR_FARKI_BORC" if fatura.fatura_tipi == "KUR_FARKI" else "SATIS_FATURASI"
         hareket = create_cari_hareket(
             session,
@@ -1072,9 +1092,7 @@ def approve_sales_invoice(
             para_birimi=fatura.para_birimi,
             borc=Decimal(fatura.genel_toplam).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
             alacak=Decimal("0.00"),
-            kur_degeri=Decimal(fatura.kur or Decimal("1.0000")).quantize(
-                RATE_QUANT, rounding=ROUND_HALF_UP
-            ),
+            kur_degeri=fatura_kur,
             vade_tarihi=fatura.vade_tarihi,
             kaynak_modul="fatura",
             kaynak_id=fatura.id,
@@ -1103,9 +1121,7 @@ def approve_sales_invoice(
                 para_birimi=fatura.para_birimi,
                 borc=rek_ind,
                 alacak=Decimal("0.00"),
-                kur_degeri=Decimal(fatura.kur or Decimal("1.0000")).quantize(
-                    RATE_QUANT, rounding=ROUND_HALF_UP
-                ),
+                kur_degeri=fatura_kur,
                 bagli_fatura_id=fatura.id,
                 kaynak_modul="fatura_reklamasyon",
                 kaynak_id=fatura.id,
@@ -1159,6 +1175,11 @@ def cancel_sales_invoice(
     gerekce: str,
 ) -> tuple[bool, list[str]]:
     """Satış faturasını zorunlu gerekçeyle iptal eder; onaylıysa bağlı cari borç ve doğrudan stok çıkışlarını geri alır."""
+    locked_fatura = lock_for_update(session, Faturalar, fatura.id)
+    if locked_fatura is None:
+        return False, ["Satış faturası kaydı bulunamadı."]
+    fatura = locked_fatura
+
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
     except KdvDonemKilitliError as exc:
@@ -1212,6 +1233,21 @@ def cancel_sales_invoice(
         return False, [
             f"Bu satış faturasına bağlı aktif 'Faturadan Düş' reklamasyonu ({active_rek_no}) bulunduğu için iptal edilemez. "
             "Önce bağlı reklamasyon kaydını iptal ediniz."
+        ]
+
+    active_konsinye_no = session.scalar(
+        select(KonsinyeKayitlari.konsinye_no)
+        .where(
+            KonsinyeKayitlari.firma_id == fatura.firma_id,
+            KonsinyeKayitlari.kaynak_fatura_id == fatura.id,
+            KonsinyeKayitlari.durum != "IPTAL",
+        )
+        .limit(1)
+    )
+    if active_konsinye_no is not None:
+        return False, [
+            f"Bu satış faturasına bağlı aktif konsinye kaydı ({active_konsinye_no}) bulunduğu için iptal edilemez. "
+            "Önce bağlı konsinye kaydını iptal ediniz."
         ]
 
     prev_durum = fatura.durum

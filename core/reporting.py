@@ -8,7 +8,7 @@ için bu modüldeki ortak yardımcıları kullanır.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
@@ -113,7 +113,7 @@ def _normalize_totals_rows(
 
 def _safe_excel_text(value: Any) -> Any:
     """Excel formül enjeksiyonuna karşı tehlikeli önekleri tek tırnakla etkisizleştirir."""
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
         return "'" + value
     return value
 
@@ -763,6 +763,10 @@ def send_table_export(
             download_name=f"{filename_prefix}_{stamp}.pdf",
         )
 
+    safe_title = _safe_excel_text(title)
+    safe_company_name = _safe_excel_text(resolve_company_name(company_name))
+    safe_filter_summary = _safe_excel_text(filter_summary) if filter_summary is not None else None
+    safe_columns = [replace(col, label=_safe_excel_text(col.label)) for col in columns]
     safe_rows = [_sanitize_excel_row(r) for r in rows]
     safe_totals_row = _sanitize_excel_row(totals_row) if totals_row is not None else None
     safe_totals_rows = (
@@ -771,8 +775,8 @@ def send_table_export(
     safe_extra_sections = (
         [
             ReportSection(
-                title=sec.title,
-                columns=sec.columns,
+                title=_safe_excel_text(sec.title),
+                columns=[replace(col, label=_safe_excel_text(col.label)) for col in sec.columns],
                 rows=[_sanitize_excel_row(r) for r in sec.rows],
                 totals_row=_sanitize_excel_row(sec.totals_row) if sec.totals_row is not None else None,
                 totals_rows=(
@@ -781,7 +785,9 @@ def send_table_export(
                     else None
                 ),
                 sheet_name=sec.sheet_name,
-                filter_summary=sec.filter_summary,
+                filter_summary=(
+                    _safe_excel_text(sec.filter_summary) if sec.filter_summary is not None else None
+                ),
             )
             for sec in extra_sections
         ]
@@ -790,14 +796,14 @@ def send_table_export(
     )
 
     buf = export_table_to_excel(
-        title=title,
-        columns=columns,
+        title=safe_title,
+        columns=safe_columns,
         rows=safe_rows,
         totals_row=safe_totals_row,
         totals_rows=safe_totals_rows,
-        company_name=company_name,
+        company_name=safe_company_name,
         report_date=report_date,
-        filter_summary=filter_summary,
+        filter_summary=safe_filter_summary,
         sheet_name=sheet_name or title,
         extra_sections=safe_extra_sections,
     )

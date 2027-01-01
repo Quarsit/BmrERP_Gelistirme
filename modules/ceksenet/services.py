@@ -1035,6 +1035,11 @@ def send_to_bank_collection(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Portföydeki alınan çek/senedi tahsile verilmek üzere bankaya devreder."""
+    locked_cek = lock_for_update(session, CekSenetler, cek.id)
+    if locked_cek is None:
+        return False, ["Çek/senet kaydı bulunamadı."]
+    cek = locked_cek
+
     if cek.yon != "ALINAN" or cek.durum != "PORTFOYDE":
         return False, ["Yalnızca portföydeki alınan çek/senetler bankaya tahsile verilebilir."]
 
@@ -1265,6 +1270,11 @@ def endorse_cek_senet(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """PORTFOYDE durumundaki Alınan Çek/Senedi tedarikçiye ciro eder (tedarikçi carisine BORÇ işlenir)."""
+    locked_cek = lock_for_update(session, CekSenetler, cek.id)
+    if locked_cek is None:
+        return False, ["Çek/senet kaydı bulunamadı."]
+    cek = locked_cek
+
     if cek.yon != "ALINAN" or cek.durum != "PORTFOYDE":
         return False, ["Yalnızca PORTFÖYDE durumundaki alınan çek/senetler ciro edilebilir."]
 
@@ -1368,6 +1378,11 @@ def mark_cek_senet_bounced(
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["Karşılıksız işlemi için en az 5 karakter uzunluğunda açıklama/gerekçe girmelisiniz."]
+
+    locked_cek = lock_for_update(session, CekSenetler, cek.id)
+    if locked_cek is None:
+        return False, ["Çek/senet kaydı bulunamadı."]
+    cek = locked_cek
 
     if cek.yon != "ALINAN":
         return False, ["Yalnızca alınan (müşteri) çek/senetler karşılıksız olarak işaretlenebilir."]

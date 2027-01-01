@@ -578,12 +578,18 @@ class CariFirmaBakiyeleri(TimestampMixin, Base):
         cur_alacak = (self.alacak_toplami or Decimal("0.00")).quantize(
             MONEY_QUANT, rounding=ROUND_HALF_UP
         )
-        self.borc_toplami = max(
-            Decimal("0.00"), (cur_borc - borc_q).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        )
-        self.alacak_toplami = max(
-            Decimal("0.00"), (cur_alacak - alacak_q).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        )
+        new_borc = (cur_borc - borc_q).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        new_alacak = (cur_alacak - alacak_q).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        if new_borc < Decimal("0.00"):
+            raise ValueError(
+                f"Cari bakiye borç toplamı ({cur_borc}) geri alınacak tutardan ({borc_q}) küçük olamaz."
+            )
+        if new_alacak < Decimal("0.00"):
+            raise ValueError(
+                f"Cari bakiye alacak toplamı ({cur_alacak}) geri alınacak tutardan ({alacak_q}) küçük olamaz."
+            )
+        self.borc_toplami = new_borc
+        self.alacak_toplami = new_alacak
         return self.net_bakiye
 
     def __repr__(self) -> str:

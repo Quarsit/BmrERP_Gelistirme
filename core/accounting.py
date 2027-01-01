@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from core.database import apply_for_update, lock_for_update
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
@@ -194,13 +195,14 @@ def get_or_create_cari_firma_bakiye(
     if pb not in PARA_BIRIMLERI:
         raise ValueError(f"Geçersiz para birimi: {para_birimi}")
 
-    rec = session.scalar(
-        select(CariFirmaBakiyeleri).where(
-            CariFirmaBakiyeleri.firma_id == firma_id,
-            CariFirmaBakiyeleri.cari_id == cari_id,
-            CariFirmaBakiyeleri.para_birimi == pb,
-        )
+    stmt = select(CariFirmaBakiyeleri).where(
+        CariFirmaBakiyeleri.firma_id == firma_id,
+        CariFirmaBakiyeleri.cari_id == cari_id,
+        CariFirmaBakiyeleri.para_birimi == pb,
     )
+    rec = session.execute(
+        apply_for_update(session, stmt).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if rec is None:
         rec = CariFirmaBakiyeleri(
             firma_id=firma_id,
@@ -249,13 +251,14 @@ def reverse_cari_firma_bakiye_delta(
 ) -> CariFirmaBakiyeleri | None:
     """Seçili firma ve para birimi için daha önce işlenmiş borç/alacak tutarını geri alır."""
     pb = code_upper(para_birimi)
-    rec = session.scalar(
-        select(CariFirmaBakiyeleri).where(
-            CariFirmaBakiyeleri.firma_id == firma_id,
-            CariFirmaBakiyeleri.cari_id == cari_id,
-            CariFirmaBakiyeleri.para_birimi == pb,
-        )
+    stmt = select(CariFirmaBakiyeleri).where(
+        CariFirmaBakiyeleri.firma_id == firma_id,
+        CariFirmaBakiyeleri.cari_id == cari_id,
+        CariFirmaBakiyeleri.para_birimi == pb,
     )
+    rec = session.execute(
+        apply_for_update(session, stmt).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if rec is None:
         return None
     rec.reverse_entry(borc=borc, alacak=alacak)
@@ -448,7 +451,7 @@ def cancel_cari_hareket(session: Session, hareket_id: int | None) -> CariHareket
     """Cari hareketi iptal durumuna çeker ve firma cari bakiyesindeki etkisini geri alır."""
     if hareket_id is None:
         return None
-    hareket = session.get(CariHareketleri, hareket_id)
+    hareket = lock_for_update(session, CariHareketleri, hareket_id)
     if hareket is None:
         return None
     if hareket.aktif:
@@ -1264,16 +1267,18 @@ def _convert_statement_amount(
         src_try_rate = Decimal(row_rate).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
     else:
         tcmb_src, _ = get_tcmb_rate_for_date(session, tx_date, src)
-        src_try_rate = Decimal(tcmb_src or Decimal("1.0000")).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+        src_try_rate = Decimal(tcmb_src).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
 
     if dst == "TRY":
         dst_try_rate = Decimal("1.0000")
     else:
         tcmb_dst, _ = get_tcmb_rate_for_date(session, tx_date, dst)
-        dst_try_rate = Decimal(tcmb_dst or Decimal("1.0000")).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+        dst_try_rate = Decimal(tcmb_dst).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
 
-    if dst_try_rate <= Decimal("0.0000"):
-        dst_try_rate = Decimal("1.0000")
+    if src_try_rate <= Decimal("0.0000") or dst_try_rate <= Decimal("0.0000"):
+        raise ValueError(
+            f"{src}/{dst} ({tx_date.strftime('%d.%m.%Y')}) için geçerli bir kur bulunamadı."
+        )
 
     effective_rate = (src_try_rate / dst_try_rate).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
     converted = (amt * src_try_rate / dst_try_rate).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)

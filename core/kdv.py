@@ -848,9 +848,19 @@ def _collect_gcb_and_ihrac_kayitli_rows(
         )
 
         pb = (r["para_birimi"] or "USD").upper()
-        f_kur = Decimal(str(r["kur"] or Decimal("1.0000"))).quantize(
-            RATE_QUANT, rounding=ROUND_HALF_UP
-        )
+        if pb == "TRY":
+            f_kur = Decimal("1.0000")
+        else:
+            raw_kur = r.get("kur")
+            f_kur = (
+                Decimal(str(raw_kur)).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+                if raw_kur is not None and str(raw_kur).strip() != ""
+                else Decimal("0.0000")
+            )
+            if f_kur <= Decimal("0.0000"):
+                raise ValueError(
+                    f"Fatura {r.get('fatura_no') or r.get('fatura_id')} ({pb}) için geçerli bir kur tanımlı değil."
+                )
         doviz_matrah = _q2(r["ara_toplam"])
         kesim_tl = _to_try(doviz_matrah, pb, f_kur)
         kapanis_kuru_raw = r.get("kapanis_kuru")

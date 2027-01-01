@@ -101,7 +101,7 @@ def _safe_excel_text(value: Any) -> str:
     if value is None:
         return ""
     text = str(value)
-    if text and text[0] in ("=", "+", "-", "@"):
+    if text.lstrip().startswith(("=", "+", "-", "@")):
         return f"'{text}"
     return text
 

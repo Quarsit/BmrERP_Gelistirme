@@ -736,10 +736,12 @@ def siparis_gider_ekle(siparis_id: int):
         else:
             try:
                 kur_degeri, _ = get_tcmb_rate_for_date(db, islem_tarihi, para_birimi)
-            except KurBulunamadiError:
-                kur_degeri = Decimal(str(siparis.tcmb_kuru or "1.0000")).quantize(
-                    RATE_QUANT, rounding=ROUND_HALF_UP
+            except KurBulunamadiError as exc:
+                flash_error(
+                    f"{para_birimi} gideri için {islem_tarihi.strftime('%d.%m.%Y')} tarihli TCMB kuru bulunamadı ({exc}). "
+                    "Lütfen manuel kur değeri giriniz veya TCMB kurunu senkronize ediniz."
                 )
+                return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
         if kur_degeri <= Decimal("0"):
             flash_error("Kur değeri sıfırdan büyük olmalıdır.")
             return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))

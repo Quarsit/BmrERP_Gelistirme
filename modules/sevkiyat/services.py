@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from core.attachments import count_attachments_by_source, list_attachments
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import Base, safe_commit
+from core.database import Base, lock_for_update, safe_commit
 from core.gcb import get_company_gcb
 from core.inventory import (
     SHIPPABLE_ORDER_STATUSES,
@@ -479,6 +479,10 @@ def complete_shipment(
 ) -> tuple[bool, list[str]]:
     """Sevkiyatı SEVK_EDILDI onaylar: stok lotlarını 'Sevk Edildi' yapar, hareket ve sipariş durumunu atomik günceller."""
     _ = user_id
+    locked_svk = lock_for_update(session, Sevkiyatlar, sevkiyat.id)
+    if locked_svk is None:
+        return False, ["Sevkiyat kaydı bulunamadı."]
+    sevkiyat = locked_svk
     if sevkiyat.durum != "HAZIRLANIYOR":
         return False, [
             f"Yalnızca 'HAZIRLANIYOR' durumundaki sevkiyatlar onaylanabilir (Mevcut: {sevkiyat.durum})."
@@ -558,6 +562,10 @@ def cancel_shipment(
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
+    locked_svk = lock_for_update(session, Sevkiyatlar, sevkiyat.id)
+    if locked_svk is None:
+        return False, ["Sevkiyat kaydı bulunamadı."]
+    sevkiyat = locked_svk
     if sevkiyat.durum != "HAZIRLANIYOR":
         return False, [
             f"Yalnızca 'HAZIRLANIYOR' durumundaki sevkiyatlar iptal edilebilir (Mevcut: {sevkiyat.durum})."

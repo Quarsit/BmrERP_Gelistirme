@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from core.accounting import apply_cari_firma_bakiye_delta, reverse_cari_firma_bakiye_delta
 from core.audit import log_audit
-from core.database import Base, safe_commit
+from core.database import Base, lock_for_update, safe_commit
 from core.inventory import get_lot_landed_cost_usd
 from core.models import (
     MONEY_QUANT,
@@ -1457,7 +1457,7 @@ def post_dagitim_to_cari(
     user_id: int | None = None,
 ) -> tuple[bool, str, int]:
     """Dağıtım kaydını ortağın cari hesabına alacak olarak işler."""
-    dag = session.get(OrtaklikDagitimlari, dagitim_id)
+    dag = lock_for_update(session, OrtaklikDagitimlari, dagitim_id)
     if dag is None or dag.ortaklik_id != ortaklik.id:
         return False, "Dağıtım kaydı bulunamadı.", 404
     if dag.cari_hareket_id is not None:
@@ -1517,7 +1517,7 @@ def revert_dagitim_from_cari(
     dagitim_id: int,
 ) -> tuple[bool, str, int]:
     """Cariye işlenmiş dağıtımın CariHareketleri kaydını gerçekten siler ve bakiyeyi geri alır."""
-    dag = session.get(OrtaklikDagitimlari, dagitim_id)
+    dag = lock_for_update(session, OrtaklikDagitimlari, dagitim_id)
     if dag is None or dag.ortaklik_id != ortaklik.id:
         return False, "Dağıtım kaydı bulunamadı.", 404
     if dag.cari_hareket_id is None:

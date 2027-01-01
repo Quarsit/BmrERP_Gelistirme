@@ -16,7 +16,7 @@ from sqlalchemy import and_, desc, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from core.accounting import create_cari_hareket
-from core.database import Base
+from core.database import Base, apply_for_update
 from core.kdv import assert_kdv_donemi_acik
 from core.models import Firmalar, Urunler
 from core.tcmb import convert_amount_to_usd, get_usd_conversion_rate
@@ -818,7 +818,11 @@ def update_lot_status_and_record_movement(
     if lot_tbl is None:
         return
 
-    lot_row = session.execute(select(lot_tbl).where(lot_tbl.c.id == lot_id)).mappings().first()
+    lot_row = (
+        session.execute(apply_for_update(session, select(lot_tbl).where(lot_tbl.c.id == lot_id)))
+        .mappings()
+        .first()
+    )
     if lot_row is None:
         return
 

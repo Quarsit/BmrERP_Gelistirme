@@ -18,7 +18,7 @@ from core.accounting import (
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import lock_for_update, safe_commit
 from core.excel_import import (
     normalize_header_text,
     parse_excluded_slab_numbers_csv,
@@ -1842,8 +1842,15 @@ def create_bulk_stock_movements(
     created_children: list[StokLotlari] = []
 
     try:
+        locked_lots: dict[int, StokLotlari] = {}
+        for lid in sorted({int(entry["lot"].id) for entry in prepared}):
+            locked = lock_for_update(session, StokLotlari, lid)
+            if locked is None:
+                raise ValueError(f"Stok lotu (ID: {lid}) bulunamadı.")
+            locked_lots[lid] = locked
+
         for entry in prepared:
-            lot: StokLotlari = entry["lot"]
+            lot = locked_lots[int(entry["lot"].id)]
             miktar = entry["miktar"]
             transfer_adet = entry["transfer_adet"]
             birim_fiyat = entry["birim_fiyat"]

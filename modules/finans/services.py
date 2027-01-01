@@ -402,12 +402,18 @@ def cancel_cari_payment(
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
-    if not hareket.aktif or hareket.durum == "İPTAL":
-        return False, ["Bu finans hareketi zaten iptal edilmiş."]
 
+    # Kilit sırası: KasaBanka -> KasaBankaHareketleri -> CariHareketleri -> CariFirmaBakiyeleri
     hesap = lock_for_update(session, KasaBanka, hareket.kasa_banka_id)
     if hesap is None:
         return False, ["Bağlı Kasa/Banka hesabı bulunamadı."]
+
+    locked_hareket = lock_for_update(session, KasaBankaHareketleri, hareket.id)
+    if locked_hareket is None:
+        return False, ["Finans hareketi bulunamadı."]
+    hareket = locked_hareket
+    if not hareket.aktif or hareket.durum == "İPTAL":
+        return False, ["Bu finans hareketi zaten iptal edilmiş."]
 
     tutar = Decimal(hareket.tutar or Decimal("0.00")).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
     try:

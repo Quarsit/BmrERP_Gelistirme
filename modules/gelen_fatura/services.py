@@ -662,6 +662,11 @@ def approve_gelen_fatura(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Gelen faturayı ONAYLANDI yapar ve tedarikçi carisine atomik ALACAK kaydı işler."""
+    locked_fatura = lock_for_update(session, GelenFaturalar, fatura.id)
+    if locked_fatura is None:
+        return False, ["Gelen fatura kaydı bulunamadı."]
+    fatura = locked_fatura
+
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
     except KdvDonemKilitliError as exc:
@@ -681,6 +686,20 @@ def approve_gelen_fatura(
     cari_unvan = cari_obj.unvan if cari_obj is not None else f"Cari #{fatura.cari_id}"
 
     try:
+        pb = (fatura.para_birimi or "TRY").upper()
+        if pb == "TRY":
+            fatura_kur = Decimal("1.0000")
+        else:
+            fatura_kur = (
+                Decimal(fatura.kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+                if fatura.kur is not None
+                else Decimal("0.0000")
+            )
+            if fatura_kur <= Decimal("0.0000"):
+                raise ValueError(
+                    f"Gelen fatura {fatura.fatura_no} ({pb}) için geçerli bir kur değeri tanımlı olmalıdır."
+                )
+
         desc_parts = [fatura.fatura_no, fatura.gider_tipi_etiketi]
         if fatura.tevkifat_orani:
             desc_parts.append(f"Tevkifat {fatura.tevkifat_orani}")
@@ -697,9 +716,7 @@ def approve_gelen_fatura(
             para_birimi=fatura.para_birimi,
             borc=Decimal("0.00"),
             alacak=genel_toplam,
-            kur_degeri=Decimal(fatura.kur or Decimal("1.0000")).quantize(
-                RATE_QUANT, rounding=ROUND_HALF_UP
-            ),
+            kur_degeri=fatura_kur,
             vade_tarihi=fatura.vade_tarihi,
             kaynak_modul="gelen_fatura",
             kaynak_id=fatura.id,
@@ -876,9 +893,6 @@ def mark_gelen_fatura_paid(
         ]
 
     pay_date = odeme_tarihi or date.today()
-    kur_degeri = Decimal(fatura.kur or Decimal("1.0000")).quantize(
-        RATE_QUANT, rounding=ROUND_HALF_UP
-    )
     yeni_kalan = (kalan_bakiye - pay_amount).quantize(
         MONEY_QUANT, rounding=ROUND_HALF_UP
     )
@@ -887,6 +901,20 @@ def mark_gelen_fatura_paid(
     odeme_etiketi = "Gelen Fatura Ödemesi" if new_durum == "ODENDI" else "Gelen Fatura Kısmi Ödemesi"
 
     try:
+        pb = (fatura.para_birimi or "TRY").upper()
+        if pb == "TRY":
+            kur_degeri = Decimal("1.0000")
+        else:
+            kur_degeri = (
+                Decimal(fatura.kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+                if fatura.kur is not None
+                else Decimal("0.0000")
+            )
+            if kur_degeri <= Decimal("0.0000"):
+                raise ValueError(
+                    f"Gelen fatura {fatura.fatura_no} ({pb}) için geçerli bir kur değeri tanımlı olmalıdır."
+                )
+
         validate_gecmis_tarihli_cikis(
             session,
             hesap,
@@ -987,6 +1015,11 @@ def cancel_gelen_fatura(
         return False, [
             "Fatura iptal edilirken bağlı belge ekleri VUK muhafaza yükümlülüğü gereği fiziksel olarak silinemez."
         ]
+
+    locked_fatura = lock_for_update(session, GelenFaturalar, fatura.id)
+    if locked_fatura is None:
+        return False, ["Gelen fatura kaydı bulunamadı."]
+    fatura = locked_fatura
 
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)

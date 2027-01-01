@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 from core.accounting import calculate_tax_breakdown, create_cari_hareket
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import lock_for_update, safe_commit
 from core.excel_import import parse_mapped_excel_rows
 from core.inventory import (
     create_slabs_from_cutting_order,
@@ -517,6 +517,10 @@ def complete_cutting_order(
 ) -> tuple[UretimEmirleri | None, list[dict[str, Any]], list[str]]:
     """Kesim emrini tamamlar: tekil plakaları üretir, fire ve giydirilmiş maliyeti dağıtır, fason carisine işler."""
     errors: list[str] = []
+    locked_emir = lock_for_update(session, UretimEmirleri, emir.id)
+    if locked_emir is None:
+        return None, [], ["Üretim emri kaydı bulunamadı."]
+    emir = locked_emir
     if emir.durum != "KESİMDE":
         return None, [], [f"Yalnızca KESİMDE durumundaki emirler tamamlanabilir (Mevcut: {emir.durum})."]
 
@@ -845,6 +849,10 @@ def cancel_cutting_order(
     gerekce: str = "",
 ) -> tuple[bool, str]:
     """Henüz tamamlanmamış (KESİMDE) kesim emrini iptal eder ve ana bloğu tekrar 'Stokta' durumuna alır."""
+    locked_emir = lock_for_update(session, UretimEmirleri, emir.id)
+    if locked_emir is None:
+        return False, "Üretim emri kaydı bulunamadı."
+    emir = locked_emir
     if emir.durum != "KESİMDE":
         return False, f"Yalnızca KESİMDE durumundaki emirler iptal edilebilir (Mevcut: {emir.durum})."
 

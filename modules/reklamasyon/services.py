@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 from core.accounting import cancel_cari_hareket, create_cari_hareket
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import lock_for_update, safe_commit
 from core.inventory import (
     get_order_snapshot,
     get_sales_invoice_snapshot,
@@ -198,6 +198,20 @@ def _post_reklamasyon_cari_alacak(
         else f"{cn.reklamasyon_no} - Kullanılabilir Reklamasyon Kredisi{ref_suffix}"
     )
 
+    pb = (cn.para_birimi or "TRY").upper()
+    if pb == "TRY":
+        cn_kur = Decimal("1.0000")
+    else:
+        cn_kur = (
+            Decimal(cn.kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+            if cn.kur is not None
+            else Decimal("0.0000")
+        )
+        if cn_kur <= Decimal("0.0000"):
+            raise ValueError(
+                f"Reklamasyon {cn.reklamasyon_no} ({pb}) için geçerli bir kur değeri tanımlı olmalıdır."
+            )
+
     ch = create_cari_hareket(
         session,
         firma_id=cn.firma_id,
@@ -211,7 +225,7 @@ def _post_reklamasyon_cari_alacak(
         para_birimi=cn.para_birimi,
         borc=Decimal("0.00"),
         alacak=Decimal(cn.tutar).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
-        kur_degeri=Decimal(cn.kur or Decimal("1.0000")).quantize(RATE_QUANT, rounding=ROUND_HALF_UP),
+        kur_degeri=cn_kur,
         bagli_fatura_id=cn.kaynak_fatura_id if is_direct_deduct else None,
         bagli_siparis_id=cn.kaynak_proforma_id,
         kaynak_modul="reklamasyon",
@@ -292,8 +306,10 @@ def create_reklamasyon(
     kaynak_fatura_id = int(raw_ftr_id) if raw_ftr_id.isdigit() else None
     kaynak_fatura_no = (str(form.get("kaynak_fatura_no") or "").strip().upper()[:60]) or None
 
-    if uygulama_tipi == "FATURADAN_DUS" and kaynak_fatura_id is None and not kaynak_fatura_no:
-        errors.append("'Faturadan Düş' seçeneği için kaynak satış faturası seçilmelidir.")
+    if uygulama_tipi == "FATURADAN_DUS" and kaynak_fatura_id is None:
+        errors.append(
+            "'Faturadan Düş' seçeneği için sistemde kayıtlı bir kaynak satış faturası seçilmelidir."
+        )
 
     if kaynak_proforma_id is not None:
         ord_snap = get_order_snapshot(session, kaynak_proforma_id)
@@ -441,6 +457,11 @@ def approve_reklamasyon(
     approver: Kullanicilar | None = None,
 ) -> tuple[bool, list[str]]:
     """ONAY_BEKLIYOR durumundaki reklamasyonu onaylar, cari ALACAK işler ve denetim izine yazar."""
+    locked_cn = lock_for_update(session, Reklamasyonlar, cn.id)
+    if locked_cn is None:
+        return False, ["Reklamasyon kaydı bulunamadı."]
+    cn = locked_cn
+
     if cn.durum != "ONAY_BEKLIYOR":
         return False, [
             f"Yalnızca 'ONAY_BEKLIYOR' durumundaki reklamasyonlar onaylanabilir (Mevcut: {cn.durum_etiketi})."
@@ -505,6 +526,10 @@ def cancel_reklamasyon(
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
+    locked_cn = lock_for_update(session, Reklamasyonlar, cn.id)
+    if locked_cn is None:
+        return False, ["Reklamasyon kaydı bulunamadı."]
+    cn = locked_cn
     if cn.durum == "IPTAL":
         return False, ["Bu reklamasyon zaten İPTAL durumundadır."]
 
