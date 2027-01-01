@@ -495,9 +495,11 @@ def complete_shipment(
     for k in sevkiyat.kalemler:
         info = lot_map.get(k.stok_lot_id)
         if info is None:
+            session.rollback()
             return False, [f"Sevkiyat kalemindeki stok lotu (ID: {k.stok_lot_id}) bulunamadı."]
-        if info.get("durum") == "Sevk Edildi":
-            return False, [f"'{info['display_code']}' stoğu zaten 'Sevk Edildi' durumunda."]
+        if info.get("durum") in ("Sevk Edildi", "Tükendi (Kesildi)"):
+            session.rollback()
+            return False, [f"'{info['display_code']}' stoğu zaten '{info.get('durum')}' durumunda."]
 
     container_ref = sevkiyat.konteyner_no or sevkiyat.arac_plaka or "-"
     try:
@@ -510,13 +512,16 @@ def complete_shipment(
                 tarih=sevkiyat.sevkiyat_tarihi,
                 belge_no=sevkiyat.sevkiyat_no,
                 aciklama=f"Sevkiyat Çıkışı ({sevkiyat.sevkiyat_no} - Konteyner: {container_ref})",
+                disallow_statuses=("Sevk Edildi", "Tükendi (Kesildi)"),
             )
 
         sevkiyat.durum = "SEVK_EDILDI"
         session.flush()
 
         # Siparişin tüm bağlı lotları sevk edildiyse TAMAMLANDI, aksi halde KISMİ SEVK
-        order_info = get_order_detail_for_shipment(session, sevkiyat.siparis_id)
+        order_info = get_order_detail_for_shipment(
+            session, sevkiyat.siparis_id, for_update=True
+        )
         new_order_status = "TAMAMLANDI"
         if order_info is not None:
             all_order_lot_ids = {int(it["stok_lot_id"]) for it in order_info.get("shippable_items", [])}
@@ -659,6 +664,10 @@ def update_shipment_export_info(
     form: dict[str, Any],
 ) -> tuple[bool, list[str]]:
     """Sevkiyatın konşimento (BL), GÇB, gemi/sefer, liman, ETD/ETA, Free Time ve lojistik alanlarını günceller."""
+    locked_svk = lock_for_update(session, Sevkiyatlar, sevkiyat.id)
+    if locked_svk is None:
+        return False, ["Sevkiyat kaydı bulunamadı."]
+    sevkiyat = locked_svk
     if sevkiyat.durum == "İPTAL":
         return False, ["İptal edilmiş sevkiyatın ihracat operasyon bilgileri güncellenemez."]
 

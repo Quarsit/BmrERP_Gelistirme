@@ -17,7 +17,7 @@ from core.accounting import (
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import Base, apply_for_update, lock_for_update, safe_commit
+from core.database import lock_for_update, safe_commit
 from core.inventory import (
     get_order_snapshot,
     get_sales_invoice_snapshot,
@@ -166,15 +166,8 @@ def record_cari_payment(
     fatura_snap: dict[str, Any] | None = None
     raw_fatura = str(form.get("fatura_id") or "").strip()
     if raw_fatura.isdigit():
-        ftr_tbl = Base.metadata.tables.get("faturalar")
-        if ftr_tbl is not None:
-            session.execute(
-                apply_for_update(
-                    session,
-                    select(ftr_tbl.c.id).where(ftr_tbl.c.id == int(raw_fatura)),
-                )
-            ).scalar_one_or_none()
-        fatura_snap = get_sales_invoice_snapshot(session, int(raw_fatura))
+        # Kanonik kilit sırası: KasaBanka (yukarıda kilitlendi) -> Faturalar
+        fatura_snap = get_sales_invoice_snapshot(session, int(raw_fatura), for_update=True)
         if fatura_snap is None or fatura_snap.get("firma_id") != resolved_firma:
             errors.append("İlişkilendirilen satış faturası bulunamadı veya aktif firmaya ait değil.")
         elif cari is not None and fatura_snap.get("cari_id") != cari.id:
@@ -947,10 +940,20 @@ def save_nakit_plan_kalemi(
         tutar = Decimal("0.00")
         errors.append("Tutar geçerli bir sayı olmalıdır.")
 
-    if kalem is not None and kalem.kasa_hareket_id is not None and (
-        kalem.tarih != tarih_val or kalem.yon != yon or kalem.tutar != tutar or kalem.para_birimi != para_birimi
-    ):
-        errors.append("Kasa/Banka hareketine bağlı gerçekleşmiş kalemin tarih, yön, tutar ve para birimi değiştirilemez; önce 'Bekliyor Yap' ile geri alınız.")
+    if kalem is not None:
+        locked_kalem = lock_for_update(session, NakitPlanKalemleri, kalem.id)
+        if locked_kalem is None:
+            return None, ["Nakit plan kalemi bulunamadı."]
+        kalem = locked_kalem
+        if kalem.kasa_hareket_id is not None and (
+            kalem.tarih != tarih_val
+            or kalem.yon != yon
+            or kalem.tutar != tutar
+            or kalem.para_birimi != para_birimi
+        ):
+            errors.append(
+                "Kasa/Banka hareketine bağlı gerçekleşmiş kalemin tarih, yön, tutar ve para birimi değiştirilemez; önce 'Bekliyor Yap' ile geri alınız."
+            )
 
     if errors:
         return None, errors

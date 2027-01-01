@@ -794,9 +794,9 @@ def validate_and_save_kasabanka(
         return None, errors
 
     is_new_kb = instance is None
+    resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
     if instance is None:
         instance = KasaBanka()
-        resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
         if resolved_firma is not None:
             instance.firma_id = resolved_firma
         session.add(instance)
@@ -804,6 +804,9 @@ def validate_and_save_kasabanka(
         locked_instance = lock_for_update(session, KasaBanka, instance.id)
         if locked_instance is None:
             return None, ["Güncellenecek Kasa/Banka hesabı bulunamadı."]
+        if resolved_firma is not None and locked_instance.firma_id != resolved_firma:
+            session.rollback()
+            return None, ["Güncellenecek Kasa/Banka hesabı aktif firmaya ait değil."]
         instance = locked_instance
 
     instance.hesap_kodu = hesap_kodu

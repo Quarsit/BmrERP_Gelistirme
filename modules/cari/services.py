@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from urllib.parse import urlencode
@@ -53,7 +53,7 @@ from core.models import (
     KasaBankaHareketleri,
     KdvOranlari,
 )
-from core.tcmb import get_tcmb_rate_for_date
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date
 from core.utils import (
     code_upper,
     code_upper_opt,
@@ -353,6 +353,7 @@ def _validate_hareket_form(
     firma_id: int,
     fallback_cari_id: int | None = None,
     exclude_cari_hareket_id: int | None = None,
+    lock_for_write: bool = False,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     errors: list[str] = []
 
@@ -411,7 +412,12 @@ def _validate_hareket_form(
     hesap: KasaBanka | None = None
     if tip_meta is not None and tip_meta["kasa_gerekli"]:
         raw_kb = str(form.get("kasa_banka_hesap_id") or form.get("kasa_banka_id") or "").strip()
-        hesap = session.get(KasaBanka, int(raw_kb)) if raw_kb.isdigit() else None
+        if raw_kb.isdigit():
+            hesap = (
+                lock_for_update(session, KasaBanka, int(raw_kb))
+                if lock_for_write
+                else session.get(KasaBanka, int(raw_kb))
+            )
         if hesap is None or not hesap.aktif:
             errors.append("Bu işlem tipi için aktif bir Kasa / Banka hesabı seçilmelidir.")
         elif hesap.firma_id is not None and hesap.firma_id != firma_id:
@@ -440,7 +446,12 @@ def _validate_hareket_form(
     bagli_fatura_id, alis_kapama_id = _parse_settlement_target(form)
     fatura_snap: dict[str, Any] | None = None
     if bagli_fatura_id is not None:
-        fatura_snap = get_sales_invoice_snapshot(session, bagli_fatura_id)
+        # Kanonik kilit sırası: KasaBanka (yukarıda kilitlendi) -> Faturalar
+        fatura_snap = get_sales_invoice_snapshot(
+            session,
+            bagli_fatura_id,
+            for_update=lock_for_write,
+        )
         if fatura_snap is None or fatura_snap.get("firma_id") != firma_id:
             errors.append("Bağlanan satış faturası bulunamadı veya aktif firmaya ait değil.")
             bagli_fatura_id = None
@@ -665,9 +676,14 @@ def create_cari_hareket_full(
         return cikis_h, errs
 
     parsed, errors = _validate_hareket_form(
-        session, form, firma_id=resolved_firma, fallback_cari_id=fallback_cari_id
+        session,
+        form,
+        firma_id=resolved_firma,
+        fallback_cari_id=fallback_cari_id,
+        lock_for_write=True,
     )
     if errors or parsed is None:
+        session.rollback()
         return None, errors
 
     cari: Cariler = parsed["cari"]
@@ -898,8 +914,10 @@ def update_cari_hareket_full(
         firma_id=resolved_firma,
         fallback_cari_id=hareket.cari_id,
         exclude_cari_hareket_id=hareket.id,
+        lock_for_write=True,
     )
     if errors or parsed is None:
+        session.rollback()
         return None, errors
 
     onceki_snap = _hareket_audit_snapshot(hareket)
@@ -958,10 +976,37 @@ def update_cari_hareket_full(
         if locked_hareket is None or not is_hareket_editable_in_cari(locked_hareket):
             raise ValueError("Bu hareket güncellenemez (iptal edilmiş veya bağlı belge).")
         hareket = locked_hareket
-        if old_partner is not None:
-            old_partner = locked_ch_map.get(old_partner.id)
-        if old_kb_hrk is not None:
-            old_kb_hrk = lock_for_update(session, KasaBankaHareketleri, old_kb_hrk.id)
+
+        # Kilit alındıktan sonra bağlı Kasa/Banka ve karşı cari hareketlerini taze olarak yeniden oku
+        refreshed_partner = _find_partner_hareket(session, hareket)
+        if refreshed_partner is not None:
+            if refreshed_partner.id in locked_ch_map:
+                old_partner = locked_ch_map.get(refreshed_partner.id)
+            else:
+                old_partner = lock_for_update(session, CariHareketleri, refreshed_partner.id)
+        else:
+            old_partner = None
+
+        refreshed_kb_hrk: KasaBankaHareketleri | None = (
+            session.get(KasaBankaHareketleri, hareket.kasa_banka_hareket_id)
+            if hareket.kasa_banka_hareket_id
+            else None
+        )
+        if refreshed_kb_hrk is None:
+            refreshed_kb_hrk = session.scalar(
+                select(KasaBankaHareketleri).where(
+                    KasaBankaHareketleri.cari_hareket_id == hareket.id,
+                    KasaBankaHareketleri.aktif.is_(True),
+                )
+            )
+        if refreshed_kb_hrk is not None:
+            if refreshed_kb_hrk.aktif and refreshed_kb_hrk.kasa_banka_id not in locked_kb_map:
+                locked_kb_map[refreshed_kb_hrk.kasa_banka_id] = lock_for_update(
+                    session, KasaBanka, refreshed_kb_hrk.kasa_banka_id
+                )
+            old_kb_hrk = lock_for_update(session, KasaBankaHareketleri, refreshed_kb_hrk.id)
+        else:
+            old_kb_hrk = None
 
         # 1) Eski ana cari bakiye etkisini geri al
         reverse_cari_firma_bakiye_delta(
@@ -1024,15 +1069,33 @@ def update_cari_hareket_full(
                     elif (
                         old_kb_hrk.islem_turu == "TAHSILAT"
                         and new_kb_turu == "TAHSILAT"
-                        and net_delta < Decimal("0.00")
                     ):
-                        validate_gecmis_tarihli_cikis(
-                            session,
-                            new_hesap,
-                            tarih=old_kb_hrk.tarih,
-                            tutar=-net_delta,
-                            haric_hareket_id=None,
-                        )
+                        if parsed["tarih"] > old_kb_hrk.tarih:
+                            # Tahsilat ileri tarihe taşındığında ara günlerde old_kb_tutar kadar çıkış oluşur
+                            validate_gecmis_tarihli_cikis(
+                                session,
+                                new_hesap,
+                                tarih=old_kb_hrk.tarih,
+                                tutar=old_kb_tutar,
+                                haric_hareket_id=None,
+                                bugun=parsed["tarih"] - timedelta(days=1),
+                            )
+                            if net_delta < Decimal("0.00"):
+                                validate_gecmis_tarihli_cikis(
+                                    session,
+                                    new_hesap,
+                                    tarih=parsed["tarih"],
+                                    tutar=-net_delta,
+                                    haric_hareket_id=None,
+                                )
+                        elif net_delta < Decimal("0.00"):
+                            validate_gecmis_tarihli_cikis(
+                                session,
+                                new_hesap,
+                                tarih=old_kb_hrk.tarih,
+                                tutar=-net_delta,
+                                haric_hareket_id=None,
+                            )
                     if net_delta != Decimal("0.00"):
                         new_hesap.apply_balance_change(net_delta)
                 else:
@@ -1316,10 +1379,22 @@ def cancel_cari_hareket_full(
     resolved_firma = hareket.firma_id
 
     try:
-        # 1) Bağlı Kasa/Banka hareketini kilitle ve geri al
+        # 1) Bağlı Kasa/Banka hareketini kilitli hareketten yeniden okuyup kilitle ve geri al
         kb_hrk: KasaBankaHareketleri | None = None
-        if kb_hrk_preview is not None:
-            kb_hrk = lock_for_update(session, KasaBankaHareketleri, kb_hrk_preview.id)
+        refreshed_kb_ref: KasaBankaHareketleri | None = (
+            session.get(KasaBankaHareketleri, hareket.kasa_banka_hareket_id)
+            if hareket.kasa_banka_hareket_id
+            else None
+        )
+        if refreshed_kb_ref is None:
+            refreshed_kb_ref = session.scalar(
+                select(KasaBankaHareketleri).where(
+                    KasaBankaHareketleri.cari_hareket_id == hareket.id,
+                    KasaBankaHareketleri.aktif.is_(True),
+                )
+            )
+        if refreshed_kb_ref is not None:
+            kb_hrk = lock_for_update(session, KasaBankaHareketleri, refreshed_kb_ref.id)
         if kb_hrk is not None and kb_hrk.aktif:
             hesap = (
                 locked_hesap
@@ -1343,10 +1418,14 @@ def cancel_cari_hareket_full(
             kb_hrk.durum = "İPTAL"
             kb_hrk.aciklama = f"{kb_hrk.aciklama} | İPTAL: {tr_upper(clean_reason)}"[:300]
 
-        # 2) Karşı Cari transfer/mahsup hareketini geri al (artan ID sırasıyla önceden kilitlendi)
-        partner: CariHareketleri | None = (
-            locked_ch_map.get(partner_ref.id) if partner_ref is not None else None
-        )
+        # 2) Karşı Cari transfer/mahsup hareketini kilit altında yeniden okuyup geri al
+        refreshed_partner_ref = _find_partner_hareket(session, hareket)
+        partner: CariHareketleri | None = None
+        if refreshed_partner_ref is not None:
+            if refreshed_partner_ref.id in locked_ch_map:
+                partner = locked_ch_map.get(refreshed_partner_ref.id)
+            else:
+                partner = lock_for_update(session, CariHareketleri, refreshed_partner_ref.id)
         if partner is not None and partner.aktif:
             if partner.firma_id is not None:
                 reverse_cari_firma_bakiye_delta(
@@ -3171,17 +3250,21 @@ def execute_kur_farki_islem(
         ).all()
     )
 
-    calc = calculate_kur_farki(
-        session,
-        firma_id=resolved_firma,
-        cari=cari,
-        para_birimi=para_birimi,
-        yontem=yontem,
-        degerleme_tarihi=degerleme_tarihi,
-        manuel_kur=manuel_kur,
-        kdv_orani=kdv_orani,
-        kdv_modu=kdv_modu,
-    )
+    try:
+        calc = calculate_kur_farki(
+            session,
+            firma_id=resolved_firma,
+            cari=cari,
+            para_birimi=para_birimi,
+            yontem=yontem,
+            degerleme_tarihi=degerleme_tarihi,
+            manuel_kur=manuel_kur,
+            kdv_orani=kdv_orani,
+            kdv_modu=kdv_modu,
+        )
+    except KurBulunamadiError as exc:
+        session.rollback()
+        return None, [str(exc)]
     chosen_rows = [r for r in calc["rows"] if r["row_key"] in selected_set]
     if not chosen_rows:
         session.rollback()

@@ -27,6 +27,7 @@ from core.models import (
     KasaBanka,
     KdvOranlari,
     OdemeSekilleri,
+    Reklamasyonlar,
     TasCinsleri,
     TeslimSekilleri,
     TevkifatOranlari,
@@ -34,6 +35,7 @@ from core.models import (
 )
 from core.params import normalize_gtip_input, normalize_port_input
 from core.reklamasyon import (
+    list_mahsuplar_for_target,
     parse_mahsup_selections_from_form,
     release_target_reklamasyon_mahsuplari,
     sync_target_reklamasyon_mahsuplari,
@@ -1211,9 +1213,26 @@ def create_siparis_revision(
         cariye_yansiyan_kdv=siparis.cariye_yansiyan_kdv,
         genel_toplam=siparis.genel_toplam,
         cari_borc_tutari=siparis.cari_borc_tutari,
+        reklamasyon_indirim_tutari=siparis.reklamasyon_indirim_tutari,
     )
     session.add(new_record)
     session.flush()
+
+    # Kanonik kilit sırası: Siparisler -> Reklamasyonlar -> stok_lotlari
+    # Eski siparişe bağlı reklamasyon mahsuplarını krediyi boşa çıkarmadan yeni revizyona devret.
+    existing_mahsuplar = list_mahsuplar_for_target(
+        session,
+        hedef_tip="PROFORMA",
+        hedef_id=siparis.id,
+    )
+    if existing_mahsuplar:
+        for cn_id in sorted({int(m.reklamasyon_id) for m in existing_mahsuplar}):
+            lock_for_update(session, Reklamasyonlar, cn_id)
+        for m in existing_mahsuplar:
+            m.hedef_id = new_record.id
+            m.hedef_no = new_record.siparis_no
+        siparis.reklamasyon_indirim_tutari = Decimal("0.00")
+        session.flush()
 
     all_linked: set[int] = set()
     plaka_linked: set[int] = set()
@@ -1316,6 +1335,15 @@ def cancel_siparis_with_reason(
             f"önce ortaklıktan bağını kaldırınız."
         ]
 
+    prev_durum = siparis.durum
+    # Kanonik kilit sırası: Siparisler -> Reklamasyonlar -> stok_lotlari
+    release_target_reklamasyon_mahsuplari(
+        session,
+        hedef_tip="PROFORMA",
+        hedef_id=siparis.id,
+    )
+    siparis.reklamasyon_indirim_tutari = Decimal("0.00")
+
     linked_lots = {k.rezerve_lot_id for k in siparis.kalemler if k.rezerve_lot_id}
     for k in siparis.kalemler:
         for p in k.plakalar:
@@ -1332,13 +1360,6 @@ def cancel_siparis_with_reason(
         session.rollback()
         return False, lot_errors
 
-    prev_durum = siparis.durum
-    release_target_reklamasyon_mahsuplari(
-        session,
-        hedef_tip="PROFORMA",
-        hedef_id=siparis.id,
-    )
-    siparis.reklamasyon_indirim_tutari = Decimal("0.00")
     siparis.durum = "İPTAL"
     siparis.durum_aciklamasi = f"{format_tr_date(date.today())} — {clean_reason}"
     log_audit(
@@ -1411,6 +1432,15 @@ def update_siparis_durum(
         to_reserve = set()
         to_release = set()
 
+    # Kanonik kilit sırası: Siparisler -> Reklamasyonlar -> stok_lotlari
+    if hedef == "İPTAL":
+        release_target_reklamasyon_mahsuplari(
+            session,
+            hedef_tip="PROFORMA",
+            hedef_id=siparis.id,
+        )
+        siparis.reklamasyon_indirim_tutari = Decimal("0.00")
+
     lot_errors = sync_lot_reservations(
         session,
         firma_id=siparis.firma_id,
@@ -1422,14 +1452,6 @@ def update_siparis_durum(
     if lot_errors:
         session.rollback()
         return False, lot_errors
-
-    if hedef == "İPTAL":
-        release_target_reklamasyon_mahsuplari(
-            session,
-            hedef_tip="PROFORMA",
-            hedef_id=siparis.id,
-        )
-        siparis.reklamasyon_indirim_tutari = Decimal("0.00")
 
     siparis.durum = hedef
     if hedef == "İPTAL":

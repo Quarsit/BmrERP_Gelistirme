@@ -33,7 +33,7 @@ from core.models import (
     KdvOranlari,
     YuzeyIslemleri,
 )
-from core.tcmb import convert_amount_to_usd, get_usd_conversion_rate
+from core.tcmb import KurBulunamadiError, convert_amount_to_usd, get_usd_conversion_rate
 from core.utils import (
     code_upper,
     code_upper_opt,
@@ -613,7 +613,13 @@ def complete_cutting_order(
         except ValueError as exc:
             errors.append(f"USD Çevrim Kuru: {exc}")
     else:
-        fason_kur_degeri, _ = get_usd_conversion_rate(session, tamamlanma_tarihi, fason_para_birimi)
+        try:
+            fason_kur_degeri, _ = get_usd_conversion_rate(
+                session, tamamlanma_tarihi, fason_para_birimi
+            )
+        except KurBulunamadiError as exc:
+            errors.append(str(exc))
+            fason_kur_degeri = Decimal("1.0000")
 
     # Opsiyonel fason cari güncellemesi (tamamlama anında seçilebilirse)
     form_fason_cari = _parse_optional_fk(form.get("fason_cari_id"))

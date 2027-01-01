@@ -1386,6 +1386,7 @@ def get_order_detail_for_shipment(
     siparis_id: int,
     *,
     exclude_sevkiyat_id: int | None = None,
+    for_update: bool = False,
 ) -> dict[str, Any] | None:
     """Sevkiyat ve fatura oluşturma için sipariş başlığını ve sevk edilebilir stok kalem/plakalarını döndürür."""
     sip_tbl = Base.metadata.tables.get("siparisler")
@@ -1396,6 +1397,13 @@ def get_order_detail_for_shipment(
     yuzey_tbl = Base.metadata.tables.get("yuzey_islemleri")
     if sip_tbl is None or kalem_tbl is None:
         return None
+
+    if for_update:
+        session.execute(
+            apply_for_update(
+                session, select(sip_tbl.c.id).where(sip_tbl.c.id == siparis_id)
+            )
+        ).first()
 
     select_cols = [sip_tbl]
     join_from = sip_tbl
@@ -1593,6 +1601,8 @@ def update_order_status_after_shipment(
 def get_shipment_detail_for_invoice(
     session: Session,
     sevkiyat_id: int,
+    *,
+    for_update: bool = False,
 ) -> dict[str, Any] | None:
     """Satış faturası modülünün çapraz import olmadan sevkiyat başlık ve kalemlerini okumasını sağlar."""
     svk_tbl = Base.metadata.tables.get("sevkiyatlar")
@@ -1601,6 +1611,13 @@ def get_shipment_detail_for_invoice(
     cari_tbl = Base.metadata.tables.get("cariler")
     if svk_tbl is None or kalem_tbl is None:
         return None
+
+    if for_update:
+        session.execute(
+            apply_for_update(
+                session, select(svk_tbl.c.id).where(svk_tbl.c.id == sevkiyat_id)
+            )
+        ).first()
 
     select_cols = [svk_tbl]
     join_from = svk_tbl

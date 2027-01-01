@@ -724,7 +724,9 @@ def create_satis_iadesi(
     kaynak_sevkiyat_id = int(raw_svk_id) if raw_svk_id.isdigit() else None
     kaynak_sevkiyat_no = (str(form.get("kaynak_sevkiyat_no") or "").strip().upper()[:60]) or None
     if kaynak_sevkiyat_id is not None:
-        svk_snap = get_shipment_detail_for_invoice(session, kaynak_sevkiyat_id)
+        svk_snap = get_shipment_detail_for_invoice(
+            session, kaynak_sevkiyat_id, for_update=True
+        )
         if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
             session.rollback()
             return None, ["Seçilen kaynak sevkiyat bulunamadı veya aktif firmaya ait değil."]
@@ -1088,7 +1090,9 @@ def create_konsinye(
     kaynak_sevkiyat_id = int(raw_svk_id) if raw_svk_id else None
     kaynak_sevkiyat_no = (str(form.get("kaynak_sevkiyat_no") or "").strip().upper()[:60]) or None
     if kaynak_sevkiyat_id is not None:
-        svk_snap = get_shipment_detail_for_invoice(session, kaynak_sevkiyat_id)
+        svk_snap = get_shipment_detail_for_invoice(
+            session, kaynak_sevkiyat_id, for_update=True
+        )
         if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
             return None, ["Seçilen kaynak sevkiyat bulunamadı veya aktif firmaya ait değil."]
         if svk_snap.get("cari_id") is not None and svk_snap.get("cari_id") != cari.id:

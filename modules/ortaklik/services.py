@@ -164,8 +164,13 @@ def _convert_amount_best_effort(
     kur, _, err = lookup_tcmb_exchange_rate(session, tx_date, src, dst)
     if err is None and kur is not None and kur > Decimal("0"):
         return convert_with_stored_rate(tutar, src, dst, kur)
-    # 10 gün içinde bulunamadıysa en son TCMB kuruna bak (dinamik raporlama için)
-    latest = session.scalar(select(DovizKurlari).order_by(desc(DovizKurlari.tarih)).limit(1))
+    # 10 gün içinde bulunamadıysa tx_date ve öncesindeki en son TCMB kuruna bak (gelecek tarihli kur seçilmez)
+    latest = session.scalar(
+        select(DovizKurlari)
+        .where(DovizKurlari.tarih <= tx_date)
+        .order_by(desc(DovizKurlari.tarih))
+        .limit(1)
+    )
     if latest is not None:
         usd_a = Decimal(latest.usd_alis or Decimal("0"))
         eur_a = Decimal(latest.eur_alis or Decimal("0"))

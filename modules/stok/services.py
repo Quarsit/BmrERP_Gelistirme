@@ -39,7 +39,7 @@ from core.models import (
     YuzeyIslemleri,
 )
 from core.params import normalize_gtip_input
-from core.tcmb import convert_amount_to_usd, get_usd_conversion_rate
+from core.tcmb import KurBulunamadiError, convert_amount_to_usd, get_usd_conversion_rate
 from core.utils import (
     code_upper,
     code_upper_opt,
@@ -2495,7 +2495,11 @@ def _parse_and_validate_cost_form(
         except ValueError as exc:
             errors.append(f"Kur Değeri: {exc}")
     else:
-        kur_degeri, _ = get_usd_conversion_rate(session, islem_tarihi, para_birimi)
+        try:
+            kur_degeri, _ = get_usd_conversion_rate(session, islem_tarihi, para_birimi)
+        except KurBulunamadiError as exc:
+            errors.append(str(exc))
+            kur_degeri = Decimal("1.0000")
 
     if errors:
         return None, errors
@@ -4365,7 +4369,11 @@ def import_stock_rows_from_excel(
         return [], {}, errors
 
     eff_cost_date = fatura_tarihi or giris_tarihi
-    kur_val, _ = get_usd_conversion_rate(session, eff_cost_date, para_birimi)
+    try:
+        kur_val, _ = get_usd_conversion_rate(session, eff_cost_date, para_birimi)
+    except KurBulunamadiError as exc:
+        session.rollback()
+        return [], {}, [str(exc)]
 
     def _merge_notes(row_note: str | None) -> str | None:
         parts: list[str] = []

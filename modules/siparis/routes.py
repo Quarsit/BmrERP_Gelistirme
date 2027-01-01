@@ -12,6 +12,7 @@ from core.accounting import list_active_bank_accounts
 from core.attachments import get_attachment, resolve_attachment_abs_path
 from core.audit import log_audit
 from core.auth import (
+    can_view_stock_cost,
     get_active_firma_id,
     get_current_user,
     require_permission,
@@ -1151,6 +1152,8 @@ def api_tcmb_kur():
 @require_permission("siparis", "okuma")
 def karlilik_raporu():
     """Tüm aktif/onaylı satış siparişlerinin gider ve net kârlılık raporu."""
+    if not can_view_stock_cost():
+        abort(403)
     db = get_db()
     firma_id = get_active_firma_id()
     q = request.args.get("q", "").strip()
@@ -1184,6 +1187,8 @@ def karlilik_raporu():
 @require_permission("siparis", "okuma")
 def karlilik_raporu_export():
     """Satış Dosyası Kârlılık Raporu Excel (.xlsx) / PDF (.pdf) dışa aktarımı."""
+    if not can_view_stock_cost():
+        abort(403)
     db = get_db()
     firma_id = get_active_firma_id()
     fmt = request.args.get("format", "excel").strip().lower()

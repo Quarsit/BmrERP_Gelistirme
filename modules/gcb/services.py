@@ -525,14 +525,21 @@ def save_gcb_kaydi(
                 .values(gcb_id=None)
             )
         if selected_fatura_ids:
-            session.execute(
-                update(ftr_tbl)
-                .where(
-                    ftr_tbl.c.firma_id == resolved_firma,
-                    ftr_tbl.c.id.in_(selected_fatura_ids),
+            for fid in selected_fatura_ids:
+                res = session.execute(
+                    update(ftr_tbl)
+                    .where(
+                        ftr_tbl.c.firma_id == resolved_firma,
+                        ftr_tbl.c.id == int(fid),
+                        or_(ftr_tbl.c.gcb_id.is_(None), ftr_tbl.c.gcb_id == rec.id),
+                    )
+                    .values(gcb_id=rec.id)
                 )
-                .values(gcb_id=rec.id)
-            )
+                if res.rowcount != 1:
+                    session.rollback()
+                    return None, [
+                        "Seçilen faturalardan biri başka bir işlem tarafından güncellendi veya zaten başka bir GÇB'ye bağlı."
+                    ]
 
     if has_sevkiyat_selection and svk_tbl is not None:
         if not is_new:
@@ -542,14 +549,21 @@ def save_gcb_kaydi(
                 .values(gcb_id=None)
             )
         if selected_sevkiyat_ids:
-            session.execute(
-                update(svk_tbl)
-                .where(
-                    svk_tbl.c.firma_id == resolved_firma,
-                    svk_tbl.c.id.in_(selected_sevkiyat_ids),
+            for sid in selected_sevkiyat_ids:
+                res = session.execute(
+                    update(svk_tbl)
+                    .where(
+                        svk_tbl.c.firma_id == resolved_firma,
+                        svk_tbl.c.id == int(sid),
+                        or_(svk_tbl.c.gcb_id.is_(None), svk_tbl.c.gcb_id == rec.id),
+                    )
+                    .values(gcb_id=rec.id, gcb_no=rec.gcb_no)
                 )
-                .values(gcb_id=rec.id, gcb_no=rec.gcb_no)
-            )
+                if res.rowcount != 1:
+                    session.rollback()
+                    return None, [
+                        "Seçilen sevkiyatlardan biri başka bir işlem tarafından güncellendi veya zaten başka bir GÇB'ye bağlı."
+                    ]
     elif not is_new and svk_tbl is not None:
         # GÇB numarası değiştiyse bağlı sevkiyatların gcb_no özet alanını güncel tut
         session.execute(
@@ -626,6 +640,10 @@ def link_invoice_to_gcb(
     fatura_id: int,
 ) -> tuple[bool, list[str]]:
     """Mevcut faturayı geçmiş kesim kurunu bozmadan GÇB'ye bağlar (sıkı firma izolasyonu ve gcb_id IS NULL kuralı ile)."""
+    locked_gcb = lock_for_update(session, GcbKayitlari, gcb.id)
+    if locked_gcb is None:
+        return False, ["GÇB kaydı bulunamadı."]
+    gcb = locked_gcb
     ftr_tbl = Base.metadata.tables.get("faturalar")
     if ftr_tbl is None:
         return False, ["Fatura tablosu bulunamadı."]
@@ -684,6 +702,10 @@ def unlink_invoice_from_gcb(
     gcb: GcbKayitlari,
     fatura_id: int,
 ) -> tuple[bool, list[str]]:
+    locked_gcb = lock_for_update(session, GcbKayitlari, gcb.id)
+    if locked_gcb is None:
+        return False, ["GÇB kaydı bulunamadı."]
+    gcb = locked_gcb
     ftr_tbl = Base.metadata.tables.get("faturalar")
     if ftr_tbl is None:
         return False, ["Fatura tablosu bulunamadı."]
@@ -727,6 +749,10 @@ def link_shipment_to_gcb(
     sevkiyat_id: int,
 ) -> tuple[bool, list[str]]:
     """Sevkiyat/ihracat operasyon dosyasını firma izolasyonu ve gcb_id IS NULL kuralını doğrulayarak GÇB'ye bağlar."""
+    locked_gcb = lock_for_update(session, GcbKayitlari, gcb.id)
+    if locked_gcb is None:
+        return False, ["GÇB kaydı bulunamadı."]
+    gcb = locked_gcb
     svk_tbl = Base.metadata.tables.get("sevkiyatlar")
     if svk_tbl is None:
         return False, ["Sevkiyat tablosu bulunamadı."]
@@ -782,6 +808,10 @@ def unlink_shipment_from_gcb(
     gcb: GcbKayitlari,
     sevkiyat_id: int,
 ) -> tuple[bool, list[str]]:
+    locked_gcb = lock_for_update(session, GcbKayitlari, gcb.id)
+    if locked_gcb is None:
+        return False, ["GÇB kaydı bulunamadı."]
+    gcb = locked_gcb
     svk_tbl = Base.metadata.tables.get("sevkiyatlar")
     if svk_tbl is None:
         return False, ["Sevkiyat tablosu bulunamadı."]

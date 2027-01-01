@@ -158,13 +158,16 @@ def build_sales_file_pnl(
     # 3) Ürün / Lot Maliyeti
     urun_maliyeti_try = Decimal("0.00")
     if siparis_kalem_tbl is not None and stok_lot_tbl is not None and siparis_ids:
-        kalem_rows = session.execute(
-            select(
-                siparis_kalem_tbl.c.id,
-                siparis_kalem_tbl.c.miktar,
-                siparis_kalem_tbl.c.rezerve_lot_id,
-            ).where(siparis_kalem_tbl.c.siparis_id.in_(siparis_ids))
-        ).all()
+        kalem_stmt = select(
+            siparis_kalem_tbl.c.id,
+            siparis_kalem_tbl.c.miktar,
+            siparis_kalem_tbl.c.rezerve_lot_id,
+        ).where(siparis_kalem_tbl.c.siparis_id.in_(siparis_ids))
+        if firma_id is not None and siparis_tbl is not None:
+            kalem_stmt = kalem_stmt.join(
+                siparis_tbl, siparis_kalem_tbl.c.siparis_id == siparis_tbl.c.id
+            ).where(siparis_tbl.c.firma_id == int(firma_id))
+        kalem_rows = session.execute(kalem_stmt).all()
         plaka_by_kalem: dict[int, list[int]] = {}
         lot_ids: set[int] = set()
         kalem_ids = [int(k.id) for k in kalem_rows]
@@ -457,7 +460,17 @@ def build_document_flow(
     gcb_ids: set[int] = set()
 
     if siparis_id:
-        siparis_ids.add(int(siparis_id))
+        if siparis_tbl is not None and firma_id is not None:
+            s_ok = session.execute(
+                select(siparis_tbl.c.id).where(
+                    siparis_tbl.c.id == int(siparis_id),
+                    siparis_tbl.c.firma_id == int(firma_id),
+                )
+            ).first()
+            if s_ok is not None:
+                siparis_ids.add(int(siparis_id))
+        else:
+            siparis_ids.add(int(siparis_id))
     if fatura_id:
         fatura_ids.add(int(fatura_id))
 

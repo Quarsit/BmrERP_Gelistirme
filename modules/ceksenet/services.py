@@ -30,7 +30,7 @@ from core.models import (
     KasaBanka,
     KasaBankaHareketleri,
 )
-from core.tcmb import get_tcmb_rate_for_date
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date
 from core.utils import (
     code_upper,
     code_upper_opt,
@@ -772,7 +772,11 @@ def create_cek_senet(
         except ValueError as exc:
             errors.append(f"Kur: {exc}")
     else:
-        kur, _ = get_tcmb_rate_for_date(session, duzenleme_tarihi, para_birimi)
+        try:
+            kur, _ = get_tcmb_rate_for_date(session, duzenleme_tarihi, para_birimi)
+        except KurBulunamadiError as exc:
+            errors.append(str(exc))
+            kur = Decimal("1.0000")
 
     kasa_banka_hesap_id: int | None = None
     kocan_id: int | None = None
@@ -1119,19 +1123,24 @@ def settle_cek_senet(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Vadesinde Tahsil Et (ALINAN -> TAHSIL_EDILDI) veya Öde (VERILEN -> ODENDI); Kasa/Bankaya işler, cari bakiye değişmez."""
-    locked_cek = lock_for_update(session, CekSenetler, cek.id)
-    if locked_cek is None:
-        return False, ["Çek/senet kaydı bulunamadı."]
-    cek = locked_cek
-
-    if cek.durum not in OPEN_CEK_DURUMLARI:
-        return False, [f"'{cek.durum_etiketi}' durumundaki evrak tahsil edilemez / ödenemez."]
-
+    # Kanonik kilit sırası: KasaBanka -> CekSenetler
     kb = lock_for_update(session, KasaBanka, kasa_banka_hesap_id)
     if kb is None or not kb.aktif:
         return False, ["Geçerli ve aktif bir Kasa veya Banka hesabı seçiniz."]
+
+    locked_cek = lock_for_update(session, CekSenetler, cek.id)
+    if locked_cek is None:
+        session.rollback()
+        return False, ["Çek/senet kaydı bulunamadı."]
+    cek = locked_cek
+
     if kb.firma_id is not None and kb.firma_id != cek.firma_id:
+        session.rollback()
         return False, ["Seçilen Kasa/Banka hesabı aktif firmaya ait değil."]
+
+    if cek.durum not in OPEN_CEK_DURUMLARI:
+        session.rollback()
+        return False, [f"'{cek.durum_etiketi}' durumundaki evrak tahsil edilemez / ödenemez."]
 
     tarih = date.today()
     if tarih_raw.strip():
