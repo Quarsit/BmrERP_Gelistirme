@@ -22,14 +22,17 @@ from core.database import Base
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
+    RATE_QUANT,
     CariHareketleri,
     Cariler,
     CekSenetler,
+    DovizKurlari,
     KasaBanka,
     NakitPlanKalemleri,
     SabitGiderler,
 )
 from core.reklamasyon import get_konsinye_blocked_amounts_by_invoice
+from core.tcmb import KurBulunamadiError, get_tcmb_rate_for_date
 from core.utils import format_tr_date
 
 OPEN_CEK_DURUMLARI: tuple[str, ...] = ("PORTFOYDE", "TAHSILDE_BANKADA")
@@ -568,6 +571,124 @@ def _collect_nakit_plan_kalemleri(
     return items
 
 
+def _build_consolidated_try_summary(
+    session: Session,
+    *,
+    currency_summary: list[dict[str, Any]],
+    ref_today: date,
+) -> dict[str, Any]:
+    """Döviz bazlı özeti güncel TCMB Döviz Satış kurlarıyla konsolide TL karşılığına çevirir.
+
+    - Önce ``get_tcmb_rate_for_date`` (en fazla 10 gün geriye) denenir.
+    - Bulunamazsa veritabanındaki ``ref_today`` ve öncesi en son ``DovizKurlari`` kaydına
+      fallback yapılır ve kullanıcıya açıkça not düşülür.
+    - Hiç kur kaydı yoksa ilgili döviz sessizce 0 olarak kabul edilmez; ``eksik_kurlar``
+      listesine eklenir ve ``uyari`` mesajı üretilir.
+    """
+    kurlar: dict[str, Decimal | None] = {}
+    kur_tarihleri: dict[str, date | None] = {}
+    eksik_kurlar: list[str] = []
+    eski_kurlar: list[str] = []
+    dahil_pbs: list[str] = []
+    kaynak_notlari: list[str] = []
+    en_guncel_tarih: date | None = None
+
+    acilis_try = Decimal("0.00")
+    giris_try = Decimal("0.00")
+    cikis_try = Decimal("0.00")
+
+    latest_fallback_row: DovizKurlari | None = None
+    latest_fallback_loaded = False
+
+    for cs in currency_summary:
+        pb = str(cs["para_birimi"]).upper()
+        bas = _q2(cs["baslangic"])
+        gir = _q2(cs["giris"])
+        cik = _q2(cs["cikis"])
+
+        if pb == "TRY":
+            rate: Decimal | None = Decimal("1.0000")
+            kur_tarihi: date | None = ref_today
+            kurlar[pb] = rate
+            kur_tarihleri[pb] = kur_tarihi
+            dahil_pbs.append(pb)
+        else:
+            rate = None
+            kur_tarihi = None
+            try:
+                rate, kur_tarihi = get_tcmb_rate_for_date(session, ref_today, pb, "satis")
+                kaynak_notlari.append(f"{pb}: TCMB Döviz Satış ({format_tr_date(kur_tarihi)})")
+            except KurBulunamadiError:
+                if pb in ("USD", "EUR"):
+                    if not latest_fallback_loaded:
+                        latest_fallback_row = session.scalar(
+                            select(DovizKurlari)
+                            .where(DovizKurlari.tarih <= ref_today)
+                            .order_by(DovizKurlari.tarih.desc())
+                            .limit(1)
+                        )
+                        latest_fallback_loaded = True
+                    if latest_fallback_row is not None:
+                        raw = getattr(latest_fallback_row, f"{pb.lower()}_satis", None)
+                        if raw is not None and Decimal(raw) > Decimal("0"):
+                            rate = Decimal(raw).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+                            kur_tarihi = latest_fallback_row.tarih
+                            eski_kurlar.append(pb)
+                            kaynak_notlari.append(
+                                f"{pb}: TCMB son kayıt ({format_tr_date(kur_tarihi)})"
+                            )
+
+            kurlar[pb] = rate
+            kur_tarihleri[pb] = kur_tarihi
+            if rate is None:
+                eksik_kurlar.append(pb)
+                continue
+            dahil_pbs.append(pb)
+            if kur_tarihi is not None and (en_guncel_tarih is None or kur_tarihi > en_guncel_tarih):
+                en_guncel_tarih = kur_tarihi
+
+        acilis_try = _q2(acilis_try + _q2(bas * rate))
+        giris_try = _q2(giris_try + _q2(gir * rate))
+        cikis_try = _q2(cikis_try + _q2(cik * rate))
+
+    net_try = _q2(giris_try - cikis_try)
+    kapanis_try = _q2(acilis_try + net_try)
+
+    uyari_parcalari: list[str] = []
+    if eksik_kurlar:
+        uyari_parcalari.append(
+            f"{', '.join(eksik_kurlar)} için TCMB kuru bulunamadı; konsolide TL toplamına dahil edilmedi."
+        )
+    if eski_kurlar:
+        uyari_parcalari.append(
+            f"{', '.join(eski_kurlar)} için 10 günden eski son kayıtlı TCMB kuru kullanıldı."
+        )
+
+    if kaynak_notlari:
+        kur_kaynagi = " • ".join(kaynak_notlari)
+    elif eksik_kurlar:
+        kur_kaynagi = "TCMB kuru bulunamadı"
+    else:
+        kur_kaynagi = "Baz döviz (TRY)"
+
+    return {
+        "acilis": acilis_try,
+        "donem_giris": giris_try,
+        "donem_cikis": cikis_try,
+        "net": net_try,
+        "kapanis": kapanis_try,
+        "kurlar": kurlar,
+        "kur_tarihleri": kur_tarihleri,
+        "kur_tarihi": en_guncel_tarih,
+        "kur_kaynagi": kur_kaynagi,
+        "eksik_kurlar": eksik_kurlar,
+        "eski_kurlar": eski_kurlar,
+        "tam_konsolide": not eksik_kurlar,
+        "uyari": " ".join(uyari_parcalari) if uyari_parcalari else None,
+        "dahil_edilen_para_birimleri": dahil_pbs,
+    }
+
+
 def _build_calendar_months(
     start_d: date,
     end_d: date,
@@ -865,6 +986,11 @@ def build_cashflow_projection(
         )
 
     calendar_months = _build_calendar_months(start_d, end_d, daily_map, ref_today)
+    konsolide_try = _build_consolidated_try_summary(
+        session,
+        currency_summary=currency_summary,
+        ref_today=ref_today,
+    )
 
     return {
         "today": ref_today,
@@ -880,6 +1006,7 @@ def build_cashflow_projection(
         "period_giris": period_giris,
         "period_cikis": period_cikis,
         "currency_summary": currency_summary,
+        "konsolide_try": konsolide_try,
         "daily_rows": daily_rows,
         "weekly_rows": weekly_rows,
         "flat_rows": flat_rows,

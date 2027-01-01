@@ -17,6 +17,7 @@ from core.database import Base, seed_default_company_and_admin, seed_default_def
 from core.kdv import calculate_monthly_kdv_summary
 from core.models import (
     Cariler,
+    DovizKurlari,
     Firmalar,
     KasaBanka,
     KasaBankaHareketleri,
@@ -251,6 +252,82 @@ def test_nakit_akisi_page_renders_new_sources(p2a_env) -> None:
     resp = client.get("/finans/nakit-akisi")
     assert resp.status_code == 200
     assert "SAYFA-TESTI-PLAN" in resp.text
+    assert "Konsolide TL Özet" in resp.text
+
+
+def test_cashflow_consolidated_try_with_rates_and_missing_warning(p2a_env) -> None:
+    _, Session, ids = p2a_env
+    fid = ids["firma_id"]
+    with Session() as s:
+        s.add_all(
+            [
+                KasaBanka(
+                    firma_id=fid, hesap_kodu="KSA-TRY-K", hesap_adi="TL KASA",
+                    hesap_tipi="Kasa", para_birimi="TRY", guncel_bakiye=Decimal("1000.00"), aktif=True,
+                ),
+                KasaBanka(
+                    firma_id=fid, hesap_kodu="BNK-USD-K", hesap_adi="USD BANKA",
+                    hesap_tipi="Banka", para_birimi="USD", guncel_bakiye=Decimal("100.00"), aktif=True,
+                ),
+                NakitPlanKalemleri(
+                    firma_id=fid, tarih=date(2026, 11, 15), yon="GIRIS",
+                    aciklama="USD giriş", tutar=Decimal("50.00"), para_birimi="USD", gerceklesti=False,
+                ),
+                NakitPlanKalemleri(
+                    firma_id=fid, tarih=date(2026, 11, 16), yon="CIKIS",
+                    aciklama="TRY çıkış", tutar=Decimal("200.00"), para_birimi="TRY", gerceklesti=False,
+                ),
+            ]
+        )
+        s.commit()
+
+        # Kur yokken sessizce 0 saymamalı, uyarı üretmeli
+        proj_missing = build_cashflow_projection(
+            s, firma_id=fid, ufuk="30", today=date(2026, 11, 10)
+        )
+        kt_missing = proj_missing["konsolide_try"]
+        assert kt_missing["tam_konsolide"] is False
+        assert "USD" in kt_missing["eksik_kurlar"]
+        assert kt_missing["uyari"] is not None
+        assert kt_missing["acilis"] == Decimal("1000.00")
+        assert kt_missing["donem_cikis"] == Decimal("200.00")
+        assert kt_missing["kapanis"] == Decimal("800.00")
+
+        # TCMB kuru eklendiğinde tam konsolide TL karşılığı hesaplanmalı
+        s.add(
+            DovizKurlari(
+                tarih=date(2026, 11, 9),
+                usd_alis=Decimal("39.5000"),
+                usd_satis=Decimal("40.0000"),
+                eur_alis=Decimal("42.5000"),
+                eur_satis=Decimal("43.0000"),
+            )
+        )
+        s.commit()
+
+        proj = build_cashflow_projection(
+            s, firma_id=fid, ufuk="30", today=date(2026, 11, 10)
+        )
+        kt = proj["konsolide_try"]
+        assert kt["tam_konsolide"] is True
+        assert kt["eksik_kurlar"] == []
+        assert kt["uyari"] is None
+        assert kt["kurlar"]["USD"] == Decimal("40.0000")
+        assert kt["acilis"] == Decimal("5000.00")
+        assert kt["donem_giris"] == Decimal("2000.00")
+        assert kt["donem_cikis"] == Decimal("200.00")
+        assert kt["net"] == Decimal("1800.00")
+        assert kt["kapanis"] == Decimal("6800.00")
+
+        # 10 günden eski kurda fallback kullanılmalı ve uyarı verilmeli
+        proj_stale = build_cashflow_projection(
+            s, firma_id=fid, ufuk="30", today=date(2026, 12, 1)
+        )
+        kt_stale = proj_stale["konsolide_try"]
+        assert kt_stale["tam_konsolide"] is True
+        assert "USD" in kt_stale["eski_kurlar"]
+        assert kt_stale["kurlar"]["USD"] == Decimal("40.0000")
+        assert kt_stale["uyari"] is not None
 
 
 # ---------------------------------------------------------------------------

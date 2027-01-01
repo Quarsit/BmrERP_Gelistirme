@@ -204,6 +204,59 @@
   }
   .cf-cal-bal--neg { color: #b91c1c; }
   .cf-cal-bal--pos { color: #334155; }
+  .cf-konsolide-card {
+    background: #f8fbff;
+    border: 1px solid #bfdbfe;
+    border-radius: 10px;
+    padding: 0.7rem 0.9rem;
+    margin-bottom: 0.75rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+  .cf-konsolide-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.4rem 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+  .cf-konsolide-note {
+    font-size: 11px;
+    color: #556b82;
+    font-variant-numeric: tabular-nums;
+  }
+  .cf-konsolide-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+  @media (max-width: 960px) {
+    .cf-konsolide-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 560px) {
+    .cf-konsolide-grid { grid-template-columns: 1fr; }
+  }
+  .cf-konsolide-item {
+    background: #fff;
+    border: 1px solid #dbeafe;
+    border-radius: 8px;
+    padding: 0.45rem 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .cf-konsolide-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #556b82;
+  }
+  .cf-konsolide-val {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: #1d2d3e;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
 </style>
 {% endblock %}
 
@@ -242,6 +295,52 @@
     {% endfor %}
     dövizinde sıfırın altına düşüyor.
   </div>
+{% endif %}
+
+{% set kt = proj.konsolide_try %}
+{% if kt %}
+<section class="cf-konsolide-card" aria-label="Konsolide TL Özet">
+  <div class="cf-konsolide-head">
+    <span class="cf-kpi-title">Konsolide TL Özet (TRY Karşılığı)</span>
+    <span class="cf-konsolide-note">
+      {% for pb, kur in kt.kurlar.items() if pb != 'TRY' %}
+        {% if kur is not none %}
+          1 {{ pb }} = {{ kur|tr_rate }} TRY{% if kt.kur_tarihleri.get(pb) %} ({{ kt.kur_tarihleri[pb]|tr_date }}){% endif %}
+        {% else %}
+          {{ pb }}: kur yok
+        {% endif %}{% if not loop.last %} • {% endif %}
+      {% endfor %}
+      {% if kt.kur_kaynagi %} — {{ kt.kur_kaynagi }}{% endif %}
+    </span>
+  </div>
+  {% if kt.uyari %}
+    <div class="fiori-msg-strip fiori-msg-strip--critical" role="status" style="margin-bottom:0.5rem;padding:0.35rem 0.6rem;font-size:12px;">
+      <strong>Kur Notu:</strong> {{ kt.uyari }}
+    </div>
+  {% endif %}
+  <div class="cf-konsolide-grid">
+    <div class="cf-konsolide-item">
+      <span class="cf-konsolide-label">Açılış Bakiyesi</span>
+      <span class="cf-konsolide-val {% if kt.acilis < 0 %}cf-kpi-amt--neg{% endif %}">{{ kt.acilis|tr_money('TRY') }}</span>
+    </div>
+    <div class="cf-konsolide-item">
+      <span class="cf-konsolide-label">Dönem Giriş</span>
+      <span class="cf-konsolide-val cf-kpi-amt--pos">+{{ kt.donem_giris|tr_money('TRY') }}</span>
+    </div>
+    <div class="cf-konsolide-item">
+      <span class="cf-konsolide-label">Dönem Çıkış</span>
+      <span class="cf-konsolide-val cf-kpi-amt--neg">-{{ kt.donem_cikis|tr_money('TRY') }}</span>
+    </div>
+    <div class="cf-konsolide-item">
+      <span class="cf-konsolide-label">Net Değişim</span>
+      <span class="cf-konsolide-val {% if kt.net < 0 %}cf-kpi-amt--neg{% elif kt.net > 0 %}cf-kpi-amt--pos{% endif %}">{{ kt.net|tr_money('TRY') }}</span>
+    </div>
+    <div class="cf-konsolide-item">
+      <span class="cf-konsolide-label">Kapanış Projeksiyonu</span>
+      <span class="cf-konsolide-val {% if kt.kapanis < 0 %}cf-kpi-amt--neg{% elif kt.kapanis > 0 %}cf-kpi-amt--pos{% endif %}">{{ kt.kapanis|tr_money('TRY') }}</span>
+    </div>
+  </div>
+</section>
 {% endif %}
 
 <section class="cf-kpi-grid" aria-label="Nakit Akışı Özeti">
