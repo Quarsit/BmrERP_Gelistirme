@@ -857,7 +857,12 @@ def create_cek_senet(
             errors.append("Yalnızca ONAYLANDI durumundaki satış faturaları bağlanabilir.")
         else:
             bagli_fatura_id = int(ftr_snap["id"])
-            if tutar > Decimal("0.00"):
+            f_pb = (ftr_snap.get("para_birimi") or "").upper()
+            if f_pb and para_birimi != f_pb:
+                errors.append(
+                    f"Çek/senet döviz birimi ({para_birimi}) bağlı faturanın döviz birimi ({f_pb}) ile aynı olmalıdır."
+                )
+            elif tutar > Decimal("0.00"):
                 f_toplam = Decimal(ftr_snap.get("genel_toplam") or Decimal("0.00")).quantize(
                     MONEY_QUANT, rounding=ROUND_HALF_UP
                 )
@@ -871,11 +876,10 @@ def create_cek_senet(
                     Decimal("0.00"),
                     (f_toplam - f_odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
                 )
-                f_pb = (ftr_snap.get("para_birimi") or para_birimi).upper()
                 if tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP) > f_kalan:
                     errors.append(
                         f"Çek/senet tutarı ({format_tr_number(tutar, 2)} {para_birimi}) "
-                        f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb}) aşamaz."
+                        f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb or para_birimi}) aşamaz."
                     )
     elif raw_ftr:
         errors.append("Geçersiz bağlı fatura numarası.")
@@ -1140,7 +1144,7 @@ def settle_cek_senet(
             kasa_banka_id=kb.id,
             cari_id=cek.kesideci_cari_id,
             cari_hareket_id=None,  # Cari bakiye evrak girişinde işlendi; burada değişmez
-            fatura_id=cek.bagli_fatura_id,
+            fatura_id=None,  # Fatura kapaması evrak girişindeki ALINAN_CEK cari hareketiyle sayılır; çift sayımı önler
             tarih=tarih,
             islem_turu=kb_islem,
             belge_no=cek.belge_no,

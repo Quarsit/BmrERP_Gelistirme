@@ -412,15 +412,18 @@ def _fetch_gelen_faturalar_rows(
     kb_paid_map: dict[int, Decimal] = {}
     kb_tbl = Base.metadata.tables.get("kasa_banka_hareketleri")
     if kb_tbl is not None:
+        kb_conds = [
+            kb_tbl.c.aktif.is_(True),
+            kb_tbl.c.islem_turu == "ODEME",
+            kb_tbl.c.aciklama.like("%(GF#%"),
+        ]
+        if firma_id is not None:
+            kb_conds.append(kb_tbl.c.firma_id == int(firma_id))
         kb_rows = session.execute(
             select(
                 kb_tbl.c.aciklama,
                 func.coalesce(kb_tbl.c.cari_tutar, kb_tbl.c.tutar),
-            ).where(
-                kb_tbl.c.aktif.is_(True),
-                kb_tbl.c.islem_turu == "ODEME",
-                kb_tbl.c.aciklama.like("%(GF#%"),
-            )
+            ).where(*kb_conds)
         ).all()
         for aciklama_val, tutar_val in kb_rows:
             text = str(aciklama_val or "")

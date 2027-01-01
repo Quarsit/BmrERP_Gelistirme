@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from core.accounting import (
     CARI_HAREKET_TIPI_ETIKETLERI,
     CARI_ISLEM_ALT_TIPI_MAP,
+    INVOICE_PAYMENT_MOVEMENT_TYPES,
     apply_cari_firma_bakiye_delta,
     consolidate_cari_hareket_rows,
     create_cari_hareket,
@@ -350,6 +351,7 @@ def _validate_hareket_form(
     *,
     firma_id: int,
     fallback_cari_id: int | None = None,
+    exclude_cari_hareket_id: int | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     errors: list[str] = []
 
@@ -447,27 +449,34 @@ def _validate_hareket_form(
         elif fatura_snap.get("durum") != "ONAYLANDI":
             errors.append("Yalnızca ONAYLANDI durumundaki satış faturaları bağlanabilir.")
             bagli_fatura_id = None
-        elif alt_tipi in ("TAHSILAT", "ALINAN_CEK") and tutar > Decimal("0.00"):
-            f_toplam = Decimal(fatura_snap.get("genel_toplam") or Decimal("0.00")).quantize(
-                MONEY_QUANT, rounding=ROUND_HALF_UP
-            )
-            f_odenen = get_invoice_paid_amount(
-                session,
-                bagli_fatura_id,
-                firma_id=firma_id,
-                cari_id=fatura_snap.get("cari_id"),
-            )
-            f_kalan = max(
-                Decimal("0.00"),
-                (f_toplam - f_odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
-            )
-            f_pb = (fatura_snap.get("para_birimi") or para_birimi).upper()
-            if tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP) > f_kalan:
+        elif alt_tipi in INVOICE_PAYMENT_MOVEMENT_TYPES:
+            f_pb = (fatura_snap.get("para_birimi") or "").upper()
+            if f_pb and para_birimi != f_pb:
                 errors.append(
-                    f"İşlem tutarı ({format_tr_number(tutar, 2)} {para_birimi}) "
-                    f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb}) aşamaz."
+                    f"İşlem döviz birimi ({para_birimi}) bağlı faturanın döviz birimi ({f_pb}) ile aynı olmalıdır."
                 )
                 bagli_fatura_id = None
+            elif tutar > Decimal("0.00"):
+                f_toplam = Decimal(fatura_snap.get("genel_toplam") or Decimal("0.00")).quantize(
+                    MONEY_QUANT, rounding=ROUND_HALF_UP
+                )
+                f_odenen = get_invoice_paid_amount(
+                    session,
+                    bagli_fatura_id,
+                    firma_id=firma_id,
+                    cari_id=fatura_snap.get("cari_id"),
+                    exclude_cari_hareket_id=exclude_cari_hareket_id,
+                )
+                f_kalan = max(
+                    Decimal("0.00"),
+                    (f_toplam - f_odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+                )
+                if tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP) > f_kalan:
+                    errors.append(
+                        f"İşlem tutarı ({format_tr_number(tutar, 2)} {para_birimi}) "
+                        f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb or para_birimi}) aşamaz."
+                    )
+                    bagli_fatura_id = None
 
     if alis_kapama_id is not None:
         alis_hrk = session.get(CariHareketleri, alis_kapama_id)
@@ -841,7 +850,11 @@ def update_cari_hareket_full(
         return None, ["Bu hareket iptal edilmiş veya başka bir modül belgesine bağlı olduğu için düzenlenemez."]
 
     parsed, errors = _validate_hareket_form(
-        session, form, firma_id=resolved_firma, fallback_cari_id=hareket.cari_id
+        session,
+        form,
+        firma_id=resolved_firma,
+        fallback_cari_id=hareket.cari_id,
+        exclude_cari_hareket_id=hareket.id,
     )
     if errors or parsed is None:
         return None, errors

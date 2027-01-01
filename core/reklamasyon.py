@@ -235,25 +235,34 @@ def release_target_reklamasyon_mahsuplari(
 ) -> Decimal:
     """Hedef proforma/fatura iptal edildiğinde veya mahsup kaldırıldığında tüm kredileri geri iade eder.
 
+    Eşzamanlı güncelleme (lost update) riskini önlemek için reklamasyon kayıtları
+    `cn_id` sırasıyla PostgreSQL `FOR UPDATE` (+ `populate_existing=True`) ile kilitlenir.
     Commit çağıran atomik transaction'a bırakılır.
     """
     existing = list_mahsuplar_for_target(session, hedef_tip=hedef_tip, hedef_id=hedef_id)
     if not existing:
         return Decimal("0.00")
 
+    release_by_cn: dict[int, Decimal] = {}
     released_total = Decimal("0.00")
-    touched: set[int] = set()
     for m in existing:
         amt = _q2(m.tutar)
-        cn = m.reklamasyon or session.get(Reklamasyonlar, m.reklamasyon_id)
-        if cn is not None:
-            cn.kullanilan_tutar = max(Decimal("0.00"), _q2(_q2(cn.kullanilan_tutar) - amt))
-            _recompute_reklamasyon_status(cn)
-            touched.add(cn.id)
+        cn_id = int(m.reklamasyon_id)
+        release_by_cn[cn_id] = _q2(release_by_cn.get(cn_id, Decimal("0.00")) + amt)
         released_total = _q2(released_total + amt)
         session.delete(m)
 
-    if touched:
+    # Deadlock riskini azaltmak için reklamasyon kayıtlarını cn_id sırasıyla kilitleyip atomik azalt
+    for cn_id in sorted(release_by_cn):
+        cn = _get_reklamasyon_for_sync(session, cn_id)
+        if cn is not None:
+            cn.kullanilan_tutar = max(
+                Decimal("0.00"),
+                _q2(_q2(cn.kullanilan_tutar) - release_by_cn[cn_id]),
+            )
+            _recompute_reklamasyon_status(cn)
+
+    if release_by_cn:
         session.flush()
     return released_total
 

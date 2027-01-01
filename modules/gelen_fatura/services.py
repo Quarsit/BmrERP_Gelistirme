@@ -741,13 +741,16 @@ def get_gelen_fatura_odenen_tutar(
     if isinstance(fatura, GelenFaturalar):
         fatura_id = fatura.id
         resolved_firma = firma_id if firma_id is not None else fatura.firma_id
+        resolved_cari = fatura.cari_id
     else:
         fatura_id = int(fatura)
         resolved_firma = firma_id
-        if resolved_firma is None:
-            gf_obj = session.get(GelenFaturalar, fatura_id)
-            if gf_obj is not None:
+        resolved_cari: int | None = None
+        gf_obj = session.get(GelenFaturalar, fatura_id)
+        if gf_obj is not None:
+            if resolved_firma is None:
                 resolved_firma = gf_obj.firma_id
+            resolved_cari = gf_obj.cari_id
 
     kb_conds = [
         KasaBankaHareketleri.aktif.is_(True),
@@ -763,6 +766,8 @@ def get_gelen_fatura_odenen_tutar(
     if resolved_firma is not None:
         kb_conds.append(KasaBankaHareketleri.firma_id == resolved_firma)
         ch_conds.append(CariHareketleri.firma_id == resolved_firma)
+    if resolved_cari is not None:
+        kb_conds.append(KasaBankaHareketleri.cari_id == resolved_cari)
 
     kb_total = session.scalar(
         select(
@@ -976,7 +981,7 @@ def cancel_gelen_fatura(
     if fatura.durum in ("IPTAL", "İPTAL"):
         return False, ["Bu gelen fatura zaten İPTAL durumundadır."]
     odenen_tutar = get_gelen_fatura_odenen_tutar(session, fatura)
-    if fatura.durum in ("ODENDI", "KISMI_ODENDI") or odenen_tutar > Decimal("0.00"):
+    if odenen_tutar > Decimal("0.00"):
         return False, [
             f"Ödeme yapılmış ('{fatura.durum}', Ödenen: {format_tr_number(odenen_tutar, 2)} {fatura.para_birimi}) "
             "gelen fatura doğrudan iptal edilemez. "
