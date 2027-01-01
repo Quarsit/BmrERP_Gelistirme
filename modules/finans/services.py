@@ -199,6 +199,14 @@ def record_cari_payment(
     else:
         cari_pb = hesap_pb
 
+    if fatura_id is not None and fatura_snap is not None:
+        fatura_pb = str(fatura_snap.get("para_birimi") or cari_pb).upper()
+        if cari_pb != fatura_pb:
+            return None, [
+                f"Fatura tahsilatı yalnızca faturanın para birimi ({fatura_pb}) ile kaydedilebilir; "
+                f"farklı dövizle ödeme yapmak için önce uygun dövizli cari/kasa seçin."
+            ]
+
     cari_tutar, used_rate = _resolve_cross_conversion(
         session,
         tarih=tarih,
@@ -218,17 +226,7 @@ def record_cari_payment(
             Decimal("0.00"),
             (fatura_toplam - odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
         )
-        if cari_pb == fatura_pb:
-            odeme_fatura_pb = cari_tutar
-        else:
-            odeme_fatura_pb, _ = _resolve_cross_conversion(
-                session,
-                tarih=tarih,
-                source_amount=tutar,
-                source_pb=hesap_pb,
-                target_pb=fatura_pb,
-                manual_rate=manual_rate,
-            )
+        odeme_fatura_pb = cari_tutar
         if odeme_fatura_pb > kalan:
             return None, [
                 f"Tahsilat tutarı ({odeme_fatura_pb} {fatura_pb}), faturanın kalan bakiyesini ({kalan} {fatura_pb}) aşamaz."
