@@ -6,6 +6,8 @@ böylece iş akışı geri alınırsa denetim kaydı da geri alınır, başarıl
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -70,6 +72,35 @@ def dump_summary(data: Any) -> str | None:
     if isinstance(data, str):
         return data
     return json.dumps(data, ensure_ascii=False, default=_json_default, sort_keys=True)
+
+
+def compute_audit_content_hash(entry: DenetimKayitlari) -> str:
+    """Denetim kaydının temel alanları ve özet verileri üzerinden deterministik SHA-256 özeti üretir.
+
+    Şema değişikliği gerektirmez; mevcut `onceki_ozet`, `sonraki_ozet` ve `gerekce` alanlarını
+    değiştirilemezlik / bütünlük doğrulaması için kanonik JSON olarak özetler.
+    """
+    payload = {
+        "firma_id": entry.firma_id,
+        "islem_zamani": entry.islem_zamani.isoformat() if entry.islem_zamani is not None else None,
+        "kullanici_id": entry.kullanici_id,
+        "kullanici_adi": entry.kullanici_adi,
+        "modul": entry.modul,
+        "islem_turu": entry.islem_turu,
+        "belge_kodu": entry.belge_kodu,
+        "gerekce": entry.gerekce,
+        "onceki_ozet": entry.onceki_ozet,
+        "sonraki_ozet": entry.sonraki_ozet,
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, default=_json_default, sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def verify_audit_content_hash(entry: DenetimKayitlari, expected_hash: str) -> bool:
+    """Verilen SHA-256 özetinin denetim kaydının mevcut içeriğiyle eşleşip eşleşmediğini doğrular."""
+    if not expected_hash:
+        return False
+    return hmac.compare_digest(compute_audit_content_hash(entry), expected_hash.strip().lower())
 
 
 def log_audit(

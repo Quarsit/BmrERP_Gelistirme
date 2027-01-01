@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -1481,6 +1482,24 @@ class DenetimKayitlari(Base):
 
     def __repr__(self) -> str:
         return f"<DenetimKayitlari #{self.id} {self.modul}/{self.islem_turu} {self.belge_kodu}>"
+
+
+@event.listens_for(DenetimKayitlari, "before_update")
+def _prevent_denetim_kaydi_update(mapper: Any, connection: Any, target: DenetimKayitlari) -> None:
+    """Denetim izi kayıtlarının uygulama seviyesinde güncellenmesini engeller (append-only)."""
+    _ = (mapper, connection)
+    raise ValueError(
+        f"Denetim kaydı (#{target.id}) güncellenemez; denetim izi yalnızca ekleme (append-only) destekler."
+    )
+
+
+@event.listens_for(DenetimKayitlari, "before_delete")
+def _prevent_denetim_kaydi_delete(mapper: Any, connection: Any, target: DenetimKayitlari) -> None:
+    """Denetim izi kayıtlarının uygulama seviyesinde silinmesini engeller (append-only)."""
+    _ = (mapper, connection)
+    raise ValueError(
+        f"Denetim kaydı (#{target.id}) silinemez; denetim izi yalnızca ekleme (append-only) destekler."
+    )
 
 
 # ============================================================================

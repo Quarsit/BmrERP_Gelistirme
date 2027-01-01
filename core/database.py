@@ -201,7 +201,20 @@ DEFAULT_ADMIN_INITIAL_PASSWORD = "123456"
 
 
 def _upgrade_existing_postgres_schema() -> None:
-    """Mevcut PostgreSQL tablolarına yeni sütun ve tip genişletmelerini idempotent uygular."""
+    """Mevcut PostgreSQL tablolarına yeni sütun ve tip genişletmelerini idempotent uygular.
+
+    Bakım Notu / Alembic Migration Eşlemesi:
+    - ``0001_baseline``: Tüm güncel ORM tablolarını (`Base.metadata.create_all(..., checkfirst=True)`)
+      temsil eder. Bu fonksiyondaki tarihsel ``ALTER TABLE`` / ``CREATE TABLE`` / indeks ve P0-2
+      bileşik tekillik (``(firma_id, kod)``) blokları, ``0001_baseline`` öncesi canlı PostgreSQL
+      kurulumlarını geriye dönük idempotent hizalamak için korunmaktadır.
+    - ``0002_gtip_and_sha256``: 7 tablodaki ``gtip_kodu`` sütun ve indekslerini karşılar
+      (``belge_ekleri.sha256`` ise yalnızca Alembic ``0002_gtip_and_sha256`` ve ORM modelinde yönetilir).
+    - ``0003_sales_file_expenses``: ``kasa_banka_hareketleri`` ve ``gelen_faturalar`` üzerindeki
+      ``siparis_id``, ``sevkiyat_id``, ``gider_turu`` alanları bu fonksiyonda yer almaz; yalnızca
+      Alembic ile yönetilir.
+    - Yeni şema değişiklikleri bu fonksiyona değil, yeni Alembic revizyon dosyalarına eklenmelidir.
+    """
     if engine.dialect.name != "postgresql":
         return
 

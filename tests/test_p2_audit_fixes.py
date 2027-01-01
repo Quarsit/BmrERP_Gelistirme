@@ -12,9 +12,18 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import core.database as core_db
+from core.audit import compute_audit_content_hash, log_audit, verify_audit_content_hash
 from core.database import Base, seed_default_company_and_admin, seed_default_definitions
 from core.inventory import list_company_sales_invoices_brief, list_profitability_rows
-from core.models import Cariler, Depolar, Firmalar, Kullanicilar, TasCinsleri, Urunler
+from core.models import (
+    Cariler,
+    DenetimKayitlari,
+    Depolar,
+    Firmalar,
+    Kullanicilar,
+    TasCinsleri,
+    Urunler,
+)
 from modules.fatura.models import FaturaKalemleri, Faturalar
 from modules.sevkiyat.models import SevkiyatKalemleri, Sevkiyatlar
 from modules.siparis.models import SiparisKalemleri, Siparisler
@@ -252,3 +261,68 @@ def test_sales_invoices_and_profitability_exclude_taslak_and_iptal(p2_env):
         assert len(prof_after["rows"]) == 1
         assert prof_after["rows"][0]["fatura_no"] == "FTR-P2-ONAYLI"
         assert prof_after["rows"][0]["net_satis_usd"] == Decimal("750.00")
+
+
+def test_denetim_kayitlari_is_append_only(p2_env):
+    TestSession = p2_env
+    with TestSession() as s:
+        firma = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
+        assert firma is not None
+        entry = log_audit(
+            s,
+            modul="SISTEM",
+            islem_turu="OLUSTURMA",
+            belge_kodu="TEST-AUDIT-1",
+            gerekce="Append-only testi",
+            onceki=None,
+            sonraki={"durum": "OK"},
+            firma_id=firma.id,
+        )
+        s.commit()
+        entry_id = entry.id
+
+    with TestSession() as s:
+        loaded = s.get(DenetimKayitlari, entry_id)
+        assert loaded is not None
+        loaded.gerekce = "Degistirilmeye calisildi"
+        with pytest.raises(ValueError, match="güncellenemez"):
+            s.flush()
+        s.rollback()
+
+    with TestSession() as s:
+        loaded = s.get(DenetimKayitlari, entry_id)
+        assert loaded is not None
+        s.delete(loaded)
+        with pytest.raises(ValueError, match="silinemez"):
+            s.flush()
+        s.rollback()
+
+
+def test_audit_content_hash_deterministic_and_verifies(p2_env):
+    TestSession = p2_env
+    with TestSession() as s:
+        firma = s.scalar(select(Firmalar).where(Firmalar.kod == "FRM-001"))
+        assert firma is not None
+        entry = log_audit(
+            s,
+            modul="CARI",
+            islem_turu="GUNCELLEME",
+            belge_kodu="CARI-001",
+            gerekce="Adres guncelleme",
+            onceki={"sehir": "BURDUR"},
+            sonraki={"sehir": "ANTALYA"},
+            firma_id=firma.id,
+        )
+        s.commit()
+
+        digest = compute_audit_content_hash(entry)
+        assert len(digest) == 64
+        assert digest == compute_audit_content_hash(entry)
+        assert verify_audit_content_hash(entry, digest) is True
+        assert verify_audit_content_hash(entry, "0" * 64) is False
+        assert verify_audit_content_hash(entry, "") is False
+
+        # Bellek içi değişiklik özeti bozmalıdır (flush etmeden kontrol)
+        entry.gerekce = "Kurcalanmis gerekce"
+        assert verify_audit_content_hash(entry, digest) is False
+        s.rollback()
