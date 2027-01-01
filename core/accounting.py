@@ -6,7 +6,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from core.models import (
@@ -21,7 +21,129 @@ from core.models import (
     KasaBanka,
     KasaBankaHareketleri,
 )
+from core.tcmb import get_tcmb_rate_for_date
 from core.utils import code_upper
+
+
+def convert_payment_amount_to_invoice_currency(
+    amount: Decimal,
+    payment_currency: str,
+    invoice_currency: str,
+    payment_kur: Decimal | None = None,
+    fatura_kur: Decimal | None = None,
+    try_amount: Decimal | None = None,
+) -> Decimal:
+    """Ödeme tutarını kesin Decimal hassasiyetiyle fatura döviz birimine çevirir.
+
+    - ``payment_currency == invoice_currency`` ise doğrudan ``amount`` (2 ondalık) döndürülür.
+    - Farklıysa önce TRY ara değerine (``try_amount`` verilmişse doğrudan o değer, aksi halde
+      ``amount * payment_kur``), ardından ``invoice_currency`` kuruna bölerek fatura döviz
+      karşılığı hesaplanır.
+    - Geçerli kur (``> 0``) yoksa sessizce ``0`` veya ``1.0000`` kullanılmaz; ``ValueError`` fırlatılır.
+    """
+    if isinstance(amount, float) or not isinstance(amount, Decimal):
+        raise TypeError("Tutar kesinlikle Decimal tipinde olmalıdır.")
+    if try_amount is not None and (
+        isinstance(try_amount, float) or not isinstance(try_amount, Decimal)
+    ):
+        raise TypeError("TRY ara tutarı kesinlikle Decimal tipinde olmalıdır.")
+    if payment_kur is not None and (
+        isinstance(payment_kur, float) or not isinstance(payment_kur, Decimal)
+    ):
+        raise TypeError("Ödeme kuru kesinlikle Decimal tipinde olmalıdır.")
+    if fatura_kur is not None and (
+        isinstance(fatura_kur, float) or not isinstance(fatura_kur, Decimal)
+    ):
+        raise TypeError("Fatura kuru kesinlikle Decimal tipinde olmalıdır.")
+
+    amt = amount.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    pay_pb = code_upper(payment_currency)
+    inv_pb = code_upper(invoice_currency)
+
+    if amt == Decimal("0.00"):
+        return Decimal("0.00")
+    if pay_pb == inv_pb:
+        return amt
+
+    if try_amount is not None:
+        try_val = try_amount.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        if try_val <= Decimal("0.00"):
+            raise ValueError("TRY ara tutarı sıfırdan büyük olmalıdır.")
+    elif pay_pb == "TRY":
+        try_val = amt
+    else:
+        p_kur = (
+            payment_kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+            if payment_kur is not None
+            else None
+        )
+        if p_kur is None or p_kur <= Decimal("0.0000"):
+            raise ValueError(
+                f"{pay_pb} ödemesini {inv_pb} faturasına çevirmek için geçerli kur (> 0) gereklidir."
+            )
+        try_val = amt * p_kur
+
+    if inv_pb == "TRY":
+        return try_val.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+    f_kur = (
+        fatura_kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+        if fatura_kur is not None
+        else None
+    )
+    if f_kur is None or f_kur <= Decimal("0.0000"):
+        raise ValueError(
+            f"{inv_pb} faturasına çevrim için geçerli fatura kuru (> 0) gereklidir."
+        )
+    return (try_val / f_kur).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+
+def _convert_row_amount_for_invoice(
+    session: Session,
+    *,
+    amount: Decimal,
+    payment_currency: str,
+    payment_date: date | None,
+    invoice_currency: str | None,
+    invoice_kur: Decimal | None,
+    invoice_date: date | None,
+    payment_kur: Decimal | None = None,
+    try_amount: Decimal | None = None,
+) -> Decimal:
+    """Ödeme satırını (KB veya Cari hareket) fatura döviz birimine çevirir."""
+    amt = Decimal(amount or Decimal("0.00")).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    if amt == Decimal("0.00") or not invoice_currency:
+        return amt
+
+    pay_pb = code_upper(payment_currency or invoice_currency)
+    inv_pb = code_upper(invoice_currency)
+    if pay_pb == inv_pb:
+        return amt
+
+    resolved_p_kur: Decimal | None = None
+    if try_amount is None and pay_pb != "TRY":
+        if payment_kur is not None and Decimal(payment_kur) > Decimal("1.0000"):
+            resolved_p_kur = Decimal(payment_kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+        elif payment_date is not None:
+            resolved_p_kur, _ = get_tcmb_rate_for_date(session, payment_date, pay_pb)
+
+    resolved_f_kur: Decimal | None = None
+    if inv_pb != "TRY":
+        if invoice_kur is not None and Decimal(invoice_kur) > Decimal("0.0000"):
+            resolved_f_kur = Decimal(invoice_kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+        elif (invoice_date or payment_date) is not None:
+            resolved_f_kur, _ = get_tcmb_rate_for_date(
+                session, invoice_date or payment_date or date.today(), inv_pb
+            )
+
+    return convert_payment_amount_to_invoice_currency(
+        amt,
+        pay_pb,
+        inv_pb,
+        payment_kur=resolved_p_kur,
+        fatura_kur=resolved_f_kur,
+        try_amount=try_amount,
+    )
 
 
 def calculate_tax_breakdown(
@@ -382,89 +504,19 @@ def get_invoice_paid_amount(
     cari_id: int | None = None,
     exclude_cari_hareket_id: int | None = None,
 ) -> Decimal:
-    """Belirtilen satış faturasına bağlı aktif tahsilat/kapama toplamını döndürür.
+    """Belirtilen satış faturasına bağlı aktif tahsilat/kapama toplamını fatura dövizinde döndürür.
 
-    ``firma_id``, ``cari_id`` veya ``para_birimi`` ``faturalar`` tablosundan otomatik
-    çözümlenir; böylece başka firma, cari veya dövizdeki hareketler faturayı yanlış kapatmaz.
-    ``exclude_cari_hareket_id`` verildiğinde düzenlenen mevcut hareket (ve bağlı kasa/banka
-    kaydı) toplama dahil edilmez.
+    Farklı dövizli hareketler ``convert_payment_amount_to_invoice_currency`` ile fatura
+    döviz birimine çevrilerek toplanır. ``exclude_cari_hareket_id`` verildiğinde düzenlenen
+    mevcut hareket (ve bağlı kasa/banka kaydı) toplama dahil edilmez.
     """
-    resolved_firma_id = firma_id
-    resolved_cari_id = cari_id
-    resolved_pb: str | None = None
-    from core.database import Base
-
-    ftr_tbl = Base.metadata.tables.get("faturalar")
-    if ftr_tbl is not None:
-        row = (
-            session.execute(
-                select(
-                    ftr_tbl.c.firma_id,
-                    ftr_tbl.c.cari_id,
-                    ftr_tbl.c.para_birimi,
-                ).where(ftr_tbl.c.id == fatura_id)
-            )
-            .mappings()
-            .first()
-        )
-        if row is not None:
-            if resolved_firma_id is None:
-                resolved_firma_id = row.get("firma_id")
-            if resolved_cari_id is None:
-                resolved_cari_id = row.get("cari_id")
-            raw_pb = row.get("para_birimi")
-            if raw_pb:
-                resolved_pb = str(raw_pb).strip().upper()
-
-    kb_conds = [
-        KasaBankaHareketleri.fatura_id == fatura_id,
-        KasaBankaHareketleri.islem_turu == "TAHSILAT",
-        KasaBankaHareketleri.aktif.is_(True),
-    ]
-    ch_conds = [
-        CariHareketleri.bagli_fatura_id == fatura_id,
-        CariHareketleri.kasa_banka_hareket_id.is_(None),
-        CariHareketleri.hareket_tipi.in_(INVOICE_PAYMENT_MOVEMENT_TYPES),
-        CariHareketleri.aktif.is_(True),
-        CariHareketleri.alacak > Decimal("0.00"),
-    ]
-    if resolved_firma_id is not None:
-        kb_conds.append(KasaBankaHareketleri.firma_id == resolved_firma_id)
-        ch_conds.append(CariHareketleri.firma_id == resolved_firma_id)
-    if resolved_cari_id is not None:
-        kb_conds.append(KasaBankaHareketleri.cari_id == resolved_cari_id)
-        ch_conds.append(CariHareketleri.cari_id == resolved_cari_id)
-    if resolved_pb is not None:
-        kb_conds.append(
-            func.upper(
-                func.coalesce(
-                    KasaBankaHareketleri.cari_para_birimi,
-                    KasaBankaHareketleri.para_birimi,
-                )
-            )
-            == resolved_pb
-        )
-        ch_conds.append(func.upper(CariHareketleri.para_birimi) == resolved_pb)
-    if exclude_cari_hareket_id is not None:
-        excl_id = int(exclude_cari_hareket_id)
-        kb_conds.append(
-            or_(
-                KasaBankaHareketleri.cari_hareket_id.is_(None),
-                KasaBankaHareketleri.cari_hareket_id != excl_id,
-            )
-        )
-        ch_conds.append(CariHareketleri.id != excl_id)
-
-    kb_val = session.scalar(
-        select(func.coalesce(func.sum(KasaBankaHareketleri.cari_tutar), Decimal("0.00"))).where(
-            *kb_conds
-        )
-    )
-    non_kb_val = session.scalar(
-        select(func.coalesce(func.sum(CariHareketleri.alacak), Decimal("0.00"))).where(*ch_conds)
-    )
-    total = Decimal(kb_val or Decimal("0.00")) + Decimal(non_kb_val or Decimal("0.00"))
-    return total.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return get_invoices_paid_map(
+        session,
+        [fatura_id],
+        firma_id=firma_id,
+        cari_id=cari_id,
+        exclude_cari_hareket_id=exclude_cari_hareket_id,
+    ).get(int(fatura_id), Decimal("0.00"))
 
 
 def get_invoices_paid_map(
@@ -477,14 +529,16 @@ def get_invoices_paid_map(
 ) -> dict[int, Decimal]:
     """Birden fazla fatura için aktif tahsilat/kapama toplamlarını {fatura_id: Decimal} döndürür.
 
-    Her fatura için ``firma_id``, ``cari_id`` ve ``para_birimi`` eşleşmesi kontrol edilir.
-    ``exclude_cari_hareket_id`` verildiğinde düzenlenen mevcut hareket hariç tutulur.
+    Her fatura için ``firma_id`` ve ``cari_id`` eşleşmesi kontrol edilir; farklı dövizli
+    ödemeler ``convert_payment_amount_to_invoice_currency`` ile fatura dövizine çevrilerek
+    toplanır. ``exclude_cari_hareket_id`` verildiğinde düzenlenen mevcut hareket hariç tutulur.
     """
     clean_ids = [int(i) for i in fatura_ids if i]
     if not clean_ids:
         return {}
 
-    inv_meta: dict[int, tuple[int | None, int | None, str | None]] = {}
+    # fatura_id -> (firma_id, cari_id, para_birimi, kur, fatura_tarihi)
+    inv_meta: dict[int, tuple[int | None, int | None, str | None, Decimal | None, date | None]] = {}
     from core.database import Base
 
     ftr_tbl = Base.metadata.tables.get("faturalar")
@@ -495,39 +549,33 @@ def get_invoices_paid_map(
                 ftr_tbl.c.firma_id,
                 ftr_tbl.c.cari_id,
                 ftr_tbl.c.para_birimi,
+                ftr_tbl.c.kur,
+                ftr_tbl.c.fatura_tarihi,
             ).where(ftr_tbl.c.id.in_(clean_ids))
         ).all()
-        for fid, f_firma, f_cari, f_pb in meta_rows:
+        for fid, f_firma, f_cari, f_pb, f_kur, f_tarih in meta_rows:
             if fid is not None:
                 inv_meta[int(fid)] = (
                     firma_id if firma_id is not None else f_firma,
                     cari_id if cari_id is not None else f_cari,
                     str(f_pb).strip().upper() if f_pb else None,
+                    Decimal(f_kur) if f_kur is not None else None,
+                    f_tarih,
                 )
 
-    def _matches(
+    def _matches_party(
         fid: int,
         row_firma: int | None,
         row_cari: int | None,
-        row_pb: str | None,
     ) -> bool:
-        expected = inv_meta.get(fid, (firma_id, cari_id, None))
-        exp_firma, exp_cari, exp_pb = expected
+        expected = inv_meta.get(fid)
+        exp_firma = expected[0] if expected is not None else firma_id
+        exp_cari = expected[1] if expected is not None else cari_id
         if exp_firma is not None and row_firma != exp_firma:
             return False
         if exp_cari is not None and row_cari != exp_cari:
             return False
-        if exp_pb is not None and (row_pb or "").strip().upper() != exp_pb:
-            return False
         return True
-
-    kb_pb_expr = func.upper(
-        func.coalesce(
-            KasaBankaHareketleri.cari_para_birimi,
-            KasaBankaHareketleri.para_birimi,
-        )
-    )
-    ch_pb_expr = func.upper(CariHareketleri.para_birimi)
 
     kb_conds = [
         KasaBankaHareketleri.fatura_id.in_(clean_ids),
@@ -563,52 +611,112 @@ def get_invoices_paid_map(
             KasaBankaHareketleri.fatura_id,
             KasaBankaHareketleri.firma_id,
             KasaBankaHareketleri.cari_id,
-            kb_pb_expr,
-            func.coalesce(func.sum(KasaBankaHareketleri.cari_tutar), Decimal("0.00")),
+            KasaBankaHareketleri.cari_tutar,
+            KasaBankaHareketleri.cari_para_birimi,
+            KasaBankaHareketleri.tutar,
+            KasaBankaHareketleri.para_birimi,
+            KasaBankaHareketleri.kur_degeri,
+            KasaBankaHareketleri.tarih,
+            CariHareketleri.uygulanan_kur,
+        )
+        .outerjoin(
+            CariHareketleri,
+            KasaBankaHareketleri.cari_hareket_id == CariHareketleri.id,
         )
         .where(*kb_conds)
-        .group_by(
-            KasaBankaHareketleri.fatura_id,
-            KasaBankaHareketleri.firma_id,
-            KasaBankaHareketleri.cari_id,
-            kb_pb_expr,
-        )
     ).all()
-    for fid, r_firma, r_cari, r_pb, total in kb_rows:
-        if fid is not None:
-            key = int(fid)
-            if not _matches(key, r_firma, r_cari, r_pb):
-                continue
-            prev = totals.get(key, Decimal("0.00"))
-            totals[key] = (prev + Decimal(total or Decimal("0.00"))).quantize(
-                MONEY_QUANT, rounding=ROUND_HALF_UP
-            )
+    for (
+        fid,
+        r_firma,
+        r_cari,
+        r_cari_tutar,
+        r_cari_pb,
+        r_kb_tutar,
+        r_kb_pb,
+        r_kb_kur,
+        r_tarih,
+        r_ch_uyg_kur,
+    ) in kb_rows:
+        if fid is None:
+            continue
+        key = int(fid)
+        if not _matches_party(key, r_firma, r_cari):
+            continue
+        expected = inv_meta.get(key)
+        inv_pb = expected[2] if expected is not None else None
+        inv_kur = expected[3] if expected is not None else None
+        inv_tarih = expected[4] if expected is not None else None
+
+        pay_pb = str(r_cari_pb or r_kb_pb or inv_pb or "TRY").strip().upper()
+        kb_pb = str(r_kb_pb or "").strip().upper()
+        try_amt: Decimal | None = None
+        if pay_pb == "TRY":
+            try_amt = Decimal(r_cari_tutar or Decimal("0.00"))
+        elif kb_pb == "TRY" and Decimal(r_kb_tutar or Decimal("0.00")) > Decimal("0.00"):
+            try_amt = Decimal(r_kb_tutar)
+
+        pay_kur = (
+            Decimal(r_ch_uyg_kur)
+            if r_ch_uyg_kur is not None and Decimal(r_ch_uyg_kur) > Decimal("1.0000")
+            else (Decimal(r_kb_kur) if r_kb_kur is not None else None)
+        )
+        converted = _convert_row_amount_for_invoice(
+            session,
+            amount=Decimal(r_cari_tutar or Decimal("0.00")),
+            payment_currency=pay_pb,
+            payment_date=r_tarih,
+            invoice_currency=inv_pb,
+            invoice_kur=inv_kur,
+            invoice_date=inv_tarih,
+            payment_kur=pay_kur,
+            try_amount=try_amt,
+        )
+        prev = totals.get(key, Decimal("0.00"))
+        totals[key] = (prev + converted).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
     non_kb_rows = session.execute(
         select(
             CariHareketleri.bagli_fatura_id,
             CariHareketleri.firma_id,
             CariHareketleri.cari_id,
-            ch_pb_expr,
-            func.coalesce(func.sum(CariHareketleri.alacak), Decimal("0.00")),
-        )
-        .where(*ch_conds)
-        .group_by(
-            CariHareketleri.bagli_fatura_id,
-            CariHareketleri.firma_id,
-            CariHareketleri.cari_id,
-            ch_pb_expr,
-        )
+            CariHareketleri.para_birimi,
+            CariHareketleri.alacak,
+            CariHareketleri.uygulanan_kur,
+            CariHareketleri.kur_degeri,
+            CariHareketleri.tarih,
+        ).where(*ch_conds)
     ).all()
-    for fid, r_firma, r_cari, r_pb, total in non_kb_rows:
-        if fid is not None:
-            key = int(fid)
-            if not _matches(key, r_firma, r_cari, r_pb):
-                continue
-            prev = totals.get(key, Decimal("0.00"))
-            totals[key] = (prev + Decimal(total or Decimal("0.00"))).quantize(
-                MONEY_QUANT, rounding=ROUND_HALF_UP
-            )
+    for fid, r_firma, r_cari, r_pb, r_alacak, r_uyg_kur, r_kur_degeri, r_tarih in non_kb_rows:
+        if fid is None:
+            continue
+        key = int(fid)
+        if not _matches_party(key, r_firma, r_cari):
+            continue
+        expected = inv_meta.get(key)
+        inv_pb = expected[2] if expected is not None else None
+        inv_kur = expected[3] if expected is not None else None
+        inv_tarih = expected[4] if expected is not None else None
+
+        pay_pb = str(r_pb or inv_pb or "TRY").strip().upper()
+        try_amt = Decimal(r_alacak or Decimal("0.00")) if pay_pb == "TRY" else None
+        pay_kur = (
+            Decimal(r_uyg_kur)
+            if r_uyg_kur is not None and Decimal(r_uyg_kur) > Decimal("1.0000")
+            else (Decimal(r_kur_degeri) if r_kur_degeri is not None else None)
+        )
+        converted = _convert_row_amount_for_invoice(
+            session,
+            amount=Decimal(r_alacak or Decimal("0.00")),
+            payment_currency=pay_pb,
+            payment_date=r_tarih,
+            invoice_currency=inv_pb,
+            invoice_kur=inv_kur,
+            invoice_date=inv_tarih,
+            payment_kur=pay_kur,
+            try_amount=try_amt,
+        )
+        prev = totals.get(key, Decimal("0.00"))
+        totals[key] = (prev + converted).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
     return totals
 
 

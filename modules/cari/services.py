@@ -16,6 +16,7 @@ from core.accounting import (
     INVOICE_PAYMENT_MOVEMENT_TYPES,
     apply_cari_firma_bakiye_delta,
     consolidate_cari_hareket_rows,
+    convert_payment_amount_to_invoice_currency,
     create_cari_hareket,
     create_cek_senet_for_cari_hareket,
     get_invoice_paid_amount,
@@ -449,17 +450,44 @@ def _validate_hareket_form(
         elif fatura_snap.get("durum") != "ONAYLANDI":
             errors.append("Yalnızca ONAYLANDI durumundaki satış faturaları bağlanabilir.")
             bagli_fatura_id = None
-        elif alt_tipi in INVOICE_PAYMENT_MOVEMENT_TYPES:
-            f_pb = (fatura_snap.get("para_birimi") or "").upper()
-            if f_pb and para_birimi != f_pb:
-                errors.append(
-                    f"İşlem döviz birimi ({para_birimi}) bağlı faturanın döviz birimi ({f_pb}) ile aynı olmalıdır."
-                )
-                bagli_fatura_id = None
-            elif tutar > Decimal("0.00"):
-                f_toplam = Decimal(fatura_snap.get("genel_toplam") or Decimal("0.00")).quantize(
-                    MONEY_QUANT, rounding=ROUND_HALF_UP
-                )
+        elif alt_tipi in INVOICE_PAYMENT_MOVEMENT_TYPES and tutar > Decimal("0.00"):
+            f_pb = (fatura_snap.get("para_birimi") or para_birimi).upper()
+            f_toplam = Decimal(fatura_snap.get("genel_toplam") or Decimal("0.00")).quantize(
+                MONEY_QUANT, rounding=ROUND_HALF_UP
+            )
+            try:
+                if para_birimi == f_pb:
+                    odeme_fatura_pb = tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+                else:
+                    try_amt = tutar if para_birimi == "TRY" else None
+                    p_kur: Decimal | None = None
+                    if try_amt is None:
+                        p_kur, _ = _resolve_effective_rate(
+                            session,
+                            tarih=tarih,
+                            para_birimi=para_birimi,
+                            sozlesme_kuru_mu=sozlesme_kuru_mu,
+                            manual_rate=manual_kur,
+                        )
+                    raw_f_kur = fatura_snap.get("kur")
+                    f_kur: Decimal | None = None
+                    if f_pb != "TRY":
+                        if raw_f_kur is not None and Decimal(raw_f_kur) > Decimal("0.0000"):
+                            f_kur = Decimal(raw_f_kur)
+                        else:
+                            f_kur, _ = get_tcmb_rate_for_date(
+                                session,
+                                fatura_snap.get("fatura_tarihi") or tarih,
+                                f_pb,
+                            )
+                    odeme_fatura_pb = convert_payment_amount_to_invoice_currency(
+                        tutar,
+                        para_birimi,
+                        f_pb,
+                        payment_kur=p_kur,
+                        fatura_kur=f_kur,
+                        try_amount=try_amt,
+                    )
                 f_odenen = get_invoice_paid_amount(
                     session,
                     bagli_fatura_id,
@@ -467,14 +495,18 @@ def _validate_hareket_form(
                     cari_id=fatura_snap.get("cari_id"),
                     exclude_cari_hareket_id=exclude_cari_hareket_id,
                 )
+            except ValueError as exc:
+                errors.append(str(exc))
+                bagli_fatura_id = None
+            else:
                 f_kalan = max(
                     Decimal("0.00"),
                     (f_toplam - f_odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
                 )
-                if tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP) > f_kalan:
+                if odeme_fatura_pb > f_kalan:
                     errors.append(
-                        f"İşlem tutarı ({format_tr_number(tutar, 2)} {para_birimi}) "
-                        f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb or para_birimi}) aşamaz."
+                        f"İşlem tutarı ({format_tr_number(odeme_fatura_pb, 2)} {f_pb}) "
+                        f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb}) aşamaz."
                     )
                     bagli_fatura_id = None
 

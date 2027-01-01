@@ -9,7 +9,12 @@ from typing import Any
 from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from core.accounting import cancel_cari_hareket, create_cari_hareket, get_invoice_paid_amount
+from core.accounting import (
+    cancel_cari_hareket,
+    convert_payment_amount_to_invoice_currency,
+    create_cari_hareket,
+    get_invoice_paid_amount,
+)
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
@@ -32,7 +37,7 @@ from core.models import (
     NakitPlanKalemleri,
     SabitGiderler,
 )
-from core.tcmb import get_usd_conversion_rate
+from core.tcmb import get_tcmb_rate_for_date, get_usd_conversion_rate
 from core.utils import code_upper, code_upper_opt, parse_decimal, tr_upper, tr_upper_opt
 
 FINANS_ISLEM_TURLERI: tuple[tuple[str, str], ...] = (
@@ -199,14 +204,6 @@ def record_cari_payment(
     else:
         cari_pb = hesap_pb
 
-    if fatura_id is not None and fatura_snap is not None:
-        fatura_pb = str(fatura_snap.get("para_birimi") or cari_pb).upper()
-        if cari_pb != fatura_pb:
-            return None, [
-                f"Fatura tahsilatı yalnızca faturanın para birimi ({fatura_pb}) ile kaydedilebilir; "
-                f"farklı dövizle ödeme yapmak için önce uygun dövizli cari/kasa seçin."
-            ]
-
     cari_tutar, used_rate = _resolve_cross_conversion(
         session,
         tarih=tarih,
@@ -216,17 +213,58 @@ def record_cari_payment(
         manual_rate=manual_rate,
     )
 
+    payment_uygulanan_kur = used_rate
     if islem_turu == "TAHSILAT" and fatura_id is not None and fatura_snap is not None:
         fatura_pb = str(fatura_snap.get("para_birimi") or cari_pb).upper()
         fatura_toplam = Decimal(fatura_snap.get("genel_toplam") or Decimal("0.00")).quantize(
             MONEY_QUANT, rounding=ROUND_HALF_UP
         )
-        odenen = get_invoice_paid_amount(session, fatura_id)
+        try:
+            if cari_pb == fatura_pb:
+                odeme_fatura_pb = cari_tutar
+            else:
+                try_amount: Decimal | None = None
+                if cari_pb == "TRY":
+                    try_amount = cari_tutar
+                elif hesap_pb == "TRY":
+                    try_amount = tutar
+
+                payment_kur: Decimal | None = None
+                if try_amount is None and cari_pb != "TRY":
+                    if manual_rate is not None and manual_rate > Decimal("0.0000") and hesap_pb == cari_pb:
+                        payment_kur = manual_rate
+                    else:
+                        payment_kur, _ = get_tcmb_rate_for_date(session, tarih, cari_pb)
+                    payment_uygulanan_kur = payment_kur
+
+                raw_f_kur = fatura_snap.get("kur")
+                f_kur: Decimal | None = None
+                if fatura_pb != "TRY":
+                    if raw_f_kur is not None and Decimal(raw_f_kur) > Decimal("0.0000"):
+                        f_kur = Decimal(raw_f_kur)
+                    else:
+                        f_kur, _ = get_tcmb_rate_for_date(
+                            session,
+                            fatura_snap.get("fatura_tarihi") or tarih,
+                            fatura_pb,
+                        )
+
+                odeme_fatura_pb = convert_payment_amount_to_invoice_currency(
+                    cari_tutar,
+                    cari_pb,
+                    fatura_pb,
+                    payment_kur=payment_kur,
+                    fatura_kur=f_kur,
+                    try_amount=try_amount,
+                )
+            odenen = get_invoice_paid_amount(session, fatura_id)
+        except ValueError as exc:
+            return None, [str(exc)]
+
         kalan = max(
             Decimal("0.00"),
             (fatura_toplam - odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
         )
-        odeme_fatura_pb = cari_tutar
         if odeme_fatura_pb > kalan:
             return None, [
                 f"Tahsilat tutarı ({odeme_fatura_pb} {fatura_pb}), faturanın kalan bakiyesini ({kalan} {fatura_pb}) aşamaz."
@@ -261,6 +299,7 @@ def record_cari_payment(
             borc=cari_tutar if islem_turu == "ODEME" else Decimal("0.00"),
             alacak=cari_tutar if islem_turu == "TAHSILAT" else Decimal("0.00"),
             kur_degeri=used_rate,
+            uygulanan_kur=payment_uygulanan_kur,
             kaynak_modul="finans",
             kaynak_id=hesap.id,
             olusturan_id=user_id,

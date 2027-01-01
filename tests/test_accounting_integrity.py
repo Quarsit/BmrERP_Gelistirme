@@ -11,9 +11,16 @@ import pytest
 from sqlalchemy import Numeric, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.accounting import (
+    convert_payment_amount_to_invoice_currency,
+    get_invoice_paid_amount,
+    get_invoices_paid_map,
+)
 from core.database import Base
 from core.models import Cariler, DovizKurlari, Firmalar, KasaBanka
 from core.utils import generate_next_code
+from modules.fatura.models import Faturalar
+from modules.finans.services import record_cari_payment
 from modules.master_data.services import validate_and_save_doviz, validate_and_save_kasabanka
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -309,3 +316,175 @@ class TestCodeGeneratorAndArchitecture:
                             assert node.module.startswith(own_prefix), (
                                 f"Cross-module import ihlali: {py_file} -> {node.module}"
                             )
+
+
+class TestCrossCurrencyInvoiceSettlement:
+    def test_convert_helper_requires_valid_positive_rate(self) -> None:
+        # Aynı para birimi doğrudan döner
+        assert (
+            convert_payment_amount_to_invoice_currency(Decimal("5000.00"), "USD", "USD")
+            == Decimal("5000.00")
+        )
+        # EUR -> TRY -> USD çevrimi
+        assert (
+            convert_payment_amount_to_invoice_currency(
+                Decimal("2000.00"),
+                "EUR",
+                "USD",
+                payment_kur=Decimal("39.6000"),
+                fatura_kur=Decimal("36.0000"),
+            )
+            == Decimal("2200.00")
+        )
+        # Kur eksik veya 0 ise sessizce 0/1.0000 kullanılmaz
+        with pytest.raises(ValueError):
+            convert_payment_amount_to_invoice_currency(
+                Decimal("2000.00"), "EUR", "USD", payment_kur=None, fatura_kur=Decimal("36.0000")
+            )
+        with pytest.raises(ValueError):
+            convert_payment_amount_to_invoice_currency(
+                Decimal("1000.00"), "TRY", "USD", fatura_kur=Decimal("0.0000")
+            )
+
+    def test_cross_currency_payments_close_usd_invoice_and_block_overpayment(
+        self, memory_db: Session
+    ) -> None:
+        firma = Firmalar(kod="FRM-CC", unvan="ÇAPRAZ DÖVİZ TEST A.Ş.", aktif=True)
+        memory_db.add(firma)
+        memory_db.flush()
+
+        cari = Cariler(
+            firma_id=firma.id,
+            cari_kodu="CRI-CC1",
+            unvan="MÜŞTERİ LTD.",
+            cari_tipi="Müşteri",
+            ulke="Türkiye",
+            para_birimi="USD",
+            aktif=True,
+        )
+        kasa_usd = KasaBanka(
+            firma_id=firma.id,
+            hesap_kodu="BNK-USD",
+            hesap_adi="USD Banka",
+            hesap_tipi="Banka",
+            para_birimi="USD",
+            guncel_bakiye=Decimal("0.00"),
+            kmh_limiti=Decimal("0.00"),
+            aktif=True,
+        )
+        kasa_eur = KasaBanka(
+            firma_id=firma.id,
+            hesap_kodu="BNK-EUR",
+            hesap_adi="EUR Banka",
+            hesap_tipi="Banka",
+            para_birimi="EUR",
+            guncel_bakiye=Decimal("0.00"),
+            kmh_limiti=Decimal("0.00"),
+            aktif=True,
+        )
+        kasa_try = KasaBanka(
+            firma_id=firma.id,
+            hesap_kodu="BNK-TRY",
+            hesap_adi="TRY Banka",
+            hesap_tipi="Banka",
+            para_birimi="TRY",
+            guncel_bakiye=Decimal("0.00"),
+            kmh_limiti=Decimal("0.00"),
+            aktif=True,
+        )
+        kur = DovizKurlari(
+            tarih=date(2026, 12, 12),
+            usd_alis=Decimal("35.9000"),
+            usd_satis=Decimal("36.0000"),
+            eur_alis=Decimal("39.5000"),
+            eur_satis=Decimal("39.6000"),
+        )
+        memory_db.add_all([cari, kasa_usd, kasa_eur, kasa_try, kur])
+        memory_db.flush()
+
+        fatura = Faturalar(
+            firma_id=firma.id,
+            fatura_no="FTR-CC-001",
+            cari_id=cari.id,
+            fatura_tarihi=date(2026, 12, 12),
+            para_birimi="USD",
+            kur=Decimal("36.0000"),
+            ara_toplam=Decimal("10000.00"),
+            kdv_orani=Decimal("0.00"),
+            kdv_tutari=Decimal("0.00"),
+            genel_toplam=Decimal("10000.00"),
+            durum="ONAYLANDI",
+        )
+        memory_db.add(fatura)
+        memory_db.commit()
+
+        # 1) 5.000 USD tahsilat
+        kb1, err1 = record_cari_payment(
+            memory_db,
+            {
+                "islem_turu": "TAHSILAT",
+                "cari_id": str(cari.id),
+                "kasa_banka_id": str(kasa_usd.id),
+                "fatura_id": str(fatura.id),
+                "tarih": "2026-12-12",
+                "tutar": "5000,00",
+                "cari_para_birimi": "USD",
+            },
+            firma_id=firma.id,
+        )
+        assert err1 == []
+        assert kb1 is not None
+
+        # 2) 2.000 EUR tahsilat (EUR/TRY=39,6000 -> 79.200 TRY / 36,0000 = 2.200,00 USD)
+        kb2, err2 = record_cari_payment(
+            memory_db,
+            {
+                "islem_turu": "TAHSILAT",
+                "cari_id": str(cari.id),
+                "kasa_banka_id": str(kasa_eur.id),
+                "fatura_id": str(fatura.id),
+                "tarih": "2026-12-12",
+                "tutar": "2000,00",
+                "cari_para_birimi": "EUR",
+            },
+            firma_id=firma.id,
+        )
+        assert err2 == []
+        assert kb2 is not None
+        assert get_invoice_paid_amount(memory_db, fatura.id) == Decimal("7200.00")
+
+        # 3) Kalan 2.800 USD -> 100.800 TRY ödeme; önce fazla ödeme (100.801 TRY) engellenmeli
+        kb_over, err_over = record_cari_payment(
+            memory_db,
+            {
+                "islem_turu": "TAHSILAT",
+                "cari_id": str(cari.id),
+                "kasa_banka_id": str(kasa_try.id),
+                "fatura_id": str(fatura.id),
+                "tarih": "2026-12-12",
+                "tutar": "100801,00",
+                "cari_para_birimi": "TRY",
+            },
+            firma_id=firma.id,
+        )
+        assert kb_over is None
+        assert any("kalan bakiyesini" in e for e in err_over)
+
+        # Tam kalan 100.800 TRY ile fatura kapanmalı (toplam = 10.000,00 USD)
+        kb3, err3 = record_cari_payment(
+            memory_db,
+            {
+                "islem_turu": "TAHSILAT",
+                "cari_id": str(cari.id),
+                "kasa_banka_id": str(kasa_try.id),
+                "fatura_id": str(fatura.id),
+                "tarih": "2026-12-12",
+                "tutar": "100800,00",
+                "cari_para_birimi": "TRY",
+            },
+            firma_id=firma.id,
+        )
+        assert err3 == []
+        assert kb3 is not None
+        assert get_invoice_paid_amount(memory_db, fatura.id) == Decimal("10000.00")
+        assert get_invoices_paid_map(memory_db, [fatura.id]) == {fatura.id: Decimal("10000.00")}

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from core.accounting import (
     cancel_cari_hareket,
+    convert_payment_amount_to_invoice_currency,
     create_cari_hareket,
     generate_next_cek_senet_portfoy_no,
     get_invoice_paid_amount,
@@ -857,30 +858,52 @@ def create_cek_senet(
             errors.append("Yalnızca ONAYLANDI durumundaki satış faturaları bağlanabilir.")
         else:
             bagli_fatura_id = int(ftr_snap["id"])
-            f_pb = (ftr_snap.get("para_birimi") or "").upper()
-            if f_pb and para_birimi != f_pb:
-                errors.append(
-                    f"Çek/senet döviz birimi ({para_birimi}) bağlı faturanın döviz birimi ({f_pb}) ile aynı olmalıdır."
-                )
-            elif tutar > Decimal("0.00"):
+            f_pb = (ftr_snap.get("para_birimi") or para_birimi).upper()
+            if tutar > Decimal("0.00"):
                 f_toplam = Decimal(ftr_snap.get("genel_toplam") or Decimal("0.00")).quantize(
                     MONEY_QUANT, rounding=ROUND_HALF_UP
                 )
-                f_odenen = get_invoice_paid_amount(
-                    session,
-                    bagli_fatura_id,
-                    firma_id=resolved_firma,
-                    cari_id=ftr_snap.get("cari_id"),
-                )
-                f_kalan = max(
-                    Decimal("0.00"),
-                    (f_toplam - f_odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
-                )
-                if tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP) > f_kalan:
-                    errors.append(
-                        f"Çek/senet tutarı ({format_tr_number(tutar, 2)} {para_birimi}) "
-                        f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb or para_birimi}) aşamaz."
+                try:
+                    if para_birimi == f_pb:
+                        odeme_fatura_pb = tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+                    else:
+                        raw_f_kur = ftr_snap.get("kur")
+                        f_kur: Decimal | None = None
+                        if f_pb != "TRY":
+                            if raw_f_kur is not None and Decimal(raw_f_kur) > Decimal("0.0000"):
+                                f_kur = Decimal(raw_f_kur)
+                            else:
+                                f_kur, _ = get_tcmb_rate_for_date(
+                                    session,
+                                    ftr_snap.get("fatura_tarihi") or duzenleme_tarihi,
+                                    f_pb,
+                                )
+                        odeme_fatura_pb = convert_payment_amount_to_invoice_currency(
+                            tutar,
+                            para_birimi,
+                            f_pb,
+                            payment_kur=kur if para_birimi != "TRY" else None,
+                            fatura_kur=f_kur,
+                            try_amount=tutar if para_birimi == "TRY" else None,
+                        )
+                    f_odenen = get_invoice_paid_amount(
+                        session,
+                        bagli_fatura_id,
+                        firma_id=resolved_firma,
+                        cari_id=ftr_snap.get("cari_id"),
                     )
+                except ValueError as exc:
+                    errors.append(str(exc))
+                else:
+                    f_kalan = max(
+                        Decimal("0.00"),
+                        (f_toplam - f_odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+                    )
+                    if odeme_fatura_pb > f_kalan:
+                        errors.append(
+                            f"Çek/senet tutarı ({format_tr_number(odeme_fatura_pb, 2)} {f_pb}) "
+                            f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb}) aşamaz."
+                        )
     elif raw_ftr:
         errors.append("Geçersiz bağlı fatura numarası.")
 
