@@ -17,6 +17,7 @@ from core.accounting import (
     consolidate_cari_hareket_rows,
     create_cari_hareket,
     create_cek_senet_for_cari_hareket,
+    get_invoice_paid_amount,
     get_invoices_paid_map,
     reverse_cari_firma_bakiye_delta,
 )
@@ -56,6 +57,7 @@ from core.utils import (
     code_upper_opt,
     format_input_decimal,
     format_rate,
+    format_tr_number,
     is_checked,
     parse_decimal,
     tr_upper,
@@ -439,9 +441,33 @@ def _validate_hareket_form(
         if fatura_snap is None or fatura_snap.get("firma_id") != firma_id:
             errors.append("Bağlanan satış faturası bulunamadı veya aktif firmaya ait değil.")
             bagli_fatura_id = None
+        elif cari is not None and fatura_snap.get("cari_id") != cari.id:
+            errors.append("Bağlanan satış faturası seçili cari hesaba ait değil.")
+            bagli_fatura_id = None
         elif fatura_snap.get("durum") != "ONAYLANDI":
             errors.append("Yalnızca ONAYLANDI durumundaki satış faturaları bağlanabilir.")
             bagli_fatura_id = None
+        elif alt_tipi in ("TAHSILAT", "ALINAN_CEK") and tutar > Decimal("0.00"):
+            f_toplam = Decimal(fatura_snap.get("genel_toplam") or Decimal("0.00")).quantize(
+                MONEY_QUANT, rounding=ROUND_HALF_UP
+            )
+            f_odenen = get_invoice_paid_amount(
+                session,
+                bagli_fatura_id,
+                firma_id=firma_id,
+                cari_id=fatura_snap.get("cari_id"),
+            )
+            f_kalan = max(
+                Decimal("0.00"),
+                (f_toplam - f_odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+            )
+            f_pb = (fatura_snap.get("para_birimi") or para_birimi).upper()
+            if tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP) > f_kalan:
+                errors.append(
+                    f"İşlem tutarı ({format_tr_number(tutar, 2)} {para_birimi}) "
+                    f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb}) aşamaz."
+                )
+                bagli_fatura_id = None
 
     if alis_kapama_id is not None:
         alis_hrk = session.get(CariHareketleri, alis_kapama_id)

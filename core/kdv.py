@@ -514,16 +514,19 @@ def calculate_monthly_kdv_summary(
         if firma_id is not None:
             conds.append(ftr_tbl.c.firma_id == firma_id)
 
+        ftr_cols = [
+            ftr_tbl.c.fatura_tipi,
+            ftr_tbl.c.para_birimi,
+            ftr_tbl.c.kur,
+            ftr_tbl.c.ara_toplam,
+            ftr_tbl.c.kdv_tutari,
+        ]
+        has_rek = "reklamasyon_indirim_tutari" in ftr_tbl.c
+        if has_rek:
+            ftr_cols.append(ftr_tbl.c.reklamasyon_indirim_tutari)
+
         rows = (
-            session.execute(
-                select(
-                    ftr_tbl.c.fatura_tipi,
-                    ftr_tbl.c.para_birimi,
-                    ftr_tbl.c.kur,
-                    ftr_tbl.c.ara_toplam,
-                    ftr_tbl.c.kdv_tutari,
-                ).where(*conds)
-            )
+            session.execute(select(*ftr_cols).where(*conds))
             .mappings()
             .all()
         )
@@ -532,7 +535,11 @@ def calculate_monthly_kdv_summary(
             pb = r["para_birimi"]
             kur = r["kur"]
             ftip = (r["fatura_tipi"] or "").upper()
-            m_try = _to_try(r["ara_toplam"], pb, kur)
+            rek_indirim = (
+                _q2(r.get("reklamasyon_indirim_tutari")) if has_rek else Decimal("0.00")
+            )
+            net_matrah = max(Decimal("0.00"), _q2(_q2(r["ara_toplam"]) - rek_indirim))
+            m_try = _to_try(net_matrah, pb, kur)
             k_try = _to_try(r["kdv_tutari"], pb, kur)
             satis_matrah = _q2(satis_matrah + m_try)
             if ftip == "SATIS_IHRAC_KAYITLI":
@@ -582,6 +589,8 @@ def calculate_monthly_kdv_summary(
                 ftr_tbl.c.ara_toplam,
                 ftr_tbl.c.kdv_tutari,
             ]
+            if "reklamasyon_indirim_tutari" in ftr_tbl.c:
+                src_cols.append(ftr_tbl.c.reklamasyon_indirim_tutari)
             if "kdv_orani" in ftr_tbl.c:
                 src_cols.append(ftr_tbl.c.kdv_orani)
             for fr in (
@@ -602,14 +611,20 @@ def calculate_monthly_kdv_summary(
                 continue
 
             f_ara = _q2(src_ftr["ara_toplam"])
+            f_rek = (
+                _q2(src_ftr.get("reklamasyon_indirim_tutari"))
+                if "reklamasyon_indirim_tutari" in src_ftr
+                else Decimal("0.00")
+            )
+            f_matrah = max(Decimal("0.00"), _q2(f_ara - f_rek))
             f_kdv = _q2(src_ftr["kdv_tutari"])
             f_oran = Decimal(str(src_ftr.get("kdv_orani") or 0))
             if f_kdv <= Decimal("0.00") and f_oran <= Decimal("0"):
                 continue
 
             iade_matrah_try = _to_try(ir["tutar"], ir["para_birimi"], ir["kur"])
-            if f_ara > Decimal("0.00") and f_kdv > Decimal("0.00"):
-                iade_kdv_try = _q2(iade_matrah_try * (f_kdv / f_ara))
+            if f_matrah > Decimal("0.00") and f_kdv > Decimal("0.00"):
+                iade_kdv_try = _q2(iade_matrah_try * (f_kdv / f_matrah))
             else:
                 iade_kdv_try = _q2(iade_matrah_try * f_oran / Decimal("100"))
 
@@ -627,7 +642,7 @@ def calculate_monthly_kdv_summary(
     gf_tbl = Base.metadata.tables.get("gelen_faturalar")
     if gf_tbl is not None:
         conds = [
-            gf_tbl.c.durum.in_(("ONAYLANDI", "ODENDI")),
+            gf_tbl.c.durum.in_(("ONAYLANDI", "KISMI_ODENDI", "ODENDI")),
             gf_tbl.c.fatura_tarihi >= start_d,
             gf_tbl.c.fatura_tarihi <= end_d,
         ]

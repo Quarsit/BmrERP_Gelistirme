@@ -351,6 +351,14 @@ def gelen_fatura_detail(fatura_id: int):
         kaynak_tip="GELEN_FATURA",
         kaynak_id=fatura.id,
     )
+    odenen_tutar = services.get_gelen_fatura_odenen_tutar(db, fatura)
+    genel_toplam = Decimal(fatura.genel_toplam or Decimal("0.00")).quantize(
+        MONEY_QUANT, rounding=ROUND_HALF_UP
+    )
+    kalan_bakiye = max(
+        Decimal("0.00"),
+        (genel_toplam - odenen_tutar).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+    )
     odeme_hesaplari = (
         db.scalars(
             select(KasaBanka)
@@ -361,7 +369,7 @@ def gelen_fatura_detail(fatura_id: int):
             )
             .order_by(KasaBanka.hesap_adi.asc())
         ).all()
-        if fatura.durum == "ONAYLANDI"
+        if fatura.durum in ("ONAYLANDI", "KISMI_ODENDI")
         else []
     )
     return render_template(
@@ -371,6 +379,8 @@ def gelen_fatura_detail(fatura_id: int):
         evraklar=evraklar,
         belge_turleri=BELGE_TURLERI,
         odeme_hesaplari=odeme_hesaplari,
+        odenen_tutar=odenen_tutar,
+        kalan_bakiye=kalan_bakiye,
     )
 
 
@@ -449,17 +459,25 @@ def gelen_fatura_mark_paid(fatura_id: int):
             flash_error("Geçersiz ödeme tarihi formatı (YYYY-AA-GG bekleniyor).")
             return redirect(url_for("gelen_fatura.gelen_fatura_detail", fatura_id=fatura.id))
 
+    odenen_tutar_raw = (request.form.get("odenen_tutar") or "").strip()
+
     ok, errors = services.mark_gelen_fatura_paid(
         db,
         fatura,
         kasa_banka_id=kasa_banka_id,
         odeme_tarihi=odeme_tarihi,
+        odenen_tutar=odenen_tutar_raw or None,
         user_id=user.id if user is not None else None,
     )
     if ok:
-        flash_success(
-            f"'{fatura.fatura_no}' ÖDENDİ olarak işaretlendi; kasa/banka çıkışı ve cari BORÇ hareketi oluşturuldu."
-        )
+        if fatura.durum == "KISMI_ODENDI":
+            flash_success(
+                f"'{fatura.fatura_no}' için kısmi ödeme kaydedildi; kasa/banka çıkışı ve cari BORÇ hareketi oluşturuldu."
+            )
+        else:
+            flash_success(
+                f"'{fatura.fatura_no}' ÖDENDİ olarak işaretlendi; kasa/banka çıkışı ve cari BORÇ hareketi oluşturuldu."
+            )
     else:
         for err in errors:
             flash_error(err)

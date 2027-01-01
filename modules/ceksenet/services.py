@@ -14,10 +14,12 @@ from core.accounting import (
     cancel_cari_hareket,
     create_cari_hareket,
     generate_next_cek_senet_portfoy_no,
+    get_invoice_paid_amount,
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
+from core.inventory import get_order_snapshot, get_sales_invoice_snapshot
 from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
     MONEY_QUANT,
@@ -28,7 +30,14 @@ from core.models import (
     KasaBankaHareketleri,
 )
 from core.tcmb import get_tcmb_rate_for_date
-from core.utils import code_upper, code_upper_opt, parse_decimal, tr_upper, tr_upper_opt
+from core.utils import (
+    code_upper,
+    code_upper_opt,
+    format_tr_number,
+    parse_decimal,
+    tr_upper,
+    tr_upper_opt,
+)
 from modules.ceksenet.models import (
     CEK_SENET_DURUMLARI,
     CEK_SENET_TURLERI,
@@ -822,9 +831,54 @@ def create_cek_senet(
         hesap_no = None
 
     raw_sip = str(form.get("bagli_siparis_id") or "").strip()
-    bagli_siparis_id = int(raw_sip) if raw_sip.isdigit() else None
+    bagli_siparis_id: int | None = None
+    if raw_sip.isdigit():
+        sip_id_cand = int(raw_sip)
+        sip_snap = get_order_snapshot(session, sip_id_cand)
+        if sip_snap is None or sip_snap.get("firma_id") != resolved_firma:
+            errors.append("Bağlanan sipariş bulunamadı veya aktif firmaya ait değil.")
+        elif cari is not None and sip_snap.get("cari_id") != cari.id:
+            errors.append("Bağlanan sipariş seçili cari hesaba ait değil.")
+        else:
+            bagli_siparis_id = int(sip_snap["id"])
+    elif raw_sip:
+        errors.append("Geçersiz bağlı sipariş numarası.")
+
     raw_ftr = str(form.get("bagli_fatura_id") or "").strip()
-    bagli_fatura_id = int(raw_ftr) if raw_ftr.isdigit() else None
+    bagli_fatura_id: int | None = None
+    if raw_ftr.isdigit():
+        ftr_id_cand = int(raw_ftr)
+        ftr_snap = get_sales_invoice_snapshot(session, ftr_id_cand)
+        if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
+            errors.append("Bağlanan satış faturası bulunamadı veya aktif firmaya ait değil.")
+        elif cari is not None and ftr_snap.get("cari_id") != cari.id:
+            errors.append("Bağlanan satış faturası seçili cari hesaba ait değil.")
+        elif ftr_snap.get("durum") != "ONAYLANDI":
+            errors.append("Yalnızca ONAYLANDI durumundaki satış faturaları bağlanabilir.")
+        else:
+            bagli_fatura_id = int(ftr_snap["id"])
+            if tutar > Decimal("0.00"):
+                f_toplam = Decimal(ftr_snap.get("genel_toplam") or Decimal("0.00")).quantize(
+                    MONEY_QUANT, rounding=ROUND_HALF_UP
+                )
+                f_odenen = get_invoice_paid_amount(
+                    session,
+                    bagli_fatura_id,
+                    firma_id=resolved_firma,
+                    cari_id=ftr_snap.get("cari_id"),
+                )
+                f_kalan = max(
+                    Decimal("0.00"),
+                    (f_toplam - f_odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+                )
+                f_pb = (ftr_snap.get("para_birimi") or para_birimi).upper()
+                if tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP) > f_kalan:
+                    errors.append(
+                        f"Çek/senet tutarı ({format_tr_number(tutar, 2)} {para_birimi}) "
+                        f"bağlı faturanın kalan bakiyesini ({format_tr_number(f_kalan, 2)} {f_pb}) aşamaz."
+                    )
+    elif raw_ftr:
+        errors.append("Geçersiz bağlı fatura numarası.")
 
     if errors or cari is None or vade_tarihi is None or not belge_no:
         return None, errors

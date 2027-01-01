@@ -726,13 +726,44 @@ def approve_gelen_fatura(
     return True, []
 
 
-def get_gelen_fatura_odenen_tutar(session: Session, fatura_id: int) -> Decimal:
+def get_gelen_fatura_odenen_tutar(
+    session: Session,
+    fatura: GelenFaturalar | int,
+    *,
+    firma_id: int | None = None,
+) -> Decimal:
     """Gelen faturaya daha önce yapılmış aktif ödeme toplamını kesin Decimal olarak döndürür.
 
     `KasaBankaHareketleri` içindeki `GF#<fatura_id>` izi ve `CariHareketleri`
     (`kaynak_modul='gelen_fatura'`, `kaynak_id=fatura_id`, `hareket_tipi='ODEME'`)
     üzerinden hesaplanır; çifte sayımı önlemek için iki kaynaktan büyük olanı alınır.
     """
+    if isinstance(fatura, GelenFaturalar):
+        fatura_id = fatura.id
+        resolved_firma = firma_id if firma_id is not None else fatura.firma_id
+    else:
+        fatura_id = int(fatura)
+        resolved_firma = firma_id
+        if resolved_firma is None:
+            gf_obj = session.get(GelenFaturalar, fatura_id)
+            if gf_obj is not None:
+                resolved_firma = gf_obj.firma_id
+
+    kb_conds = [
+        KasaBankaHareketleri.aktif.is_(True),
+        KasaBankaHareketleri.islem_turu == "ODEME",
+        KasaBankaHareketleri.aciklama.like(f"%(GF#{fatura_id})%"),
+    ]
+    ch_conds = [
+        CariHareketleri.aktif.is_(True),
+        CariHareketleri.kaynak_modul == "gelen_fatura",
+        CariHareketleri.kaynak_id == fatura_id,
+        CariHareketleri.hareket_tipi == "ODEME",
+    ]
+    if resolved_firma is not None:
+        kb_conds.append(KasaBankaHareketleri.firma_id == resolved_firma)
+        ch_conds.append(CariHareketleri.firma_id == resolved_firma)
+
     kb_total = session.scalar(
         select(
             func.coalesce(
@@ -741,19 +772,10 @@ def get_gelen_fatura_odenen_tutar(session: Session, fatura_id: int) -> Decimal:
                 ),
                 Decimal("0.00"),
             )
-        ).where(
-            KasaBankaHareketleri.aktif.is_(True),
-            KasaBankaHareketleri.islem_turu == "ODEME",
-            KasaBankaHareketleri.aciklama.like(f"%(GF#{fatura_id})%"),
-        )
+        ).where(*kb_conds)
     )
     ch_total = session.scalar(
-        select(func.coalesce(func.sum(CariHareketleri.borc), Decimal("0.00"))).where(
-            CariHareketleri.aktif.is_(True),
-            CariHareketleri.kaynak_modul == "gelen_fatura",
-            CariHareketleri.kaynak_id == fatura_id,
-            CariHareketleri.hareket_tipi == "ODEME",
-        )
+        select(func.coalesce(func.sum(CariHareketleri.borc), Decimal("0.00"))).where(*ch_conds)
     )
     kb_dec = Decimal(kb_total or Decimal("0.00")).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
     ch_dec = Decimal(ch_total or Decimal("0.00")).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
@@ -953,9 +975,11 @@ def cancel_gelen_fatura(
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
     if fatura.durum in ("IPTAL", "İPTAL"):
         return False, ["Bu gelen fatura zaten İPTAL durumundadır."]
-    if fatura.durum in ("ODENDI", "KISMI_ODENDI"):
+    odenen_tutar = get_gelen_fatura_odenen_tutar(session, fatura)
+    if fatura.durum in ("ODENDI", "KISMI_ODENDI") or odenen_tutar > Decimal("0.00"):
         return False, [
-            f"Ödeme yapılmış ('{fatura.durum}') gelen fatura doğrudan iptal edilemez. "
+            f"Ödeme yapılmış ('{fatura.durum}', Ödenen: {format_tr_number(odenen_tutar, 2)} {fatura.para_birimi}) "
+            "gelen fatura doğrudan iptal edilemez. "
             "Önce ilgili ödeme (kasa/banka ve cari) hareketini iptal ediniz veya tersleyiniz."
         ]
 

@@ -374,69 +374,174 @@ INVOICE_PAYMENT_MOVEMENT_TYPES: tuple[str, ...] = (
 )
 
 
-def get_invoice_paid_amount(session: Session, fatura_id: int) -> Decimal:
-    """Belirtilen satış faturasına bağlı aktif tahsilat/kapama toplamını döndürür."""
+def get_invoice_paid_amount(
+    session: Session,
+    fatura_id: int,
+    *,
+    firma_id: int | None = None,
+    cari_id: int | None = None,
+) -> Decimal:
+    """Belirtilen satış faturasına bağlı aktif tahsilat/kapama toplamını döndürür.
+
+    ``firma_id`` veya ``cari_id`` verilmezse ``faturalar`` tablosundan otomatik çözümlenir;
+    böylece başka firma veya başka cariye ait hareketler faturayı ödenmiş göstermez.
+    """
+    resolved_firma_id = firma_id
+    resolved_cari_id = cari_id
+    if resolved_firma_id is None or resolved_cari_id is None:
+        from core.database import Base
+
+        ftr_tbl = Base.metadata.tables.get("faturalar")
+        if ftr_tbl is not None:
+            row = (
+                session.execute(
+                    select(ftr_tbl.c.firma_id, ftr_tbl.c.cari_id).where(ftr_tbl.c.id == fatura_id)
+                )
+                .mappings()
+                .first()
+            )
+            if row is not None:
+                if resolved_firma_id is None:
+                    resolved_firma_id = row.get("firma_id")
+                if resolved_cari_id is None:
+                    resolved_cari_id = row.get("cari_id")
+
+    kb_conds = [
+        KasaBankaHareketleri.fatura_id == fatura_id,
+        KasaBankaHareketleri.islem_turu == "TAHSILAT",
+        KasaBankaHareketleri.aktif.is_(True),
+    ]
+    ch_conds = [
+        CariHareketleri.bagli_fatura_id == fatura_id,
+        CariHareketleri.kasa_banka_hareket_id.is_(None),
+        CariHareketleri.hareket_tipi.in_(INVOICE_PAYMENT_MOVEMENT_TYPES),
+        CariHareketleri.aktif.is_(True),
+        CariHareketleri.alacak > Decimal("0.00"),
+    ]
+    if resolved_firma_id is not None:
+        kb_conds.append(KasaBankaHareketleri.firma_id == resolved_firma_id)
+        ch_conds.append(CariHareketleri.firma_id == resolved_firma_id)
+    if resolved_cari_id is not None:
+        kb_conds.append(KasaBankaHareketleri.cari_id == resolved_cari_id)
+        ch_conds.append(CariHareketleri.cari_id == resolved_cari_id)
+
     kb_val = session.scalar(
         select(func.coalesce(func.sum(KasaBankaHareketleri.cari_tutar), Decimal("0.00"))).where(
-            KasaBankaHareketleri.fatura_id == fatura_id,
-            KasaBankaHareketleri.islem_turu == "TAHSILAT",
-            KasaBankaHareketleri.aktif.is_(True),
+            *kb_conds
         )
     )
     non_kb_val = session.scalar(
-        select(func.coalesce(func.sum(CariHareketleri.alacak), Decimal("0.00"))).where(
-            CariHareketleri.bagli_fatura_id == fatura_id,
-            CariHareketleri.kasa_banka_hareket_id.is_(None),
-            CariHareketleri.hareket_tipi.in_(INVOICE_PAYMENT_MOVEMENT_TYPES),
-            CariHareketleri.aktif.is_(True),
-            CariHareketleri.alacak > Decimal("0.00"),
-        )
+        select(func.coalesce(func.sum(CariHareketleri.alacak), Decimal("0.00"))).where(*ch_conds)
     )
     total = Decimal(kb_val or Decimal("0.00")) + Decimal(non_kb_val or Decimal("0.00"))
     return total.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
-def get_invoices_paid_map(session: Session, fatura_ids: list[int]) -> dict[int, Decimal]:
-    """Birden fazla fatura için aktif tahsilat/kapama toplamlarını {fatura_id: Decimal} döndürür."""
+def get_invoices_paid_map(
+    session: Session,
+    fatura_ids: list[int],
+    *,
+    firma_id: int | None = None,
+    cari_id: int | None = None,
+) -> dict[int, Decimal]:
+    """Birden fazla fatura için aktif tahsilat/kapama toplamlarını {fatura_id: Decimal} döndürür.
+
+    Her fatura için ``firma_id`` ve ``cari_id`` eşleşmesi zorunlu olarak kontrol edilir.
+    """
     clean_ids = [int(i) for i in fatura_ids if i]
     if not clean_ids:
         return {}
+
+    inv_meta: dict[int, tuple[int | None, int | None]] = {}
+    if firma_id is None or cari_id is None:
+        from core.database import Base
+
+        ftr_tbl = Base.metadata.tables.get("faturalar")
+        if ftr_tbl is not None:
+            meta_rows = session.execute(
+                select(ftr_tbl.c.id, ftr_tbl.c.firma_id, ftr_tbl.c.cari_id).where(
+                    ftr_tbl.c.id.in_(clean_ids)
+                )
+            ).all()
+            for fid, f_firma, f_cari in meta_rows:
+                if fid is not None:
+                    inv_meta[int(fid)] = (
+                        firma_id if firma_id is not None else f_firma,
+                        cari_id if cari_id is not None else f_cari,
+                    )
+
+    def _matches(fid: int, row_firma: int | None, row_cari: int | None) -> bool:
+        expected = inv_meta.get(fid, (firma_id, cari_id))
+        exp_firma, exp_cari = expected
+        if exp_firma is not None and row_firma != exp_firma:
+            return False
+        if exp_cari is not None and row_cari != exp_cari:
+            return False
+        return True
+
+    kb_conds = [
+        KasaBankaHareketleri.fatura_id.in_(clean_ids),
+        KasaBankaHareketleri.islem_turu == "TAHSILAT",
+        KasaBankaHareketleri.aktif.is_(True),
+    ]
+    ch_conds = [
+        CariHareketleri.bagli_fatura_id.in_(clean_ids),
+        CariHareketleri.kasa_banka_hareket_id.is_(None),
+        CariHareketleri.hareket_tipi.in_(INVOICE_PAYMENT_MOVEMENT_TYPES),
+        CariHareketleri.aktif.is_(True),
+        CariHareketleri.alacak > Decimal("0.00"),
+    ]
+    if firma_id is not None:
+        kb_conds.append(KasaBankaHareketleri.firma_id == firma_id)
+        ch_conds.append(CariHareketleri.firma_id == firma_id)
+    if cari_id is not None:
+        kb_conds.append(KasaBankaHareketleri.cari_id == cari_id)
+        ch_conds.append(CariHareketleri.cari_id == cari_id)
+
     totals: dict[int, Decimal] = {}
     kb_rows = session.execute(
         select(
             KasaBankaHareketleri.fatura_id,
+            KasaBankaHareketleri.firma_id,
+            KasaBankaHareketleri.cari_id,
             func.coalesce(func.sum(KasaBankaHareketleri.cari_tutar), Decimal("0.00")),
         )
-        .where(
-            KasaBankaHareketleri.fatura_id.in_(clean_ids),
-            KasaBankaHareketleri.islem_turu == "TAHSILAT",
-            KasaBankaHareketleri.aktif.is_(True),
+        .where(*kb_conds)
+        .group_by(
+            KasaBankaHareketleri.fatura_id,
+            KasaBankaHareketleri.firma_id,
+            KasaBankaHareketleri.cari_id,
         )
-        .group_by(KasaBankaHareketleri.fatura_id)
     ).all()
-    for fid, total in kb_rows:
+    for fid, r_firma, r_cari, total in kb_rows:
         if fid is not None:
-            totals[int(fid)] = Decimal(total or Decimal("0.00")).quantize(
+            key = int(fid)
+            if not _matches(key, r_firma, r_cari):
+                continue
+            prev = totals.get(key, Decimal("0.00"))
+            totals[key] = (prev + Decimal(total or Decimal("0.00"))).quantize(
                 MONEY_QUANT, rounding=ROUND_HALF_UP
             )
 
     non_kb_rows = session.execute(
         select(
             CariHareketleri.bagli_fatura_id,
+            CariHareketleri.firma_id,
+            CariHareketleri.cari_id,
             func.coalesce(func.sum(CariHareketleri.alacak), Decimal("0.00")),
         )
-        .where(
-            CariHareketleri.bagli_fatura_id.in_(clean_ids),
-            CariHareketleri.kasa_banka_hareket_id.is_(None),
-            CariHareketleri.hareket_tipi.in_(INVOICE_PAYMENT_MOVEMENT_TYPES),
-            CariHareketleri.aktif.is_(True),
-            CariHareketleri.alacak > Decimal("0.00"),
+        .where(*ch_conds)
+        .group_by(
+            CariHareketleri.bagli_fatura_id,
+            CariHareketleri.firma_id,
+            CariHareketleri.cari_id,
         )
-        .group_by(CariHareketleri.bagli_fatura_id)
     ).all()
-    for fid, total in non_kb_rows:
+    for fid, r_firma, r_cari, total in non_kb_rows:
         if fid is not None:
             key = int(fid)
+            if not _matches(key, r_firma, r_cari):
+                continue
             prev = totals.get(key, Decimal("0.00"))
             totals[key] = (prev + Decimal(total or Decimal("0.00"))).quantize(
                 MONEY_QUANT, rounding=ROUND_HALF_UP
