@@ -176,6 +176,8 @@ def record_cari_payment(
         fatura_snap = get_sales_invoice_snapshot(session, int(raw_fatura))
         if fatura_snap is None or fatura_snap.get("firma_id") != resolved_firma:
             errors.append("İlişkilendirilen satış faturası bulunamadı veya aktif firmaya ait değil.")
+        elif cari is not None and fatura_snap.get("cari_id") != cari.id:
+            errors.append("İlişkilendirilen satış faturası seçilen cari hesaba ait değil.")
         elif fatura_snap.get("durum") != "ONAYLANDI":
             errors.append("Yalnızca ONAYLANDI durumundaki satış faturalarına tahsilat bağlanabilir.")
         else:
@@ -397,6 +399,7 @@ def cancel_cari_payment(
     hareket: KasaBankaHareketleri,
     *,
     gerekce: str,
+    commit: bool = True,
 ) -> tuple[bool, list[str]]:
     """Tahsilat/ödeme kaydını zorunlu gerekçeyle atomik iptal eder (kasa/banka + cari bakiyeyi geri alır)."""
     clean_reason = (gerekce or "").strip()
@@ -460,6 +463,9 @@ def cancel_cari_payment(
                 "İptal için hesapta yeterli bakiye yok; önce iade/giriş hareketi girin."
             ]
         return False, [err_msg]
+
+    if not commit:
+        return True, []
 
     ok, err = safe_commit(session)
     if not ok:
@@ -992,6 +998,10 @@ def gerceklestir_nakit_plan_kalemi(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Nakit plan kalemini tek atomik transaction'da Kasa/Banka hareketine dönüştürerek gerçekleştirir."""
+    locked_kalem = lock_for_update(session, NakitPlanKalemleri, kalem.id)
+    if locked_kalem is None:
+        return False, ["Nakit plan kalemi bulunamadı."]
+    kalem = locked_kalem
     if kalem.gerceklesti:
         return False, ["Bu nakit plan kalemi zaten gerçekleşti olarak işaretlenmiş."]
 
@@ -1089,11 +1099,21 @@ def toggle_nakit_plan_gerceklesti(
     if not kalem.gerceklesti:
         return False, ["Bekleyen kalem yalnızca Kasa/Banka seçilerek gerçekleştirilebilir."]
 
+    locked_kalem = lock_for_update(session, NakitPlanKalemleri, kalem.id)
+    if locked_kalem is None:
+        return False, ["Nakit plan kalemi bulunamadı."]
+    kalem = locked_kalem
+    if not kalem.gerceklesti:
+        return False, ["Bu nakit plan kalemi zaten 'Bekliyor' durumunda."]
+
     if kalem.kasa_hareket_id is not None:
-        hareket = session.get(KasaBankaHareketleri, kalem.kasa_hareket_id)
+        hareket = lock_for_update(session, KasaBankaHareketleri, kalem.kasa_hareket_id)
         if hareket is not None and hareket.aktif:
             ok, errs = cancel_cari_payment(
-                session, hareket, gerekce="Nakit plan gerçekleşmesi geri alındı"
+                session,
+                hareket,
+                gerekce="Nakit plan gerçekleşmesi geri alındı",
+                commit=False,
             )
             if not ok:
                 session.rollback()
@@ -1119,6 +1139,15 @@ def delete_nakit_plan_kalemi(
     kalem: NakitPlanKalemleri,
 ) -> tuple[bool, list[str]]:
     """Nakit plan kalemini siler ve denetim izi yazar."""
+    locked_kalem = lock_for_update(session, NakitPlanKalemleri, kalem.id)
+    if locked_kalem is None:
+        return False, ["Nakit plan kalemi bulunamadı."]
+    kalem = locked_kalem
+    if kalem.gerceklesti or kalem.kasa_hareket_id is not None:
+        return False, [
+            "Gerçekleşmiş veya kasa/banka hareketine bağlı nakit plan kalemi silinemez; önce gerçekleşmeyi geri alınız."
+        ]
+
     ozet = f"{kalem.tarih} {kalem.yon} {kalem.tutar} {kalem.para_birimi} • {kalem.aciklama}"
     belge_kodu = f"NP-{kalem.id}"
     fid = kalem.firma_id
@@ -1289,6 +1318,15 @@ def delete_kdv_iade_dosyasi(
     dosya: KdvIadeDosyalari,
 ) -> tuple[bool, list[str]]:
     """KDV iade dosyasını siler ve denetim izi yazar."""
+    locked_dosya = lock_for_update(session, KdvIadeDosyalari, dosya.id)
+    if locked_dosya is None:
+        return False, ["KDV iade dosyası bulunamadı."]
+    dosya = locked_dosya
+    if dosya.durum in ("VERGI_DAIRESINDE", "YMM_INCELEMEDE", "ODENDI"):
+        return False, [
+            f"'{dosya.durum}' durumundaki KDV iade dosyası silinemez."
+        ]
+
     ozet = f"{dosya.donem} {dosya.tur} {dosya.tutar} TRY ({dosya.durum})"
     belge_kodu = f"KDV-{dosya.donem}-{dosya.id}"
     fid = dosya.firma_id

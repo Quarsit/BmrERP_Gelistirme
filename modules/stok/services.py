@@ -18,7 +18,7 @@ from core.accounting import (
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import lock_for_update, safe_commit
+from core.database import apply_for_update, lock_for_update, safe_commit
 from core.excel_import import (
     normalize_header_text,
     parse_excluded_slab_numbers_csv,
@@ -259,21 +259,29 @@ def validate_and_save_depo(
     cari_id = _parse_optional_fk(form.get("cari_id"))
     aktif = is_checked(form.get("aktif"))
 
+    resolved_firma = (
+        firma_id
+        if firma_id is not None
+        else (instance.firma_id if instance is not None and instance.firma_id is not None else get_active_firma_id())
+    )
     if not depo_kodu:
         errors.append("Depo kodu zorunludur.")
     if not depo_adi:
         errors.append("Depo adı zorunludur.")
     if depo_tipi not in DEPO_TIPLERI:
         errors.append("Geçerli bir depo tipi seçiniz.")
-    if cari_id is not None and session.get(Cariler, cari_id) is None:
-        errors.append("Seçilen ilişkili cari bulunamadı.")
+    if cari_id is not None:
+        cari_obj = session.get(Cariler, cari_id)
+        if cari_obj is None:
+            errors.append("Seçilen ilişkili cari bulunamadı.")
+        elif resolved_firma is not None and cari_obj.firma_id not in (None, resolved_firma):
+            errors.append("Seçilen ilişkili cari aktif firmaya ait değil.")
 
     if errors:
         return None, errors
 
     if instance is None:
         instance = Depolar()
-        resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
         if resolved_firma is not None:
             instance.firma_id = resolved_firma
         session.add(instance)
@@ -410,12 +418,16 @@ def create_structured_stock_entry(
     depo = session.get(Depolar, depo_id) if depo_id is not None else None
     if depo is None:
         errors.append("Depo seçimi zorunludur.")
+    elif resolved_firma is not None and depo.firma_id not in (None, resolved_firma):
+        errors.append("Seçilen depo aktif firmaya ait değil.")
 
     uretici_id = _parse_optional_fk(form.get("uretici_id") or form.get("tedarikci_id"))
     if uretici_id is not None:
         uretici_cari = session.get(Cariler, uretici_id)
         if uretici_cari is None:
             errors.append("Seçilen üretici / tedarikçi carisi bulunamadı.")
+        elif resolved_firma is not None and uretici_cari.firma_id not in (None, resolved_firma):
+            errors.append("Seçilen üretici / tedarikçi carisi aktif firmaya ait değil.")
         elif not (uretici_cari.has_role("ÜRETİCİ") or uretici_cari.has_role("TEDARİKÇİ")):
             errors.append("Seçilen cari ÜRETİCİ veya TEDARİKÇİ rolüne sahip olmalıdır.")
 
@@ -1109,18 +1121,30 @@ def validate_and_save_lot(
     if not lot_no:
         errors.append("Lot / Blok / Kasa numarası zorunludur.")
 
+    resolved_firma = (
+        instance.firma_id
+        if instance is not None and instance.firma_id is not None
+        else get_active_firma_id()
+    )
+
     urun = session.get(Urunler, urun_id) if urun_id is not None else None
     if urun is None:
         errors.append("Geçerli bir ürün kartı seçiniz.")
+    elif resolved_firma is not None and urun.firma_id not in (None, resolved_firma):
+        errors.append("Seçilen ürün kartı aktif firmaya ait değil.")
 
     depo = session.get(Depolar, depo_id) if depo_id is not None else None
     if depo is None:
         errors.append("Geçerli bir depo seçiniz.")
+    elif resolved_firma is not None and depo.firma_id not in (None, resolved_firma):
+        errors.append("Seçilen depo aktif firmaya ait değil.")
 
     if tedarikci_id is not None:
         tedarikci_cari = session.get(Cariler, tedarikci_id)
         if tedarikci_cari is None:
             errors.append("Seçilen üretici / tedarikçi carisi bulunamadı.")
+        elif resolved_firma is not None and tedarikci_cari.firma_id not in (None, resolved_firma):
+            errors.append("Seçilen üretici / tedarikçi carisi aktif firmaya ait değil.")
         elif not (tedarikci_cari.has_role("ÜRETİCİ") or tedarikci_cari.has_role("TEDARİKÇİ")):
             errors.append("Seçilen cari ÜRETİCİ veya TEDARİKÇİ rolüne sahip olmalıdır.")
 
@@ -1414,10 +1438,13 @@ def create_stok_hareketi(
         except ValueError:
             errors.append("Geçersiz hareket tarihi formatı.")
 
+    resolved_firma = get_active_firma_id()
     lot_id = _parse_optional_fk(form.get("lot_id"))
-    lot = session.get(StokLotlari, lot_id) if lot_id is not None else None
+    lot = lock_for_update(session, StokLotlari, lot_id) if lot_id is not None else None
     if lot is None:
         errors.append("Geçerli bir stok lotu seçiniz.")
+    elif resolved_firma is not None and lot.firma_id not in (None, resolved_firma):
+        errors.append("Seçilen stok lotu aktif firmaya ait değil.")
 
     allow_neg_input = hareket_tipi == "Sayım Düzeltme"
     miktar = Decimal("0.000")
@@ -1456,6 +1483,8 @@ def create_stok_hareketi(
             errors.append("Transfer ve fason gönderimi için hedef depo seçilmesi zorunludur.")
         elif not hedef_depo.aktif:
             errors.append("Pasif bir depoya transfer yapılamaz.")
+        elif resolved_firma is not None and hedef_depo.firma_id not in (None, resolved_firma):
+            errors.append("Seçilen hedef depo aktif firmaya ait değil.")
         elif lot is not None and hedef_depo.id == lot.depo_id:
             errors.append("Kaynak depo ile hedef depo aynı olamaz.")
 
@@ -2379,9 +2408,12 @@ def _parse_and_validate_cost_form(
 
     tedarikci_cari_id = _parse_optional_fk(form.get("tedarikci_cari_id"))
     if tedarikci_cari_id is not None:
+        resolved_firma = get_active_firma_id()
         cari = session.get(Cariler, tedarikci_cari_id)
         if cari is None:
             errors.append("Seçilen tedarikçi carisi bulunamadı.")
+        elif resolved_firma is not None and cari.firma_id not in (None, resolved_firma):
+            errors.append("Seçilen tedarikçi carisi aktif firmaya ait değil.")
         elif not cari.aktif and tedarikci_cari_id != existing_supplier_id:
             errors.append("Pasif bir cari tedarikçi olarak seçilemez.")
 
@@ -2813,7 +2845,7 @@ def update_stok_maliyet_kalemi(
 
         if sibling_count > 0 and old_ch_id is not None:
             # Konsolide (paylaşımlı) cari harekette yalnızca bu satırın pay farkını yansıt
-            shared_ch = session.get(CariHareketleri, old_ch_id)
+            shared_ch = lock_for_update(session, CariHareketleri, old_ch_id)
             if shared_ch is not None and shared_ch.aktif:
                 mevcut = Decimal(shared_ch.alacak or Decimal("0.00"))
                 same_target = (
@@ -2970,7 +3002,7 @@ def delete_stok_maliyet_kalemi(
                 or 0
             )
             if sibling_count > 0:
-                shared_ch = session.get(CariHareketleri, item.cari_hareket_id)
+                shared_ch = lock_for_update(session, CariHareketleri, item.cari_hareket_id)
                 if shared_ch is not None and shared_ch.aktif:
                     mevcut = Decimal(shared_ch.alacak or Decimal("0.00"))
                     kalan = (
@@ -3314,7 +3346,7 @@ def update_cost_document(
                 )
                 or 0
             )
-            ch_obj = session.get(CariHareketleri, ch_id)
+            ch_obj = lock_for_update(session, CariHareketleri, ch_id)
             if ch_obj is not None and ch_obj.aktif and ext_count == 0:
                 exclusive_old_chs.append(ch_obj)
 
@@ -3459,7 +3491,7 @@ def delete_cost_document(
                 if cancel_cari_hareket(session, ch_id):
                     cancelled_chs += 1
             else:
-                shared_ch = session.get(CariHareketleri, ch_id)
+                shared_ch = lock_for_update(session, CariHareketleri, ch_id)
                 if shared_ch is not None and shared_ch.aktif:
                     deduct = sum(
                         (
@@ -4017,6 +4049,8 @@ def import_stock_rows_from_excel(
         tedarikci_obj = session.get(Cariler, tedarikci_id)
         if tedarikci_obj is None or not tedarikci_obj.aktif:
             errors.append("Seçilen tedarikçi / üretici carisi bulunamadı veya pasif.")
+        elif resolved_firma is not None and tedarikci_obj.firma_id not in (None, resolved_firma):
+            errors.append("Seçilen tedarikçi / üretici carisi aktif firmaya ait değil.")
 
     para_birimi = code_upper(form.get("para_birimi") or "USD")
     if para_birimi not in PARA_BIRIMLERI:
@@ -4872,6 +4906,14 @@ def delete_stock_lots(
         return [], ["Silinecek en az bir stok seçiniz."]
 
     resolved_firma = firma_id if firma_id is not None else get_active_firma_id()
+    lock_stmt = select(StokLotlari.id).where(StokLotlari.id.in_(clean_ids)).order_by(StokLotlari.id)
+    if resolved_firma is not None:
+        lock_stmt = lock_stmt.where(StokLotlari.firma_id == resolved_firma)
+    # Outer-join FOR UPDATE PostgreSQL kısıtını aşmak için önce lot satırlarını artan ID sırasıyla kilitle
+    locked_ids = list(session.scalars(apply_for_update(session, lock_stmt)).all())
+    if len(locked_ids) != len(clean_ids):
+        return [], ["Seçilen stoklardan bazıları bulunamadı veya aktif firmaya ait değil."]
+
     stmt = (
         select(StokLotlari)
         .options(
@@ -4884,7 +4926,7 @@ def delete_stock_lots(
     )
     if resolved_firma is not None:
         stmt = stmt.where(StokLotlari.firma_id == resolved_firma)
-    lots = list(session.scalars(stmt).unique().all())
+    lots = list(session.scalars(stmt.execution_options(populate_existing=True)).unique().all())
     if len(lots) != len(clean_ids):
         return [], ["Seçilen stoklardan bazıları bulunamadı veya aktif firmaya ait değil."]
 
@@ -4911,7 +4953,7 @@ def delete_stock_lots(
 
         cari_effects: list[dict[str, Any]] = []
         for hareket_id, pay_total in deleted_by_hareket.items():
-            hareket = session.get(CariHareketleri, hareket_id)
+            hareket = lock_for_update(session, CariHareketleri, hareket_id)
             if hareket is None or not hareket.aktif:
                 continue
             mevcut = Decimal(hareket.alacak or Decimal("0.00"))

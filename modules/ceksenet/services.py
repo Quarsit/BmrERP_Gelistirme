@@ -785,7 +785,11 @@ def create_cek_senet(
             sube_adi = tr_upper_opt(kb.sube_adi)
             hesap_no = code_upper_opt(kb.hesap_no or kb.iban)
 
-            kocan = session.get(CekKocanlari, int(raw_kocan_id)) if raw_kocan_id.isdigit() else None
+            kocan = (
+                lock_for_update(session, CekKocanlari, int(raw_kocan_id))
+                if raw_kocan_id.isdigit()
+                else None
+            )
             if (
                 kocan is None
                 or kocan.firma_id != resolved_firma
@@ -849,7 +853,7 @@ def create_cek_senet(
     bagli_fatura_id: int | None = None
     if raw_ftr.isdigit():
         ftr_id_cand = int(raw_ftr)
-        ftr_snap = get_sales_invoice_snapshot(session, ftr_id_cand)
+        ftr_snap = get_sales_invoice_snapshot(session, ftr_id_cand, for_update=True)
         if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
             errors.append("Bağlanan satış faturası bulunamadı veya aktif firmaya ait değil.")
         elif cari is not None and ftr_snap.get("cari_id") != cari.id:

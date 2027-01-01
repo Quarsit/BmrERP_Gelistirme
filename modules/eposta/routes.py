@@ -35,7 +35,7 @@ from core.i18n_docs import (
     format_doc_money,
     format_doc_number,
 )
-from core.models import Cariler, CariTemaslar, Firmalar, Kullanicilar
+from core.models import Cariler, CariTemaslar, Firmalar, KullaniciFirmaYetkileri, Kullanicilar
 from core.reklamasyon import build_mahsup_display_rows, list_mahsuplar_for_target
 from core.reporting import ReportColumn, export_table_to_pdf
 from core.smtp_guvenlik import SmtpKeyMissingError
@@ -54,6 +54,23 @@ def _get_payload() -> dict[str, Any]:
     if request.is_json:
         return request.get_json(silent=True) or {}
     return request.form.to_dict()
+
+
+def _user_in_active_firma(db, current_user: Kullanicilar, hedef_user: Kullanicilar) -> bool:
+    if current_user.sistem_yoneticisi or hedef_user.id == current_user.id:
+        return True
+    active_firma_id = get_active_firma_id()
+    if active_firma_id is None:
+        return False
+    return (
+        db.scalar(
+            select(KullaniciFirmaYetkileri.id).where(
+                KullaniciFirmaYetkileri.kullanici_id == hedef_user.id,
+                KullaniciFirmaYetkileri.firma_id == active_firma_id,
+            )
+        )
+        is not None
+    )
 
 
 # ============================================================================
@@ -87,8 +104,8 @@ def api_get_firma_smtp():
 
 @eposta_bp.route("/api/ayarlar/smtp", methods=["POST", "PUT"])
 def api_save_firma_smtp():
-    if not can_manage_system():
-        return jsonify({"error": "Bu işlem için yönetici yetkisi gereklidir."}), 403
+    if not can_write("sistem_yonetimi"):
+        return jsonify({"error": "Bu işlem için yönetici yazma yetkisi gereklidir."}), 403
     db = get_db()
     firma_id = get_active_firma_id()
     firma = db.get(Firmalar, firma_id) if firma_id else None
@@ -128,8 +145,8 @@ def api_save_firma_smtp():
 
 @eposta_bp.route("/api/ayarlar/smtp/test", methods=["POST"])
 def api_test_firma_smtp():
-    if not can_manage_system():
-        return jsonify({"error": "Bu işlem için yönetici yetkisi gereklidir."}), 403
+    if not can_write("sistem_yonetimi"):
+        return jsonify({"error": "Bu işlem için yönetici yazma yetkisi gereklidir."}), 403
     db = get_db()
     firma_id = get_active_firma_id()
     firma = db.get(Firmalar, firma_id) if firma_id else None
@@ -172,7 +189,9 @@ def api_test_firma_smtp():
         gerekce=f"Ortak SMTP test e-postası gönderildi ({target_to})",
         firma_id=firma.id,
     )
-    safe_commit(db)
+    committed, commit_err = safe_commit(db)
+    if not committed:
+        return jsonify({"error": commit_err or "Denetim kaydı kaydedilemedi."}), 500
     return (
         jsonify(
             {
@@ -195,13 +214,17 @@ def api_test_firma_smtp():
 @eposta_bp.route("/api/ayarlar/kullanici/<int:user_id>", methods=["GET", "PUT", "POST"])
 def api_user_smtp(user_id: int):
     current_user = get_current_user()
-    if current_user is None or (current_user.id != user_id and not can_manage_system()):
+    is_write = request.method in ("POST", "PUT")
+    has_admin_access = can_write("sistem_yonetimi") if is_write else can_manage_system()
+    if current_user is None or (current_user.id != user_id and not has_admin_access):
         return jsonify({"error": "Bu kullanıcının e-posta ayarlarına erişim yetkiniz yok."}), 403
 
     db = get_db()
     hedef_user = db.get(Kullanicilar, user_id)
     if hedef_user is None:
         return jsonify({"error": "Kullanıcı bulunamadı."}), 404
+    if not _user_in_active_firma(db, current_user, hedef_user):
+        return jsonify({"error": "Kullanıcı aktif firmaya ait değil."}), 403
 
     if request.method == "GET":
         return jsonify(serialize_smtp_settings(hedef_user))
@@ -238,13 +261,15 @@ def api_user_smtp(user_id: int):
 @eposta_bp.route("/api/ayarlar/kullanici/<int:user_id>/eposta/test", methods=["POST"])
 def api_test_user_smtp(user_id: int):
     current_user = get_current_user()
-    if current_user is None or (current_user.id != user_id and not can_manage_system()):
+    if current_user is None or (current_user.id != user_id and not can_write("sistem_yonetimi")):
         return jsonify({"error": "Başka bir kullanıcının e-posta hesabını test etmek için yönetici yetkisi gerekir."}), 403
 
     db = get_db()
     hedef_user = db.get(Kullanicilar, user_id)
     if hedef_user is None:
         return jsonify({"error": "Kullanıcı bulunamadı."}), 404
+    if not _user_in_active_firma(db, current_user, hedef_user):
+        return jsonify({"error": "Kullanıcı aktif firmaya ait değil."}), 403
 
     account, err = build_account_from_entity(
         hedef_user,
@@ -284,7 +309,9 @@ def api_test_user_smtp(user_id: int):
         belge_kodu=f"SMTP-TEST-{hedef_user.kullanici_adi}",
         gerekce=f"Kişisel SMTP test e-postası gönderildi ({target_to})",
     )
-    safe_commit(db)
+    committed, commit_err = safe_commit(db)
+    if not committed:
+        return jsonify({"error": commit_err or "Denetim kaydı kaydedilemedi."}), 500
     return (
         jsonify(
             {
@@ -467,7 +494,9 @@ def api_send_proforma_email(siparis_id: int):
         subject=subject,
         kaynak_hesap=account.kaynak,
     )
-    safe_commit(db)
+    committed, commit_err = safe_commit(db)
+    if not committed:
+        return jsonify({"error": commit_err or "E-posta gönderim kaydı veritabanına işlenemedi."}), 500
     return (
         jsonify(
             {
@@ -600,7 +629,9 @@ def api_send_fatura_email(fatura_id: int):
         subject=subject,
         kaynak_hesap=account.kaynak,
     )
-    safe_commit(db)
+    committed, commit_err = safe_commit(db)
+    if not committed:
+        return jsonify({"error": commit_err or "E-posta gönderim kaydı veritabanına işlenemedi."}), 500
     return (
         jsonify(
             {
@@ -712,7 +743,9 @@ def api_send_ekstre_email(cari_id: int):
         subject=subject,
         kaynak_hesap=account.kaynak,
     )
-    safe_commit(db)
+    committed, commit_err = safe_commit(db)
+    if not committed:
+        return jsonify({"error": commit_err or "E-posta gönderim kaydı veritabanına işlenemedi."}), 500
     return (
         jsonify(
             {

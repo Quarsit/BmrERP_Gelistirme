@@ -175,7 +175,17 @@ def test_nakit_plan_and_kdv_iade_service_crud(p2a_env) -> None:
         assert errs
 
         ok, _ = services.delete_kdv_iade_dosyasi(s, dosya)
-        assert ok
+        assert ok is False
+
+        dosya, errors = services.save_kdv_iade_dosyasi(
+            s,
+            {"donem": "2026-11", "tur": "IHRACAT", "tutar": "50.000,00",
+             "durum": "HAZIRLANIYOR", "basvuru_tarihi": "2026-12-01"},
+            dosya=dosya,
+        )
+        assert not errors and dosya is not None
+        ok, _ = services.delete_kdv_iade_dosyasi(s, dosya)
+        assert ok is True
         ok, _ = services.delete_nakit_plan_kalemi(s, kalem)
         assert ok
 

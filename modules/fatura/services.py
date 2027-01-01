@@ -679,6 +679,11 @@ def update_sales_invoice(
     lines: list[dict[str, Any]],
 ) -> tuple[Faturalar | None, list[str]]:
     """TASLAK durumundaki satış faturasını günceller."""
+    locked_fatura = lock_for_update(session, Faturalar, fatura.id)
+    if locked_fatura is None:
+        return None, ["Satış faturası bulunamadı."]
+    fatura = locked_fatura
+
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
     except KdvDonemKilitliError as exc:
@@ -1330,6 +1335,11 @@ def delete_sales_invoice(
     gerekce: str = "",
 ) -> tuple[bool, list[str]]:
     """Yalnızca TASLAK durumundaki satış faturasını kalıcı siler (ONAYLANDI/KESILDI/İPTAL belgelerde ve kilitli KDV döneminde engellenir)."""
+    locked_fatura = lock_for_update(session, Faturalar, fatura.id)
+    if locked_fatura is None:
+        return False, ["Satış faturası bulunamadı."]
+    fatura = locked_fatura
+
     if fatura.durum != "TASLAK" or fatura.cari_hareket_id is not None:
         if fatura.durum in ("İPTAL", "IPTAL"):
             return False, [

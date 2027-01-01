@@ -338,7 +338,11 @@ def create_cutting_order(
         errors.append("Aktif firma seçimi bulunamadı.")
 
     kaynak_blok_id = _parse_optional_fk(form.get("kaynak_blok_id"))
-    block = get_block_snapshot(session, kaynak_blok_id) if kaynak_blok_id is not None else None
+    block = (
+        get_block_snapshot(session, kaynak_blok_id, for_update=True)
+        if kaynak_blok_id is not None
+        else None
+    )
     siparis_id = _parse_optional_fk(form.get("siparis_id"))
 
     if block is None:
@@ -381,6 +385,8 @@ def create_cutting_order(
             fason_cari = session.get(Cariler, fason_cari_id)
             if fason_cari is None or not fason_cari.aktif:
                 errors.append("Seçilen fason carisi bulunamadı veya pasif durumda.")
+            elif resolved_firma is not None and fason_cari.firma_id not in (None, resolved_firma):
+                errors.append("Seçilen fason carisi aktif firmaya ait değil.")
     else:
         fason_cari_id = None
 

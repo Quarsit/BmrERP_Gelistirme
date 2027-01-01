@@ -847,6 +847,11 @@ def delete_ortaklik(
     ortaklik: Ortakliklar,
 ) -> tuple[bool, str, int]:
     """Cariye işlenmiş dağıtımı yoksa ortaklığı siler; varsa 409 ile reddeder."""
+    locked = lock_for_update(session, Ortakliklar, ortaklik.id)
+    if locked is None:
+        return False, "Ortaklık kaydı bulunamadı.", 404
+    ortaklik = locked
+
     posted = [d for d in ortaklik.dagitimlar if d.cari_hareket_id is not None]
     if posted:
         return (
@@ -1189,6 +1194,24 @@ def add_sermaye(
     maliyet_kalem_id: int | None = int(raw_mal_id) if raw_mal_id.isdigit() else None
 
     if maliyet_kalem_id is not None:
+        mal_tbl = Base.metadata.tables.get("stok_maliyet_kalemleri")
+        if mal_tbl is not None:
+            mal_row = (
+                session.execute(
+                    select(mal_tbl.c.id, mal_tbl.c.firma_id).where(
+                        mal_tbl.c.id == maliyet_kalem_id
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if mal_row is None:
+                return None, "Seçilen maliyet kalemi bulunamadı.", 404
+            if (
+                mal_row.get("firma_id") is not None
+                and int(mal_row["firma_id"]) != int(ortaklik.firma_id)
+            ):
+                return None, "Seçilen maliyet kalemi bu firmaya ait değil.", 403
         dup = session.scalar(
             select(OrtaklikSermayeleri.id).where(
                 OrtaklikSermayeleri.maliyet_kalem_id == maliyet_kalem_id

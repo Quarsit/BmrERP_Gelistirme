@@ -315,6 +315,8 @@ def create_reklamasyon(
         ord_snap = get_order_snapshot(session, kaynak_proforma_id)
         if ord_snap is None or ord_snap.get("firma_id") != resolved_firma:
             errors.append("Seçilen kaynak proforma/sipariş bulunamadı veya aktif firmaya ait değil.")
+        elif cari is not None and ord_snap.get("cari_id") != cari.id:
+            errors.append("Kaynak proforma/sipariş seçilen cari hesaba ait değil.")
         elif not kaynak_proforma_no and ord_snap.get("siparis_no"):
             kaynak_proforma_no = str(ord_snap["siparis_no"])[:60]
 
@@ -1077,6 +1079,8 @@ def create_konsinye(
         svk_snap = get_shipment_detail_for_invoice(session, kaynak_sevkiyat_id)
         if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
             return None, ["Seçilen kaynak sevkiyat bulunamadı veya aktif firmaya ait değil."]
+        if svk_snap.get("cari_id") is not None and svk_snap.get("cari_id") != cari.id:
+            return None, ["Seçilen kaynak sevkiyat bu cari hesaba ait değil."]
         if not kaynak_sevkiyat_no and svk_snap.get("sevkiyat_no"):
             kaynak_sevkiyat_no = str(svk_snap["sevkiyat_no"])[:60]
 

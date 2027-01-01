@@ -350,11 +350,19 @@ def sync_lot_reservations(
     already_linked = {int(i) for i in (currently_linked_lot_ids or set()) if i}
     bundle_map = lot_bundle_map or {}
 
-    all_ids = reserve_ids | release_ids
+    all_ids = sorted(reserve_ids | release_ids)
     if not all_ids:
         return []
 
-    lot_map = get_lots_by_ids(session, all_ids)
+    # Eşzamanlı rezervasyon/bırakma yarışını önlemek için lot satırlarını artan ID sırasıyla kilitle
+    session.execute(
+        apply_for_update(
+            session,
+            select(lot_tbl.c.id).where(lot_tbl.c.id.in_(all_ids)).order_by(lot_tbl.c.id),
+        )
+    ).all()
+
+    lot_map = get_lots_by_ids(session, set(all_ids))
     errors: list[str] = []
 
     for lid in sorted(reserve_ids):
@@ -571,12 +579,23 @@ def get_lot_landed_cost_usd(session: Session, lot_id: int) -> Decimal:
     return (alis_usd + ek_usd).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def get_block_snapshot(session: Session, lot_id: int) -> dict[str, Any] | None:
+def get_block_snapshot(
+    session: Session,
+    lot_id: int,
+    *,
+    for_update: bool = False,
+) -> dict[str, Any] | None:
     """Tek bir stok bloğunun tüm teknik, depo, yoğunluk, hacim ve giydirilmiş USD maliyet özetini döndürür."""
     lot_tbl, depo_tbl, tas_tbl = _get_stok_tables()
     urun_tbl = Base.metadata.tables.get("urunler")
     if lot_tbl is None:
         return None
+
+    if for_update:
+        # Outer-join FOR UPDATE PostgreSQL kısıtını aşmak için önce ana lot satırını kilitle
+        session.execute(
+            apply_for_update(session, select(lot_tbl.c.id).where(lot_tbl.c.id == lot_id))
+        ).first()
 
     select_cols = [lot_tbl]
     join_from = lot_tbl
@@ -2554,16 +2573,20 @@ def get_cari_hareket_item_breakdowns(
     return result
 
 
-def get_sales_invoice_snapshot(session: Session, fatura_id: int) -> dict[str, Any] | None:
+def get_sales_invoice_snapshot(
+    session: Session,
+    fatura_id: int,
+    *,
+    for_update: bool = False,
+) -> dict[str, Any] | None:
     """Tek bir satış faturasının tahsilat ilişkilendirmesi için özetini döndürür."""
     ftr_tbl = Base.metadata.tables.get("faturalar")
     if ftr_tbl is None:
         return None
-    row = (
-        session.execute(select(ftr_tbl).where(ftr_tbl.c.id == fatura_id))
-        .mappings()
-        .first()
-    )
+    stmt = select(ftr_tbl).where(ftr_tbl.c.id == fatura_id)
+    if for_update:
+        stmt = apply_for_update(session, stmt)
+    row = session.execute(stmt).mappings().first()
     return dict(row) if row is not None else None
 
 
@@ -3359,7 +3382,9 @@ def record_sales_return_stock_entry(
 
     if stok_lot_id is not None:
         lot_row = (
-            session.execute(select(lot_tbl).where(lot_tbl.c.id == int(stok_lot_id)))
+            session.execute(
+                apply_for_update(session, select(lot_tbl).where(lot_tbl.c.id == int(stok_lot_id)))
+            )
             .mappings()
             .first()
         )
@@ -3476,12 +3501,16 @@ def reverse_sales_return_stock_entry(
         return None
 
     lot_row = (
-        session.execute(select(lot_tbl).where(lot_tbl.c.id == int(stok_lot_id)))
+        session.execute(
+            apply_for_update(session, select(lot_tbl).where(lot_tbl.c.id == int(stok_lot_id)))
+        )
         .mappings()
         .first()
     )
     if lot_row is None:
         return None
+    if lot_row.get("firma_id") is not None and int(lot_row["firma_id"]) != int(firma_id):
+        raise ValueError("İade iptal edilemez: Stok lotu aktif firmaya ait değil.")
 
     miktar_q = Decimal(miktar).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
     fiyat_q = Decimal(birim_fiyat).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

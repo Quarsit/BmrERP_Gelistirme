@@ -229,8 +229,8 @@ def load_backup_settings(backup_dir: Path | str | None = None) -> dict[str, Any]
                     )
                 if "archive_rclone_remote" in raw:
                     archive_rclone_remote = str(raw["archive_rclone_remote"] or "").strip()
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            logger.warning("Yedekleme ayarları okunamadı (%s): %s", settings_path, exc)
 
     return {
         "cloud_enabled": cloud_enabled,

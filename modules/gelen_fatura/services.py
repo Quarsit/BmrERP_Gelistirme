@@ -587,6 +587,11 @@ def update_gelen_fatura(
     form: dict[str, Any],
 ) -> tuple[GelenFaturalar | None, list[str]]:
     """Yalnızca TASLAK durumundaki gelen faturayı günceller."""
+    locked_fatura = lock_for_update(session, GelenFaturalar, fatura.id)
+    if locked_fatura is None:
+        return None, ["Gelen fatura bulunamadı."]
+    fatura = locked_fatura
+
     try:
         assert_kdv_donemi_acik(session, fatura.firma_id, fatura.fatura_tarihi)
     except KdvDonemKilitliError as exc:
@@ -1097,6 +1102,11 @@ def delete_gelen_fatura(
     gerekce: str = "",
 ) -> tuple[bool, list[str]]:
     """Yalnızca TASLAK durumundaki gelen faturayı ve bağlı tüm BelgeEkleri dosyalarını kalıcı siler."""
+    locked_fatura = lock_for_update(session, GelenFaturalar, fatura.id)
+    if locked_fatura is None:
+        return False, ["Gelen fatura bulunamadı."]
+    fatura = locked_fatura
+
     if (
         fatura.durum != "TASLAK"
         or fatura.cari_hareket_id is not None

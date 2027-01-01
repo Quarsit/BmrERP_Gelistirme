@@ -25,7 +25,7 @@ from core.accounting import (
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import lock_for_update, safe_commit
+from core.database import apply_for_update, lock_for_update, safe_commit
 from core.inventory import (
     create_kur_farki_sales_invoice_core,
     get_order_numbers_map,
@@ -941,6 +941,23 @@ def update_cari_hareket_full(
             if new_hesap is None:
                 raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
 
+        # Deadlock önleme: CariHareketleri (hareket + old_partner) artan ID sırasıyla kilitle
+        ch_lock_ids = {hareket.id}
+        if old_partner is not None:
+            ch_lock_ids.add(old_partner.id)
+        locked_ch_map: dict[int, CariHareketleri | None] = {
+            cid: lock_for_update(session, CariHareketleri, cid)
+            for cid in sorted(ch_lock_ids)
+        }
+        locked_hareket = locked_ch_map.get(hareket.id)
+        if locked_hareket is None or not is_hareket_editable_in_cari(locked_hareket):
+            raise ValueError("Bu hareket güncellenemez (iptal edilmiş veya bağlı belge).")
+        hareket = locked_hareket
+        if old_partner is not None:
+            old_partner = locked_ch_map.get(old_partner.id)
+        if old_kb_hrk is not None:
+            old_kb_hrk = lock_for_update(session, KasaBankaHareketleri, old_kb_hrk.id)
+
         # 1) Eski ana cari bakiye etkisini geri al
         reverse_cari_firma_bakiye_delta(
             session,
@@ -1247,7 +1264,16 @@ def cancel_cari_hareket_full(
     if kb_hrk_preview is not None and kb_hrk_preview.aktif:
         locked_hesap = lock_for_update(session, KasaBanka, kb_hrk_preview.kasa_banka_id)
 
-    locked_hareket = lock_for_update(session, CariHareketleri, hareket.id)
+    # Deadlock önleme: varsa KasaBanka -> CariHareketleri (artan ID) -> KasaBankaHareketleri -> CariFirmaBakiyeleri
+    partner_ref = _find_partner_hareket(session, hareket)
+    ch_lock_ids = {hareket.id}
+    if partner_ref is not None:
+        ch_lock_ids.add(partner_ref.id)
+    locked_ch_map: dict[int, CariHareketleri | None] = {
+        cid: lock_for_update(session, CariHareketleri, cid)
+        for cid in sorted(ch_lock_ids)
+    }
+    locked_hareket = locked_ch_map.get(hareket.id)
     if locked_hareket is None:
         return False, ["Cari hareket kaydı bulunamadı."]
     hareket = locked_hareket
@@ -1278,12 +1304,9 @@ def cancel_cari_hareket_full(
             kb_hrk.durum = "İPTAL"
             kb_hrk.aciklama = f"{kb_hrk.aciklama} | İPTAL: {tr_upper(clean_reason)}"[:300]
 
-        # 2) Karşı Cari transfer/mahsup hareketini kilitle ve geri al
-        partner_ref = _find_partner_hareket(session, hareket)
-        partner = (
-            lock_for_update(session, CariHareketleri, partner_ref.id)
-            if partner_ref is not None
-            else None
+        # 2) Karşı Cari transfer/mahsup hareketini geri al (artan ID sırasıyla önceden kilitlendi)
+        partner: CariHareketleri | None = (
+            locked_ch_map.get(partner_ref.id) if partner_ref is not None else None
         )
         if partner is not None and partner.aktif:
             if partner.firma_id is not None:
@@ -2160,7 +2183,7 @@ def reassign_advance_to_order(
     if resolved_firma is None:
         return None, None, ["Aktif firma bağlamı bulunamadı."]
 
-    src = session.get(CariHareketleri, source_hareket_id)
+    src = lock_for_update(session, CariHareketleri, source_hareket_id)
     if src is None or not src.aktif:
         return None, None, ["Kaynak avans hareketi bulunamadı veya iptal edilmiş."]
     if src.firma_id is not None and src.firma_id != resolved_firma:
@@ -2176,6 +2199,8 @@ def reassign_advance_to_order(
     yeni_sip = get_order_snapshot(session, int(hedef_siparis_id))
     if eski_sip is None:
         return None, None, ["Kaynak sipariş kaydı bulunamadı."]
+    if eski_sip.get("firma_id") is not None and int(eski_sip["firma_id"]) != resolved_firma:
+        return None, None, ["Kaynak sipariş aktif firmaya ait değil."]
     if yeni_sip is None:
         return None, None, ["Hedef sipariş kaydı bulunamadı."]
     if int(yeni_sip["id"]) == int(eski_sip["id"]):
@@ -2290,18 +2315,20 @@ def reassign_advance_between_orders(
     except ValueError as exc:
         return None, None, [f"Tutar: {exc}"]
 
-    # Kaynak siparişteki net avans bakiyesini hesapla
-    src_rows = list(
-        session.scalars(
-            select(CariHareketleri).where(
-                CariHareketleri.firma_id == resolved_firma,
-                CariHareketleri.cari_id == cari.id,
-                CariHareketleri.bagli_siparis_id == int(eski_sip["id"]),
-                CariHareketleri.para_birimi == pb,
-                CariHareketleri.aktif.is_(True),
-            )
-        ).all()
+    # Kaynak siparişteki net avans bakiyesini hesapla (çift aktarım yarışına karşı FOR UPDATE kilidi)
+    src_stmt = apply_for_update(
+        session,
+        select(CariHareketleri)
+        .where(
+            CariHareketleri.firma_id == resolved_firma,
+            CariHareketleri.cari_id == cari.id,
+            CariHareketleri.bagli_siparis_id == int(eski_sip["id"]),
+            CariHareketleri.para_birimi == pb,
+            CariHareketleri.aktif.is_(True),
+        )
+        .order_by(CariHareketleri.id),
     )
+    src_rows = list(session.scalars(src_stmt.execution_options(populate_existing=True)).all())
     net_tahsilat_avans = Decimal("0.00")
     net_odeme_avans = Decimal("0.00")
     first_adv_id: int | None = None
