@@ -421,6 +421,7 @@ def test_fatura_and_gelen_fatura_http_kur_endpoints_and_ui(kur_env):
 
     app = create_app()
     app.config["TESTING"] = True
+    app.config["TEST_BYPASS_AUTH"] = True
     client = app.test_client()
 
     # Satış faturası kur API: alış vs satış, ihracatta otomatik alış kilidi ve bulunamayan tarih için 404
@@ -580,6 +581,7 @@ def test_doviz_list_http_pagination_and_date_filter_ui(kur_env):
 
     app = create_app()
     app.config["TESTING"] = True
+    app.config["TEST_BYPASS_AUTH"] = True
     client = app.test_client()
 
     # 1. Sayfa: varsayılan 100 kayıt, en yeni tarih (25.12.2026) üstte, sayfalama çubuğu görünür

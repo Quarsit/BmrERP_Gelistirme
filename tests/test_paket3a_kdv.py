@@ -227,14 +227,27 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
     _, Session, ids = p3a_env
     fid = ids["firma1_id"]
 
+    today = date.today()
+    # Çalışma zamanında otomatik KDV kilidi dışında kalan iki güvenli dönem:
+    # Kilitlenecek dönem = içinde bulunulan ay, açık kalacak dönem = bir sonraki ay.
+    lock_year, lock_month = today.year, today.month
+    open_year, open_month = (lock_year + 1, 1) if lock_month == 12 else (lock_year, lock_month + 1)
+    lock_label = f"{lock_month:02d}/{lock_year}"
+
+    def _lock_date(day: int) -> str:
+        return date(lock_year, lock_month, day).isoformat()
+
+    def _open_date(day: int) -> str:
+        return date(open_year, open_month, day).isoformat()
+
     with Session() as s:
-        # Kasım 2026 açıkken taslak + onaylı satış ve gelen fatura oluştur
+        # Kilitlenecek dönem açıkken taslak + onaylı satış ve gelen fatura oluştur
         sf_taslak, err1 = create_sales_invoice(
             s,
             {
                 "fatura_tipi": "SATIS_YURTICI",
                 "cari_id": str(ids["musteri1_id"]),
-                "fatura_tarihi": "2026-11-10",
+                "fatura_tarihi": _lock_date(10),
                 "para_birimi": "TRY",
                 "kdv_orani": "20",
                 "fatura_no": "SF-KASIM-TASLAK",
@@ -249,7 +262,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "fatura_tipi": "SATIS_YURTICI",
                 "cari_id": str(ids["musteri1_id"]),
-                "fatura_tarihi": "2026-11-12",
+                "fatura_tarihi": _lock_date(12),
                 "para_birimi": "TRY",
                 "kdv_orani": "20",
                 "fatura_no": "SF-KASIM-ONAYLI",
@@ -266,7 +279,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "cari_id": str(ids["tedarikci1_id"]),
                 "fatura_no": "GF-KASIM-TASLAK",
-                "fatura_tarihi": "2026-11-15",
+                "fatura_tarihi": _lock_date(15),
                 "gider_tipi": "HAMMADDE_BLOK",
                 "para_birimi": "TRY",
                 "matrah": "10.000,00",
@@ -281,7 +294,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "cari_id": str(ids["tedarikci1_id"]),
                 "fatura_no": "GF-KASIM-ONAYLI",
-                "fatura_tarihi": "2026-11-18",
+                "fatura_tarihi": _lock_date(18),
                 "gider_tipi": "NAKLIYE",
                 "para_birimi": "TRY",
                 "matrah": "5.000,00",
@@ -293,34 +306,34 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
         ok_gf, _ = approve_gelen_fatura(s, gf_onayli)
         assert ok_gf
 
-        # Kasım 2026 KDV dönemini kilitle
+        # KDV dönemini kilitle
         kilit_rec, k_errs = set_kdv_donem_kilidi(
             s,
             firma_id=fid,
-            yil=2026,
-            ay=11,
+            yil=lock_year,
+            ay=lock_month,
             kilitli=True,
             kullanici_id=ids["admin_id"],
-            aciklama="Kasım 2026 KDV Beyannamesi Tahakkuk Etti",
+            aciklama=f"{lock_label} KDV Beyannamesi Tahakkuk Etti",
         )
         assert not k_errs and kilit_rec is not None and kilit_rec.kilitli is True
 
         expected_msg = (
-            "Kilitli döneme (11/2026) kayıt yapmaya çalışıyorsunuz. "
+            f"Kilitli döneme ({lock_label}) kayıt yapmaya çalışıyorsunuz. "
             "İşlem yapabilmek için önce KDV İadesi (/kdv-iade) ekranından dönem kilidini açın."
         )
 
         # Merkezi yardımcı doğrulaması (her iki çağrı imzası)
         with pytest.raises(KdvDonemKilitliError) as exc_info:
-            assert_kdv_donemi_acik(s, fid, date(2026, 11, 25))
+            assert_kdv_donemi_acik(s, fid, date(lock_year, lock_month, 25))
         assert str(exc_info.value) == expected_msg
 
         with pytest.raises(KdvDonemKilitliError):
-            assert_kdv_donemi_acik(fid, date(2026, 11, 1), session=s)
+            assert_kdv_donemi_acik(fid, date(lock_year, lock_month, 1), session=s)
 
-        # Açık dönem (12/2026) ve başka firma (Firma 2, 11/2026) hata fırlatmaz
-        assert_kdv_donemi_acik(s, fid, date(2026, 12, 10))
-        assert_kdv_donemi_acik(s, ids["firma2_id"], date(2026, 11, 10))
+        # Açık dönem ve başka firma hata fırlatmaz
+        assert_kdv_donemi_acik(s, fid, date(open_year, open_month, 10))
+        assert_kdv_donemi_acik(s, ids["firma2_id"], date(lock_year, lock_month, 10))
 
         # 1) Kilitli döneme YENİ satış faturası ve gelen fatura eklenemez
         blocked_sf, b_sf_errs = create_sales_invoice(
@@ -328,7 +341,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "fatura_tipi": "SATIS_YURTICI",
                 "cari_id": str(ids["musteri1_id"]),
-                "fatura_tarihi": "2026-11-20",
+                "fatura_tarihi": _lock_date(20),
                 "para_birimi": "TRY",
                 "kdv_orani": "20",
                 "fatura_no": "SF-KASIM-YENI-FAIL",
@@ -343,7 +356,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "cari_id": str(ids["tedarikci1_id"]),
                 "fatura_no": "GF-KASIM-YENI-FAIL",
-                "fatura_tarihi": "2026-11-22",
+                "fatura_tarihi": _lock_date(22),
                 "gider_tipi": "GENEL_GIDER",
                 "para_birimi": "TRY",
                 "matrah": "2.000,00",
@@ -360,7 +373,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "fatura_tipi": "SATIS_YURTICI",
                 "cari_id": str(ids["musteri1_id"]),
-                "fatura_tarihi": "2026-12-10",  # açık döneme taşımaya çalışsa bile engellenir
+                "fatura_tarihi": _open_date(10),  # açık döneme taşımaya çalışsa bile engellenir
                 "para_birimi": "TRY",
                 "kdv_orani": "20",
             },
@@ -377,7 +390,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "cari_id": str(ids["tedarikci1_id"]),
                 "fatura_no": "GF-KASIM-TASLAK",
-                "fatura_tarihi": "2026-11-15",
+                "fatura_tarihi": _lock_date(15),
                 "gider_tipi": "HAMMADDE_BLOK",
                 "para_birimi": "TRY",
                 "matrah": "99.000,00",
@@ -402,13 +415,13 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
         ok_dl_gf, dl_gf_errs = delete_gelen_fatura(s, gf_taslak, gerekce="Taslak silme denemesi")
         assert not ok_dl_gf and expected_msg in dl_gf_errs
 
-        # 4) Açık döneme (Aralık 2026) fatura eklenebilir, ancak tarihi kilitli döneme (Kasım 2026) çekilemez
+        # 4) Açık döneme fatura eklenebilir, ancak tarihi kilitli döneme çekilemez
         sf_acik, acik_errs = create_sales_invoice(
             s,
             {
                 "fatura_tipi": "SATIS_YURTICI",
                 "cari_id": str(ids["musteri1_id"]),
-                "fatura_tarihi": "2026-12-10",
+                "fatura_tarihi": _open_date(10),
                 "para_birimi": "TRY",
                 "kdv_orani": "20",
                 "fatura_no": "SF-ARALIK-ACIK",
@@ -424,7 +437,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "fatura_tipi": "SATIS_YURTICI",
                 "cari_id": str(ids["musteri1_id"]),
-                "fatura_tarihi": "2026-11-28",
+                "fatura_tarihi": _lock_date(28),
                 "para_birimi": "TRY",
                 "kdv_orani": "20",
             },
@@ -439,7 +452,7 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
             {
                 "fatura_tipi": "SATIS_YURTICI",
                 "cari_id": str(ids["musteri1_id"]),
-                "fatura_tarihi": "2026-12-15",
+                "fatura_tarihi": _open_date(15),
                 "para_birimi": "TRY",
                 "kdv_orani": "20",
             },
@@ -453,8 +466,8 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
         no_reason, no_reason_errs = set_kdv_donem_kilidi(
             s,
             firma_id=fid,
-            yil=2026,
-            ay=11,
+            yil=lock_year,
+            ay=lock_month,
             kilitli=False,
             kullanici_id=ids["admin_id"],
         )
@@ -463,11 +476,11 @@ def test_kdv_period_lock_blocks_sales_and_incoming_invoice_mutations_and_allows_
         unlocked, un_errs = set_kdv_donem_kilidi(
             s,
             firma_id=fid,
-            yil=2026,
-            ay=11,
+            yil=lock_year,
+            ay=lock_month,
             kilitli=False,
             kullanici_id=ids["admin_id"],
-            aciklama="Kasım 2026 KDV düzeltme beyannamesi için geçici açılış",
+            aciklama=f"{lock_label} KDV düzeltme beyannamesi için geçici açılış",
         )
         assert not un_errs and unlocked is not None and unlocked.kilitli is False
         ok_after_unlock, _ = delete_gelen_fatura(s, gf_taslak)
