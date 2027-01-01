@@ -422,6 +422,13 @@ def cancel_cari_payment(
     try:
         # Ters bakiye etkisi: TAHSILAT iptalinde hesaptan düş, ODEME iptalinde hesaba iade et
         delta = -tutar if hareket.islem_turu == "TAHSILAT" else tutar
+        if hareket.islem_turu == "TAHSILAT":
+            validate_gecmis_tarihli_cikis(
+                session,
+                hesap,
+                tarih=hareket.tarih,
+                tutar=tutar,
+            )
         hesap.apply_balance_change(delta)
 
         if hareket.cari_hareket_id is not None:
@@ -456,9 +463,13 @@ def cancel_cari_payment(
         if commit:
             session.rollback()
         err_msg = str(exc)
-        if hareket.islem_turu == "TAHSILAT" and any(
-            kw in err_msg.lower()
-            for kw in ("bakiye", "limit", "kmh", "eksi", "sıfırın altına", "yetersiz")
+        if (
+            hareket.islem_turu == "TAHSILAT"
+            and "geçmiş tarihli çıkış reddedildi" not in err_msg.lower()
+            and any(
+                kw in err_msg.lower()
+                for kw in ("bakiye", "limit", "kmh", "eksi", "sıfırın altına", "yetersiz")
+            )
         ):
             return False, [
                 "İptal için hesapta yeterli bakiye yok; önce iade/giriş hareketi girin."

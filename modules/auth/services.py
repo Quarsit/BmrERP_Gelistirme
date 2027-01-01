@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,6 +27,8 @@ from core.navigation import (
     derive_module_permissions_from_cards,
 )
 from core.utils import code_upper, is_checked, tr_upper, tr_upper_opt
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_username(raw: str | None) -> str:
@@ -68,7 +71,13 @@ def authenticate_user(
         return None, "Bu kullanıcı hesabı pasif durumdadır. Sistem yöneticisiyle iletişime geçiniz."
 
     user.son_giris = datetime.now(UTC)
-    safe_commit(session)
+    ok, err = safe_commit(session)
+    if not ok:
+        logger.warning(
+            "authenticate_user: son_giris güncellenemedi (user_id=%s): %s",
+            user.id,
+            err,
+        )
     return user, None
 
 

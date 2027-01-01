@@ -102,6 +102,42 @@ def resolve_attachment_abs_path(belge: BelgeEkleri) -> Path | None:
         return None
 
 
+_KAYNAK_TIP_TO_TABLE: dict[str, str] = {
+    "SEVKIYAT": "sevkiyatlar",
+    "GCB": "gcb_kayitlari",
+    "SIPARIS": "siparisler",
+    "PROFORMA": "siparisler",
+    "FATURA": "faturalar",
+    "GELEN_FATURA": "gelen_faturalar",
+    "CARI": "cariler",
+    "NUMUNE": "numune_gonderimleri",
+    "NUMUNE_KALEM": "numune_kalemleri",
+    "REKLAMASYON": "reklamasyonlar",
+}
+
+
+def _validate_source_firma_ownership(
+    session: Session,
+    *,
+    firma_id: int,
+    kaynak_tip: str,
+    kaynak_id: int,
+) -> str | None:
+    """Kaynak kaydın (varsa) verilen firma_id firmasına ait olduğunu doğrular."""
+    table_name = _KAYNAK_TIP_TO_TABLE.get(kaynak_tip)
+    if not table_name:
+        return None
+    tbl = Base.metadata.tables.get(table_name)
+    if tbl is None or "firma_id" not in tbl.c:
+        return None
+    row = session.execute(
+        select(tbl.c.firma_id).where(tbl.c.id == int(kaynak_id))
+    ).first()
+    if row is not None and row.firma_id is not None and int(row.firma_id) != int(firma_id):
+        return "Seçili kaynak kayıt aktif firmaya ait değil."
+    return None
+
+
 def save_attachment(
     session: Session,
     *,
@@ -120,6 +156,15 @@ def save_attachment(
     kaynak_norm = (kaynak_tip or "").strip().upper()
     if kaynak_norm not in BELGE_KAYNAK_TIPLERI:
         return None, [f"Geçersiz kaynak tipi: {kaynak_tip}"]
+
+    ownership_err = _validate_source_firma_ownership(
+        session,
+        firma_id=firma_id,
+        kaynak_tip=kaynak_norm,
+        kaynak_id=int(kaynak_id),
+    )
+    if ownership_err is not None:
+        return None, [ownership_err]
 
     tur_norm = (belge_turu or "DIGER").strip().upper()
     if tur_norm not in BELGE_TURU_KODLARI:

@@ -1090,6 +1090,13 @@ def update_cari_hareket_full(
             )
             if old_hesap is not None:
                 rev_delta = -old_kb_tutar if old_kb_hrk.islem_turu == "TAHSILAT" else old_kb_tutar
+                if old_kb_hrk.islem_turu == "TAHSILAT":
+                    validate_gecmis_tarihli_cikis(
+                        session,
+                        old_hesap,
+                        tarih=old_kb_hrk.tarih,
+                        tutar=old_kb_tutar,
+                    )
                 old_hesap.apply_balance_change(rev_delta)
             old_kb_hrk.aktif = False
             old_kb_hrk.durum = "İPTAL"
@@ -1304,6 +1311,13 @@ def cancel_cari_hareket_full(
             )
             if hesap is not None:
                 rev_delta = -kb_tutar if kb_hrk.islem_turu == "TAHSILAT" else kb_tutar
+                if kb_hrk.islem_turu == "TAHSILAT":
+                    validate_gecmis_tarihli_cikis(
+                        session,
+                        hesap,
+                        tarih=kb_hrk.tarih,
+                        tutar=kb_tutar,
+                    )
                 hesap.apply_balance_change(rev_delta)
             kb_hrk.aktif = False
             kb_hrk.durum = "İPTAL"

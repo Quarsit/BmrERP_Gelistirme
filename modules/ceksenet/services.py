@@ -1180,7 +1180,7 @@ def settle_cek_senet(
             amount=Decimal(cek.tutar),
             src_pb=src_pb,
             dst_pb=dst_pb,
-            uygulanan_kur=cek_kur_q if cek_kur_q > Decimal("0.0000") else Decimal("1.0000"),
+            uygulanan_kur=cek_kur_q if cek_kur_q > Decimal("0.0000") else None,
         )
         if is_alinan:
             kb.apply_balance_change(kb_tutar)

@@ -333,17 +333,26 @@ def export_table_to_excel(
     assert ws is not None
     ws.title = _sanitize_sheet_name(sheet_name or title)
 
-    resolved_company = resolve_company_name(company_name)
+    safe_title = _safe_excel_text(title)
+    resolved_company = _safe_excel_text(resolve_company_name(company_name))
     date_text = _format_report_timestamp(report_date)
-    filter_text = (filter_summary or "").strip() or "Filtre Uygulanmadı (Tüm Kayıtlar)"
+    filter_text = _safe_excel_text(
+        (filter_summary or "").strip() or "Filtre Uygulanmadı (Tüm Kayıtlar)"
+    )
+    safe_columns = [replace(col, label=_safe_excel_text(col.label)) for col in columns]
+    safe_rows = [_sanitize_excel_row(r) for r in rows]
+    safe_totals_row = _sanitize_excel_row(totals_row) if totals_row is not None else None
+    safe_totals_rows = (
+        [_sanitize_excel_row(r) for r in totals_rows] if totals_rows is not None else None
+    )
 
     _populate_excel_worksheet(
         ws,
-        title=title,
-        columns=columns,
-        rows=rows,
-        totals_row=totals_row,
-        totals_rows=totals_rows,
+        title=safe_title,
+        columns=safe_columns,
+        rows=safe_rows,
+        totals_row=safe_totals_row,
+        totals_rows=safe_totals_rows,
         resolved_company=resolved_company,
         date_text=date_text,
         filter_text=filter_text,
@@ -351,14 +360,18 @@ def export_table_to_excel(
 
     for sec in extra_sections or ():
         sec_ws = wb.create_sheet(title=_sanitize_sheet_name(sec.sheet_name or sec.title))
-        sec_filter = (sec.filter_summary or filter_text).strip() or filter_text
+        sec_filter = _safe_excel_text((sec.filter_summary or filter_text).strip() or filter_text)
         _populate_excel_worksheet(
             sec_ws,
-            title=sec.title,
-            columns=sec.columns,
-            rows=sec.rows,
-            totals_row=sec.totals_row,
-            totals_rows=sec.totals_rows,
+            title=_safe_excel_text(sec.title),
+            columns=[replace(col, label=_safe_excel_text(col.label)) for col in sec.columns],
+            rows=[_sanitize_excel_row(r) for r in sec.rows],
+            totals_row=_sanitize_excel_row(sec.totals_row) if sec.totals_row is not None else None,
+            totals_rows=(
+                [_sanitize_excel_row(r) for r in sec.totals_rows]
+                if sec.totals_rows is not None
+                else None
+            ),
             resolved_company=resolved_company,
             date_text=date_text,
             filter_text=sec_filter,
