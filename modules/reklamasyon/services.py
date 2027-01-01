@@ -791,6 +791,7 @@ def create_satis_iadesi(
         try:
             kur, _ = get_tcmb_rate_for_date(session, iade_tarihi, para_birimi)
         except KurBulunamadiError as exc:
+            session.rollback()
             return None, [str(exc)]
 
     iade_no = _generate_yearly_code(

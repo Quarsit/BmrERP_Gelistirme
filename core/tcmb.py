@@ -581,4 +581,4 @@ def convert_amount_to_usd(
         if rate >= Decimal("1.0000"):
             return (amt / rate).quantize(money_q, rounding=ROUND_HALF_UP)
         return (amt * rate).quantize(money_q, rounding=ROUND_HALF_UP)
-    return amt
+    raise ValueError(f"Desteklenmeyen para birimi: '{pb}'.")

@@ -1021,10 +1021,30 @@ def update_cari_hareket_full(
                             tutar=new_kb_tutar,
                             haric_hareket_id=old_kb_hrk.id,
                         )
+                    elif (
+                        old_kb_hrk.islem_turu == "TAHSILAT"
+                        and new_kb_turu == "TAHSILAT"
+                        and net_delta < Decimal("0.00")
+                    ):
+                        validate_gecmis_tarihli_cikis(
+                            session,
+                            new_hesap,
+                            tarih=old_kb_hrk.tarih,
+                            tutar=-net_delta,
+                            haric_hareket_id=None,
+                        )
                     if net_delta != Decimal("0.00"):
                         new_hesap.apply_balance_change(net_delta)
                 else:
                     if old_hesap is not None:
+                        if old_signed_delta > Decimal("0.00"):
+                            validate_gecmis_tarihli_cikis(
+                                session,
+                                old_hesap,
+                                tarih=old_kb_hrk.tarih,
+                                tutar=old_signed_delta,
+                                haric_hareket_id=None,
+                            )
                         old_hesap.apply_balance_change(-old_signed_delta)
                     if new_kb_turu == "TAHSILAT":
                         new_hesap.apply_balance_change(new_kb_tutar)

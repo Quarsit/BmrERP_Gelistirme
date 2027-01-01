@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
@@ -73,6 +74,8 @@ from modules.stok.models import (
     StokLotlari,
     StokMaliyetKalemleri,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def list_uretici_tedarikci_cariler(session: Session, firma_id: int | None = None) -> list[Cariler]:
@@ -1091,8 +1094,8 @@ def create_structured_stock_entry(
                     "cinsi": cinsi,
                 },
             )
-    except ValueError:
-        pass
+    except ValueError as exc:
+        logger.warning("Stok girişi denetim kaydı yazılamadı: %s", exc)
 
     ok, err = safe_commit(session)
     if not ok:
@@ -1226,6 +1229,12 @@ def validate_and_save_lot(
         return None, errors
 
     is_new = instance is None
+    if not is_new and instance is not None:
+        locked_instance = lock_for_update(session, StokLotlari, instance.id)
+        if locked_instance is None:
+            session.rollback()
+            return None, ["Stok lot kaydı bulunamadı."]
+        instance = locked_instance
     old_miktar = (
         instance.mevcut_miktar
         if (instance is not None and instance.mevcut_miktar is not None)
@@ -1445,6 +1454,13 @@ def create_stok_hareketi(
         errors.append("Geçerli bir stok lotu seçiniz.")
     elif resolved_firma is not None and lot.firma_id not in (None, resolved_firma):
         errors.append("Seçilen stok lotu aktif firmaya ait değil.")
+    elif (
+        hareket_tipi in ("Çıkış / Sevkiyat", "Depolar Arası Transfer", "Fasona Gönderim")
+        and lot.durum in ("Sevk Edildi", "Tükendi (Kesildi)", "Tükendi (Fire)", "Kesimde", "Rezerve")
+    ):
+        errors.append(
+            f"'{lot.durum}' durumundaki lot üzerinde '{hareket_tipi}' işlemi yapılamaz."
+        )
 
     allow_neg_input = hareket_tipi == "Sayım Düzeltme"
     miktar = Decimal("0.000")
@@ -1884,7 +1900,22 @@ def create_bulk_stock_movements(
             transfer_adet = entry["transfer_adet"]
             birim_fiyat = entry["birim_fiyat"]
 
-            # Faz 2: kilit altında depo_id, adet ve is_single_slab kurallarını yeniden doğrula
+            # Faz 2: kilit altında depo_id, durum, adet ve is_single_slab kurallarını yeniden doğrula
+            if (
+                kaynak_depo is not None
+                and hareket_tipi in ("Depolar Arası Transfer", "Fasona Gönderim", "Çıkış / Sevkiyat")
+                and lot.depo_id != kaynak_depo.id
+            ):
+                raise ValueError(
+                    f"({lot.lot_no}): Lot seçili kaynak depoda ({kaynak_depo.depo_adi}) değil."
+                )
+            if (
+                hareket_tipi in ("Çıkış / Sevkiyat", "Depolar Arası Transfer", "Fasona Gönderim")
+                and lot.durum in ("Sevk Edildi", "Tükendi (Kesildi)", "Tükendi (Fire)", "Kesimde", "Rezerve")
+            ):
+                raise ValueError(
+                    f"({lot.lot_no}): '{lot.durum}' durumundaki lot üzerinde '{hareket_tipi}' işlemi yapılamaz."
+                )
             cur_qty = (lot.mevcut_miktar or Decimal("0.000")).quantize(
                 QTY_QUANT, rounding=ROUND_HALF_UP
             )
@@ -4991,16 +5022,27 @@ def delete_stock_lots(
     try:
         snapshots = {lot.id: _build_lot_delete_snapshot(session, lot) for lot in lots}
 
+        # Kanonik kilit sırası: StokLotlari -> StokMaliyetKalemleri -> CariHareketleri
+        locked_maliyetler = list(
+            session.scalars(
+                apply_for_update(
+                    session,
+                    select(StokMaliyetKalemleri)
+                    .where(StokMaliyetKalemleri.stok_lot_id.in_(clean_ids))
+                    .order_by(StokMaliyetKalemleri.id),
+                )
+            ).all()
+        )
+
         # Bağlı cari hareketler: paylaşımlı (Excel toplu fatura) hareketlerde yalnızca silinen pay düşülür
         deleted_by_hareket: dict[int, Decimal] = {}
-        for lot in lots:
-            for item in lot.maliyet_kalemleri:
-                if item.cari_hareket_id is not None:
-                    pay = item.effective_brut_tutar
-                    deleted_by_hareket[item.cari_hareket_id] = (
-                        deleted_by_hareket.get(item.cari_hareket_id, Decimal("0.00"))
-                        + Decimal(pay or Decimal("0.00"))
-                    )
+        for item in locked_maliyetler:
+            if item.cari_hareket_id is not None:
+                pay = item.effective_brut_tutar
+                deleted_by_hareket[item.cari_hareket_id] = (
+                    deleted_by_hareket.get(item.cari_hareket_id, Decimal("0.00"))
+                    + Decimal(pay or Decimal("0.00"))
+                )
 
         cari_effects: list[dict[str, Any]] = []
         for hareket_id, pay_total in sorted(deleted_by_hareket.items()):

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from core.attachments import count_attachments_by_source, list_attachments
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import Base, safe_commit
+from core.database import Base, lock_for_update, safe_commit
 from core.gcb import (
     list_linked_invoices_for_gcb,
     list_linked_shipments_for_gcb,
@@ -493,7 +493,11 @@ def save_gcb_kaydi(
         session.add(rec)
         session.flush()
     else:
-        rec = gcb
+        locked_gcb = lock_for_update(session, GcbKayitlari, gcb.id)
+        if locked_gcb is None:
+            session.rollback()
+            return None, ["GÇB kaydı bulunamadı."]
+        rec = locked_gcb
         onceki = {
             "gcb_no": rec.gcb_no,
             "durum": rec.durum,
@@ -592,6 +596,10 @@ def close_gcb_kaydi(
     notlar: str | None = None,
 ) -> tuple[GcbKayitlari | None, list[str]]:
     """GÇB'ye fiili ihraç (intaç) tarihi girerek durumu KAPANDI yapar ve TCMB Döviz Alış kurunu dondurur."""
+    locked_gcb = lock_for_update(session, GcbKayitlari, gcb.id)
+    if locked_gcb is None:
+        return None, ["GÇB kaydı bulunamadı."]
+    gcb = locked_gcb
     raw_dt = (
         fiili_ihrac_tarihi.isoformat()
         if isinstance(fiili_ihrac_tarihi, date)
@@ -644,7 +652,7 @@ def link_invoice_to_gcb(
     if row["gcb_id"] is not None:
         return False, ["Seçilen fatura zaten bir GÇB kaydına bağlıdır; önce mevcut bağı kaldırınız."]
 
-    session.execute(
+    res = session.execute(
         update(ftr_tbl)
         .where(
             ftr_tbl.c.id == int(fatura_id),
@@ -653,6 +661,9 @@ def link_invoice_to_gcb(
         )
         .values(gcb_id=gcb.id)
     )
+    if res.rowcount != 1:
+        session.rollback()
+        return False, ["Seçilen fatura başka bir işlem tarafından güncellendi veya zaten bir GÇB'ye bağlı."]
     log_audit(
         session,
         modul="GCB",
@@ -739,7 +750,7 @@ def link_shipment_to_gcb(
     if row["gcb_id"] is not None:
         return False, ["Seçilen sevkiyat zaten bir GÇB kaydına bağlıdır; önce mevcut bağı kaldırınız."]
 
-    session.execute(
+    res = session.execute(
         update(svk_tbl)
         .where(
             svk_tbl.c.id == int(sevkiyat_id),
@@ -748,6 +759,9 @@ def link_shipment_to_gcb(
         )
         .values(gcb_id=gcb.id, gcb_no=gcb.gcb_no)
     )
+    if res.rowcount != 1:
+        session.rollback()
+        return False, ["Seçilen sevkiyat başka bir işlem tarafından güncellendi veya zaten bir GÇB'ye bağlı."]
     log_audit(
         session,
         modul="GCB",

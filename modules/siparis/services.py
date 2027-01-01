@@ -911,7 +911,14 @@ def validate_and_save_siparis(
         )
         session.add(record)
     else:
-        record = instance
+        locked_record = lock_for_update(session, Siparisler, instance.id)
+        if locked_record is None:
+            session.rollback()
+            return None, ["Sipariş/proforma kaydı bulunamadı."]
+        if locked_record.durum in ("REVİZE EDİLDİ", "İPTAL"):
+            session.rollback()
+            return None, [f"'{locked_record.durum}' durumundaki bir belge düzenlenemez."]
+        record = locked_record
         prev_linked_lots = {k.rezerve_lot_id for k in record.kalemler if k.rezerve_lot_id}
         for k in record.kalemler:
             for p in k.plakalar:
@@ -1061,6 +1068,11 @@ def convert_proforma_to_order(
     siparis: Siparisler,
 ) -> tuple[bool, list[str]]:
     """Bir Proformayı tek tıkla Kesin Siparişe (ONAYLANDI) dönüştürür, belge numarasını korur ve lotları rezerve eder."""
+    locked_siparis = lock_for_update(session, Siparisler, siparis.id)
+    if locked_siparis is None:
+        return False, ["Sipariş/proforma kaydı bulunamadı."]
+    siparis = locked_siparis
+
     if siparis.belge_tipi != "PROFORMA":
         return False, ["Bu kayıt zaten Kesin Sipariş durumundadır."]
     if siparis.durum in ("İPTAL", "REVİZE EDİLDİ"):
@@ -1084,8 +1096,21 @@ def convert_proforma_to_order(
         session.rollback()
         return False, lot_errors
 
+    prev_belge_tipi = siparis.belge_tipi
+    prev_durum = siparis.durum
     siparis.belge_tipi = "KESİN SİPARİŞ"
     siparis.durum = "ONAYLANDI"
+
+    log_audit(
+        session,
+        modul="SIPARIS",
+        islem_turu="GUNCELLEME",
+        belge_kodu=siparis.siparis_no,
+        gerekce="Proforma kesin siparişe dönüştürüldü",
+        onceki={"belge_tipi": prev_belge_tipi, "durum": prev_durum},
+        sonraki={"belge_tipi": siparis.belge_tipi, "durum": siparis.durum},
+        firma_id=siparis.firma_id,
+    )
 
     ok, err = safe_commit(session)
     if not ok:
@@ -1119,11 +1144,22 @@ def create_siparis_revision(
     clean_reason = tr_upper((gerekce or "").strip())
     if not clean_reason:
         return None, ["Revizyon oluşturmak için revizyon nedeni girilmesi zorunludur."]
+
+    root_hint_id = siparis.ana_siparis_id or siparis.id
+    lock_ids = sorted({int(siparis.id), int(root_hint_id)})
+    locked_map = {lid: lock_for_update(session, Siparisler, lid) for lid in lock_ids}
+    locked_siparis = locked_map.get(int(siparis.id))
+    if locked_siparis is None:
+        session.rollback()
+        return None, ["Sipariş/proforma kaydı bulunamadı."]
+    siparis = locked_siparis
+
     if siparis.durum in ("İPTAL", "REVİZE EDİLDİ", "SEVK EDİLDİ"):
+        session.rollback()
         return None, [f"'{siparis.durum}' durumundaki belge için yeni revizyon oluşturulamaz."]
 
     root_id = siparis.ana_siparis_id or siparis.id
-    root_record = session.get(Siparisler, root_id) or siparis
+    root_record = locked_map.get(int(root_id)) or session.get(Siparisler, root_id) or siparis
     root_no = _strip_rev_suffix(root_record.siparis_no)
 
     max_rev = session.scalar(
@@ -1258,6 +1294,12 @@ def cancel_siparis_with_reason(
     clean_reason = tr_upper((gerekce or "").strip())
     if not clean_reason:
         return False, ["İptal işlemi için iptal nedeni girilmesi zorunludur."]
+
+    locked_siparis = lock_for_update(session, Siparisler, siparis.id)
+    if locked_siparis is None:
+        return False, ["Sipariş/proforma kaydı bulunamadı."]
+    siparis = locked_siparis
+
     if siparis.durum == "İPTAL":
         return False, ["Bu belge zaten İPTAL durumundadır."]
     if siparis.durum == "SEVK EDİLDİ":

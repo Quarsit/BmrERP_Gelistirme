@@ -530,7 +530,7 @@ def complete_cutting_order(
     if emir.durum != "KESİMDE":
         return None, [], [f"Yalnızca KESİMDE durumundaki emirler tamamlanabilir (Mevcut: {emir.durum})."]
 
-    block = get_block_snapshot(session, emir.kaynak_blok_id)
+    block = get_block_snapshot(session, emir.kaynak_blok_id, for_update=True)
     if block is None:
         return None, [], ["Kaynak blok kaydı bulunamadı."]
 

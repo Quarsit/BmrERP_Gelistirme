@@ -133,7 +133,9 @@ def _validate_source_firma_ownership(
     row = session.execute(
         select(tbl.c.firma_id).where(tbl.c.id == int(kaynak_id))
     ).first()
-    if row is not None and row.firma_id is not None and int(row.firma_id) != int(firma_id):
+    if row is None:
+        return "Seçili kaynak kayıt bulunamadı."
+    if row.firma_id is not None and int(row.firma_id) != int(firma_id):
         return "Seçili kaynak kayıt aktif firmaya ait değil."
     return None
 
