@@ -253,11 +253,18 @@ def summarize_gelen_faturalar_kdv(records: list[GelenFaturalar]) -> dict[str, An
         if r.durum not in ("ONAYLANDI", "KISMI_ODENDI", "ODENDI"):
             continue
         pb = (r.para_birimi or "TRY").upper()
-        kur = (
-            Decimal("1.0000")
-            if pb == "TRY"
-            else Decimal(r.kur or Decimal("1.0000")).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
-        )
+        if pb == "TRY":
+            kur = Decimal("1.0000")
+        else:
+            if r.kur is None:
+                raise ValueError(
+                    f"{r.fatura_no or r.id} numaralı {pb} faturası için geçerli döviz kuru tanımlı değil."
+                )
+            kur = Decimal(r.kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+            if kur <= Decimal("0.0000"):
+                raise ValueError(
+                    f"{r.fatura_no or r.id} numaralı {pb} faturası için geçersiz döviz kuru: {kur}."
+                )
         matrah_val = Decimal(r.matrah or Decimal("0.00")).quantize(
             MONEY_QUANT, rounding=ROUND_HALF_UP
         )

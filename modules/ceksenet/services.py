@@ -1527,6 +1527,11 @@ def cancel_or_return_cek_senet(
     if target not in ("IADE_EDILDI", "IPTAL"):
         target = "IADE_EDILDI"
 
+    locked_cek = lock_for_update(session, CekSenetler, cek.id)
+    if locked_cek is None:
+        return False, ["Çek/senet kaydı bulunamadı."]
+    cek = locked_cek
+
     if cek.durum not in OPEN_CEK_DURUMLARI:
         return False, [f"'{cek.durum_etiketi}' durumundaki evrak doğrudan iade/iptal edilemez."]
 

@@ -5026,6 +5026,11 @@ def deduct_stock_fire(
 
     not_metni = (str(form_data.get("aciklama") or "")).strip()
 
+    locked_lot = lock_for_update(session, StokLotlari, lot.id)
+    if locked_lot is None:
+        return None, ["Stok/lot kaydı bulunamadı."]
+    lot = locked_lot
+
     mevcut_onceki = (
         lot.mevcut_miktar if lot.mevcut_miktar is not None else Decimal("0.000")
     ).quantize(QTY_QUANT, rounding=ROUND_HALF_UP)
