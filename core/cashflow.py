@@ -251,13 +251,13 @@ def _collect_open_gelen_faturalar(
     *,
     firma_id: int | None,
 ) -> list[CashflowItem]:
-    """Açık (ONAYLANDI, henüz ödenmemiş) gelen faturaları beklenen çıkış olarak toplar."""
+    """Açık (ONAYLANDI / KISMI_ODENDI, kalan bakiyesi > 0) gelen faturaları beklenen çıkış olarak toplar."""
     gf_tbl = Base.metadata.tables.get("gelen_faturalar")
     cari_tbl = Base.metadata.tables.get("cariler")
     if gf_tbl is None:
         return []
 
-    conds = [gf_tbl.c.durum == "ONAYLANDI"]
+    conds = [gf_tbl.c.durum.in_(("ONAYLANDI", "KISMI_ODENDI"))]
     if firma_id is not None:
         conds.append(gf_tbl.c.firma_id == firma_id)
 
@@ -270,6 +270,7 @@ def _collect_open_gelen_faturalar(
         gf_tbl.c.para_birimi,
         gf_tbl.c.genel_toplam,
         gf_tbl.c.gider_tipi,
+        gf_tbl.c.durum,
     ]
     j = gf_tbl
     if cari_tbl is not None:
@@ -277,16 +278,78 @@ def _collect_open_gelen_faturalar(
         cols.append(cari_tbl.c.unvan.label("cari_unvan"))
 
     rows = session.execute(select(*cols).select_from(j).where(*conds)).mappings().all()
+    if not rows:
+        return []
+
+    fatura_ids = [int(r["id"]) for r in rows]
+    fatura_id_set = set(fatura_ids)
+
+    ch_paid_map: dict[int, Decimal] = {}
+    ch_rows = session.execute(
+        select(
+            CariHareketleri.kaynak_id,
+            func.coalesce(func.sum(CariHareketleri.borc), Decimal("0.00")),
+        )
+        .where(
+            CariHareketleri.kaynak_modul == "gelen_fatura",
+            CariHareketleri.kaynak_id.in_(fatura_ids),
+            CariHareketleri.hareket_tipi == "ODEME",
+            CariHareketleri.aktif.is_(True),
+        )
+        .group_by(CariHareketleri.kaynak_id)
+    ).all()
+    for kid, total in ch_rows:
+        if kid is not None:
+            ch_paid_map[int(kid)] = _q2(total)
+
+    kb_paid_map: dict[int, Decimal] = {}
+    kb_tbl = Base.metadata.tables.get("kasa_banka_hareketleri")
+    if kb_tbl is not None:
+        kb_rows = session.execute(
+            select(
+                kb_tbl.c.aciklama,
+                func.coalesce(kb_tbl.c.cari_tutar, kb_tbl.c.tutar),
+            ).where(
+                kb_tbl.c.aktif.is_(True),
+                kb_tbl.c.islem_turu == "ODEME",
+                kb_tbl.c.aciklama.like("%(GF#%"),
+            )
+        ).all()
+        for aciklama_val, tutar_val in kb_rows:
+            text = str(aciklama_val or "")
+            idx = text.find("(GF#")
+            if idx == -1:
+                continue
+            rest = text[idx + 4 :]
+            end_idx = rest.find(")")
+            if end_idx == -1:
+                continue
+            id_str = rest[:end_idx].strip()
+            if not id_str.isdigit():
+                continue
+            fid_val = int(id_str)
+            if fid_val in fatura_id_set:
+                kb_paid_map[fid_val] = _q2(kb_paid_map.get(fid_val, Decimal("0.00")) + _q2(tutar_val))
+
     items: list[CashflowItem] = []
     for r in rows:
         fid = int(r["id"])
-        tutar = _q2(r["genel_toplam"])
-        if tutar <= Decimal("0.00"):
+        toplam = _q2(r["genel_toplam"])
+        odenen = max(
+            _q2(ch_paid_map.get(fid, Decimal("0.00"))),
+            _q2(kb_paid_map.get(fid, Decimal("0.00"))),
+        )
+        kalan = _q2(toplam - odenen)
+        if kalan <= Decimal("0.00"):
             continue
         vade = r["vade_tarihi"] or r["fatura_tarihi"]
         if vade is None:
             continue
         pb = (r["para_birimi"] or "TRY").upper()
+        aciklama = str(r.get("gider_tipi") or "")
+        if odenen > Decimal("0.00"):
+            ek = f"Kalan bakiye (Ödenen: {odenen} {pb} / Toplam: {toplam} {pb})"
+            aciklama = f"{aciklama} • {ek}" if aciklama else ek
         items.append(
             CashflowItem(
                 vade_tarihi=vade,
@@ -298,10 +361,10 @@ def _collect_open_gelen_faturalar(
                 cari_id=int(r["cari_id"]) if r["cari_id"] is not None else None,
                 cari_unvan=str(r.get("cari_unvan") or "-"),
                 para_birimi=pb,
-                tutar=tutar,
+                tutar=kalan,
                 detay_url=f"/gelen-faturalar/{fid}",
-                durum="ONAYLANDI",
-                aciklama=str(r.get("gider_tipi") or ""),
+                durum=str(r.get("durum") or "ONAYLANDI"),
+                aciklama=aciklama,
             )
         )
     return items

@@ -36,6 +36,7 @@ GIDER_TIPI_ETIKETLERI: dict[str, str] = dict(GIDER_TIPLERI)
 GELEN_FATURA_DURUMLARI: tuple[tuple[str, str], ...] = (
     ("TASLAK", "Taslak"),
     ("ONAYLANDI", "Onaylandı"),
+    ("KISMI_ODENDI", "Kısmi Ödendi"),
     ("ODENDI", "Ödendi"),
     ("IPTAL", "İptal"),
 )

@@ -27,6 +27,7 @@ from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
     RATE_QUANT,
+    CariHareketleri,
     Cariler,
     KasaBanka,
     KasaBankaHareketleri,
@@ -248,7 +249,7 @@ def summarize_gelen_faturalar_kdv(records: list[GelenFaturalar]) -> dict[str, An
     alis_by_pb: dict[str, Decimal] = {}
 
     for r in records:
-        if r.durum not in ("ONAYLANDI", "ODENDI"):
+        if r.durum not in ("ONAYLANDI", "KISMI_ODENDI", "ODENDI"):
             continue
         pb = (r.para_birimi or "TRY").upper()
         kur = (
@@ -725,24 +726,90 @@ def approve_gelen_fatura(
     return True, []
 
 
+def get_gelen_fatura_odenen_tutar(session: Session, fatura_id: int) -> Decimal:
+    """Gelen faturaya daha önce yapılmış aktif ödeme toplamını kesin Decimal olarak döndürür.
+
+    `KasaBankaHareketleri` içindeki `GF#<fatura_id>` izi ve `CariHareketleri`
+    (`kaynak_modul='gelen_fatura'`, `kaynak_id=fatura_id`, `hareket_tipi='ODEME'`)
+    üzerinden hesaplanır; çifte sayımı önlemek için iki kaynaktan büyük olanı alınır.
+    """
+    kb_total = session.scalar(
+        select(
+            func.coalesce(
+                func.sum(
+                    func.coalesce(KasaBankaHareketleri.cari_tutar, KasaBankaHareketleri.tutar)
+                ),
+                Decimal("0.00"),
+            )
+        ).where(
+            KasaBankaHareketleri.aktif.is_(True),
+            KasaBankaHareketleri.islem_turu == "ODEME",
+            KasaBankaHareketleri.aciklama.like(f"%(GF#{fatura_id})%"),
+        )
+    )
+    ch_total = session.scalar(
+        select(func.coalesce(func.sum(CariHareketleri.borc), Decimal("0.00"))).where(
+            CariHareketleri.aktif.is_(True),
+            CariHareketleri.kaynak_modul == "gelen_fatura",
+            CariHareketleri.kaynak_id == fatura_id,
+            CariHareketleri.hareket_tipi == "ODEME",
+        )
+    )
+    kb_dec = Decimal(kb_total or Decimal("0.00")).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    ch_dec = Decimal(ch_total or Decimal("0.00")).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return max(kb_dec, ch_dec)
+
+
 def mark_gelen_fatura_paid(
     session: Session,
     fatura: GelenFaturalar,
     *,
     kasa_banka_id: int | None = None,
     odeme_tarihi: date | None = None,
+    odenen_tutar: Decimal | str | None = None,
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
-    """Onaylı gelen faturayı atomik kasa/banka çıkışı ve cari BORÇ hareketiyle ÖDENDİ durumuna geçirir."""
-    if fatura.durum != "ONAYLANDI":
+    """Onaylı/kısmi ödenmiş gelen faturaya atomik kasa/banka çıkışı ve cari BORÇ hareketi işler.
+
+    ``odenen_tutar`` verilmezse kalan bakiyenin tamamı ödenir ve durum ``ODENDI`` olur.
+    Kısmi ödeme yapıldığında durum ``KISMI_ODENDI`` olarak güncellenir.
+    """
+    if fatura.durum not in ("ONAYLANDI", "KISMI_ODENDI"):
         return False, [
-            f"Yalnızca 'ONAYLANDI' durumundaki faturalar ödendi olarak işaretlenebilir (Mevcut: {fatura.durum_etiketi})."
+            f"Yalnızca 'ONAYLANDI' veya 'KISMI_ODENDI' durumundaki faturalar ödenebilir (Mevcut: {fatura.durum_etiketi})."
         ]
     genel_toplam = Decimal(fatura.genel_toplam or Decimal("0.00")).quantize(
         MONEY_QUANT, rounding=ROUND_HALF_UP
     )
     if genel_toplam <= Decimal("0.00"):
         return False, ["Genel toplamı sıfır olan bir gelen fatura ödenemez."]
+
+    onceki_odenen = get_gelen_fatura_odenen_tutar(session, fatura.id)
+    kalan_bakiye = (genel_toplam - onceki_odenen).quantize(
+        MONEY_QUANT, rounding=ROUND_HALF_UP
+    )
+    if kalan_bakiye <= Decimal("0.00"):
+        return False, ["Bu gelen faturanın kalan ödenecek bakiyesi bulunmamaktadır."]
+
+    if odenen_tutar is None or (isinstance(odenen_tutar, str) and not odenen_tutar.strip()):
+        pay_amount = kalan_bakiye
+    elif isinstance(odenen_tutar, Decimal):
+        pay_amount = odenen_tutar.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    elif isinstance(odenen_tutar, float):
+        return False, ["Ödeme tutarı float olamaz; Decimal veya metin gönderilmelidir."]
+    else:
+        try:
+            pay_amount = parse_decimal(odenen_tutar, decimals=2, allow_negative=False)
+        except (ValueError, TypeError) as exc:
+            return False, [f"Ödeme tutarı geçersiz: {exc}"]
+
+    if pay_amount <= Decimal("0.00"):
+        return False, ["Ödeme tutarı sıfırdan büyük olmalıdır."]
+    if pay_amount > kalan_bakiye:
+        return False, [
+            f"Ödeme tutarı ({format_tr_number(pay_amount, 2)} {fatura.para_birimi}) "
+            f"kalan fatura bakiyesini ({format_tr_number(kalan_bakiye, 2)} {fatura.para_birimi}) aşamaz."
+        ]
 
     if kasa_banka_id is None:
         return False, ["Ödeme için geçerli bir kasa/banka hesabı seçilmelidir."]
@@ -762,15 +829,21 @@ def mark_gelen_fatura_paid(
     kur_degeri = Decimal(fatura.kur or Decimal("1.0000")).quantize(
         RATE_QUANT, rounding=ROUND_HALF_UP
     )
+    yeni_kalan = (kalan_bakiye - pay_amount).quantize(
+        MONEY_QUANT, rounding=ROUND_HALF_UP
+    )
+    prev_durum = fatura.durum
+    new_durum = "ODENDI" if yeni_kalan == Decimal("0.00") else "KISMI_ODENDI"
+    odeme_etiketi = "Gelen Fatura Ödemesi" if new_durum == "ODENDI" else "Gelen Fatura Kısmi Ödemesi"
 
     try:
         validate_gecmis_tarihli_cikis(
             session,
             hesap,
             tarih=pay_date,
-            tutar=genel_toplam,
+            tutar=pay_amount,
         )
-        hesap.check_and_withdraw(genel_toplam)
+        hesap.check_and_withdraw(pay_amount)
 
         cari_hareket = create_cari_hareket(
             session,
@@ -781,9 +854,9 @@ def mark_gelen_fatura_paid(
             islem_alt_tipi="ODEME",
             yon="BORC",
             belge_no=fatura.fatura_no,
-            aciklama=f"{fatura.fatura_no} - Gelen Fatura Ödemesi ({hesap.hesap_adi})"[:300],
+            aciklama=f"{fatura.fatura_no} - {odeme_etiketi} ({hesap.hesap_adi})"[:300],
             para_birimi=fatura.para_birimi,
-            borc=genel_toplam,
+            borc=pay_amount,
             alacak=Decimal("0.00"),
             kur_degeri=kur_degeri,
             kaynak_modul="gelen_fatura",
@@ -800,10 +873,10 @@ def mark_gelen_fatura_paid(
             tarih=pay_date,
             islem_turu="ODEME",
             belge_no=fatura.fatura_no,
-            aciklama=f"{fatura.fatura_no} - Gelen Fatura Ödemesi (GF#{fatura.id})"[:300],
-            tutar=genel_toplam,
+            aciklama=f"{fatura.fatura_no} - {odeme_etiketi} (GF#{fatura.id})"[:300],
+            tutar=pay_amount,
             para_birimi=hesap.para_birimi,
-            cari_tutar=genel_toplam,
+            cari_tutar=pay_amount,
             cari_para_birimi=fatura.para_birimi,
             kur_degeri=kur_degeri,
             durum="AKTİF",
@@ -813,17 +886,27 @@ def mark_gelen_fatura_paid(
         session.add(kasa_hareket)
         session.flush()
 
-        fatura.durum = "ODENDI"
+        fatura.durum = new_durum
+        durum_gerekce = (
+            f"Gelen fatura {hesap.hesap_adi} hesabından ödenerek ÖDENDİ durumuna alındı"
+            if new_durum == "ODENDI"
+            else (
+                f"Gelen faturaya {hesap.hesap_adi} hesabından {format_tr_number(pay_amount, 2)} "
+                f"{fatura.para_birimi} kısmi ödeme yapıldı (Kalan: {format_tr_number(yeni_kalan, 2)} {fatura.para_birimi})"
+            )
+        )
         log_audit(
             session,
             modul="FATURA",
             islem_turu="ODEME",
             belge_kodu=fatura.fatura_no,
-            gerekce=f"Gelen fatura {hesap.hesap_adi} hesabından ödenerek ÖDENDİ durumuna alındı",
-            onceki={"durum": "ONAYLANDI"},
+            gerekce=durum_gerekce,
+            onceki={"durum": prev_durum, "kalan_bakiye": kalan_bakiye},
             sonraki={
-                "durum": "ODENDI",
+                "durum": new_durum,
                 "genel_toplam": genel_toplam,
+                "odenen_tutar": pay_amount,
+                "kalan_bakiye": yeni_kalan,
                 "kasa_banka_id": hesap.id,
                 "kasa_hareket_id": kasa_hareket.id,
                 "cari_hareket_id": cari_hareket.id,
@@ -870,9 +953,9 @@ def cancel_gelen_fatura(
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
     if fatura.durum in ("IPTAL", "İPTAL"):
         return False, ["Bu gelen fatura zaten İPTAL durumundadır."]
-    if fatura.durum == "ODENDI":
+    if fatura.durum in ("ODENDI", "KISMI_ODENDI"):
         return False, [
-            "Ödenmiş ('ODENDI') gelen fatura doğrudan iptal edilemez. "
+            f"Ödeme yapılmış ('{fatura.durum}') gelen fatura doğrudan iptal edilemez. "
             "Önce ilgili ödeme (kasa/banka ve cari) hareketini iptal ediniz veya tersleyiniz."
         ]
 
