@@ -798,7 +798,7 @@ def siparis_gider_ekle(siparis_id: int):
     log_audit(
         db,
         modul="SIPARIS",
-        islem_turu="GIDER",
+        islem_turu="ODEME",
         belge_kodu=siparis.siparis_no,
         gerekce=f"Satış dosyası gideri eklendi ({gider_turu} • {format_tr_number(tutar, 2)} {para_birimi})",
         sonraki={
