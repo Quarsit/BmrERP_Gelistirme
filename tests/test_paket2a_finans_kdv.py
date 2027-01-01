@@ -680,3 +680,114 @@ def test_nakit_plan_gerceklesti_company_isolation(p2a_env) -> None:
     with Session() as s:
         assert s.get(NakitPlanKalemleri, usd["kalem_id"]).gerceklesti is False
         assert s.get(KasaBanka, seed["kasa_id"]).guncel_bakiye == Decimal("1000.00")
+
+
+def test_mali_musavir_paketi_xlsx_and_endpoint(p2a_env) -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from modules.finans.mali_musavir_export import EXCEL_MIME, build_mali_musavir_paketi_xlsx
+
+    app, Session, ids = p2a_env
+    with Session() as s:
+        s.add(
+            Faturalar(
+                firma_id=ids["firma_id"],
+                fatura_no="MM-SAT-001",
+                fatura_tipi="SATIS_YURTICI",
+                cari_id=ids["musteri_id"],
+                fatura_tarihi=date(2026, 11, 10),
+                para_birimi="USD",
+                kur=Decimal("35.1250"),
+                ara_toplam=Decimal("1000.00"),
+                kdv_orani=Decimal("20.00"),
+                kdv_tutari=Decimal("200.00"),
+                genel_toplam=Decimal("1200.00"),
+                durum="ONAYLANDI",
+            )
+        )
+        s.add(
+            GelenFaturalar(
+                firma_id=ids["firma_id"],
+                fatura_no="MM-GLN-001",
+                cari_id=ids["tedarikci_id"],
+                fatura_tarihi=date(2026, 11, 12),
+                gider_tipi="SARF_MALZEME",
+                para_birimi="TRY",
+                kur=Decimal("1.0000"),
+                matrah=Decimal("500.00"),
+                kdv_orani=Decimal("20.00"),
+                kdv_tutari=Decimal("100.00"),
+                genel_toplam=Decimal("600.00"),
+                durum="ODENDI",
+            )
+        )
+        kb = KasaBanka(
+            firma_id=ids["firma_id"],
+            hesap_kodu="KSA-MM1",
+            hesap_adi="Merkez TL Kasa",
+            hesap_tipi="Kasa",
+            para_birimi="TRY",
+            guncel_bakiye=Decimal("1000.00"),
+            kmh_limiti=Decimal("0.00"),
+            aktif=True,
+        )
+        s.add(kb)
+        s.flush()
+        s.add(
+            KasaBankaHareketleri(
+                firma_id=ids["firma_id"],
+                kasa_banka_id=kb.id,
+                cari_id=ids["musteri_id"],
+                tarih=date(2026, 11, 15),
+                islem_turu="TAHSILAT",
+                aciklama="Test tahsilat",
+                tutar=Decimal("250.00"),
+                para_birimi="TRY",
+                cari_tutar=Decimal("250.00"),
+                cari_para_birimi="TRY",
+                kur_degeri=Decimal("1.0000"),
+                durum="ONAYLANDI",
+                aktif=True,
+            )
+        )
+        s.commit()
+
+        buf = build_mali_musavir_paketi_xlsx(s, firma_id=ids["firma_id"], yil=2026, ay=11)
+        wb_srv = load_workbook(buf)
+        assert wb_srv.sheetnames == [
+            "Ozet_KDV",
+            "Satis_Faturalari",
+            "Gelen_Faturalar",
+            "Kasa_Banka_Tahsilat",
+            "Satis_Iadeleri",
+        ]
+        ws_satis = wb_srv["Satis_Faturalari"]
+        assert ws_satis["A2"].value == "MM-SAT-001"
+        assert ws_satis["G2"].data_type == "n"
+        assert ws_satis["G2"].number_format == "0.0000"
+        assert ws_satis["L2"].data_type == "n"
+        assert ws_satis["L2"].number_format == "#,##0.00"
+
+    client = app.test_client()
+    # Yetkisiz erişim giriş sayfasına yönlendirilir
+    r_unauth = client.get("/finans/mali-musavir-paket?yil=2026&ay=11")
+    assert r_unauth.status_code in (302, 401, 403)
+
+    _login(client, ids["firma_id"])
+    r = client.get("/finans/mali-musavir-paket?yil=2026&ay=11")
+    assert r.status_code == 200
+    assert EXCEL_MIME in r.content_type
+    wb = load_workbook(BytesIO(r.data))
+    assert wb.sheetnames == [
+        "Ozet_KDV",
+        "Satis_Faturalari",
+        "Gelen_Faturalar",
+        "Kasa_Banka_Tahsilat",
+        "Satis_Iadeleri",
+    ]
+    assert wb["Gelen_Faturalar"]["A2"].value == "MM-GLN-001"
+    assert wb["Gelen_Faturalar"]["I2"].value == 600
+    assert wb["Kasa_Banka_Tahsilat"]["D2"].value == 250
+

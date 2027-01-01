@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, send_file, url_for
 
 from core.accounting import get_invoice_paid_amount
 from core.auth import (
@@ -49,6 +49,7 @@ from core.models import (
 from core.reporting import ReportColumn, ReportSection, build_filter_summary, send_table_export
 from core.utils import flash_error, flash_success, format_tr_date, format_tr_number
 from modules.finans import services
+from modules.finans.mali_musavir_export import EXCEL_MIME, build_mali_musavir_paketi_xlsx
 
 finans_bp = Blueprint(
     "finans",
@@ -149,6 +150,42 @@ def hareketler_export():
         rows=rows,
         filter_summary=filter_summary,
         orientation="landscape",
+    )
+
+
+@finans_bp.route("/mali-musavir-paket", methods=["GET"])
+@require_permission("finans", "okuma")
+def mali_musavir_paket_export():
+    """Aktif firma ve (yil, ay) dönemi için 5 sayfalı Mali Müşavir Excel (.xlsx) paketi indirir."""
+    db = get_db()
+    firma_id = get_active_firma_id()
+    raw_yil = request.args.get("yil", "").strip()
+    raw_ay = request.args.get("ay", "").strip()
+    raw_donem = request.args.get("donem", "").strip()
+
+    if raw_yil and raw_ay:
+        try:
+            yil = int(raw_yil)
+            ay = int(raw_ay)
+        except ValueError:
+            abort(400, description="Geçersiz yıl/ay parametresi.")
+    else:
+        try:
+            _, start_d, _ = parse_donem(raw_donem or None)
+        except ValueError:
+            abort(400, description="Dönem formatı YYYY-AA olmalıdır.")
+        yil, ay = start_d.year, start_d.month
+
+    try:
+        buf = build_mali_musavir_paketi_xlsx(db, firma_id=firma_id, yil=yil, ay=ay)
+    except ValueError as exc:
+        abort(400, description=str(exc))
+
+    return send_file(
+        buf,
+        mimetype=EXCEL_MIME,
+        as_attachment=True,
+        download_name=f"mali_musavir_paketi_{yil:04d}_{ay:02d}.xlsx",
     )
 
 

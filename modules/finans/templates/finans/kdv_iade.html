@@ -39,6 +39,7 @@
       <input type="month" name="donem" class="fiori-input" value="{{ active_donem }}" aria-label="Dönem">
       <button type="submit" class="fiori-btn">Dönemi Göster</button>
       <a class="fiori-btn fiori-btn--export fiori-btn--excel" href="{{ url_for('kdv_iade.kdv_iade_export', donem=active_donem, format='excel') }}">Excel İndir</a>
+      <a class="fiori-btn fiori-btn--export fiori-btn--excel" href="{{ url_for('finans.mali_musavir_paket_export', yil=active_donem[:4]|int, ay=active_donem[5:7]|int) }}">Mali Müşavir Excel Paketi</a>
       <a class="fiori-btn fiori-btn--export fiori-btn--pdf" href="{{ url_for('kdv_iade.kdv_iade_export', donem=active_donem, format='pdf') }}">PDF İndir</a>
       <a class="fiori-btn" href="{{ url_for('kdv_iade.api_kdv_ozet', donem=active_donem) }}">JSON</a>
     </form>
