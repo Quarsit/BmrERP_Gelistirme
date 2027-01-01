@@ -1191,7 +1191,7 @@ def karlilik_raporu_export():
     cari_label = ""
     if cari_id:
         cobj = db.get(Cariler, cari_id)
-        cari_label = cobj.unvan if cobj else f"Cari #{cari_id}"
+        cari_label = cobj.unvan if (cobj and verify_record_company(cobj)) else f"Cari #{cari_id}"
 
     filter_summary = build_filter_summary(
         [

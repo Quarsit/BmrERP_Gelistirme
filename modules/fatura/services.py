@@ -474,14 +474,22 @@ def create_sales_invoice(
     siparis_id = int(form["siparis_id"]) if str(form.get("siparis_id") or "").isdigit() else None
     if siparis_id is not None:
         ord_snap = get_order_snapshot(session, siparis_id)
-        if ord_snap is None or ord_snap.get("firma_id") != resolved_firma:
-            errors.append("Seçilen sipariş bulunamadı veya aktif firmaya ait değil.")
+        if (
+            ord_snap is None
+            or ord_snap.get("firma_id") != resolved_firma
+            or (cari is not None and ord_snap.get("cari_id") != cari.id)
+        ):
+            errors.append("Seçilen sipariş bulunamadı, aktif firmaya veya seçili cariye ait değil.")
             siparis_id = None
     sevkiyat_id = int(form["sevkiyat_id"]) if str(form.get("sevkiyat_id") or "").isdigit() else None
     if sevkiyat_id is not None:
         svk_snap = get_shipment_detail_for_invoice(session, sevkiyat_id)
-        if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
-            errors.append("Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil.")
+        if (
+            svk_snap is None
+            or svk_snap.get("firma_id") != resolved_firma
+            or (cari is not None and svk_snap.get("cari_id") != cari.id)
+        ):
+            errors.append("Seçilen sevkiyat bulunamadı, aktif firmaya veya seçili cariye ait değil.")
             sevkiyat_id = None
     gcb_id = gcb.id if gcb is not None else None
 
@@ -768,14 +776,22 @@ def update_sales_invoice(
     siparis_id = int(form["siparis_id"]) if str(form.get("siparis_id") or "").isdigit() else None
     if siparis_id is not None:
         ord_snap = get_order_snapshot(session, siparis_id)
-        if ord_snap is None or ord_snap.get("firma_id") != resolved_firma:
-            errors.append("Seçilen sipariş bulunamadı veya aktif firmaya ait değil.")
+        if (
+            ord_snap is None
+            or ord_snap.get("firma_id") != resolved_firma
+            or (cari is not None and ord_snap.get("cari_id") != cari.id)
+        ):
+            errors.append("Seçilen sipariş bulunamadı, aktif firmaya veya seçili cariye ait değil.")
             siparis_id = None
     sevkiyat_id = int(form["sevkiyat_id"]) if str(form.get("sevkiyat_id") or "").isdigit() else None
     if sevkiyat_id is not None:
         svk_snap = get_shipment_detail_for_invoice(session, sevkiyat_id)
-        if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
-            errors.append("Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil.")
+        if (
+            svk_snap is None
+            or svk_snap.get("firma_id") != resolved_firma
+            or (cari is not None and svk_snap.get("cari_id") != cari.id)
+        ):
+            errors.append("Seçilen sevkiyat bulunamadı, aktif firmaya veya seçili cariye ait değil.")
             sevkiyat_id = None
     gcb_id = gcb.id if gcb is not None else None
 
@@ -1403,6 +1419,10 @@ def toggle_ihrac_kayitli_ek_sure(
     ek_sure: bool | None = None,
 ) -> tuple[bool, list[str]]:
     """İhraç kayıtlı (3065/11-1c) satış faturasında +90 gün vergi dairesi ek süre bayrağını günceller."""
+    locked_fatura = lock_for_update(session, Faturalar, fatura.id)
+    if locked_fatura is None:
+        return False, ["Fatura bulunamadı."]
+    fatura = locked_fatura
     if fatura.fatura_tipi != "SATIS_IHRAC_KAYITLI":
         return False, ["Yalnızca İhraç Kayıtlı (3065/11-1c) faturalara +90 gün ek süre tanımlanabilir."]
     new_flag = (not bool(fatura.ihrac_kayitli_ek_sure)) if ek_sure is None else bool(ek_sure)

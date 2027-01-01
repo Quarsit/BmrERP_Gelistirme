@@ -1264,9 +1264,12 @@ def settle_konsinye_sale(
             session, Reklamasyonlar, "reklamasyon_no", "CN", mutabakat_tarihi, firma_id=kns.firma_id
         )
         # Kaynak fatura ödeme durumuna göre kesin yönlendirme:
-        # ODENMEDI -> FATURADAN_DUS (orijinal fatura genel_toplam değişmez, açık borçtan düşer; yeni proformada görünmez)
-        # ODENDI   -> SONRAKI_SIPARISE_KREDI (sonraki proforma/faturada indirim kredisi olarak görünür)
-        is_inv_deduct = (kns.kaynak_odeme_durumu or "ODENMEDI").upper() != "ODENDI"
+        # kaynak_fatura_id varsa ve ODENMEDI -> FATURADAN_DUS (orijinal fatura genel_toplam değişmez, açık borçtan düşer; yeni proformada görünmez)
+        # kaynak_fatura_id yoksa veya ODENDI -> SONRAKI_SIPARISE_KREDI (sonraki proforma/faturada indirim kredisi olarak görünür)
+        is_inv_deduct = (
+            kns.kaynak_fatura_id is not None
+            and (kns.kaynak_odeme_durumu or "ODENMEDI").upper() != "ODENDI"
+        )
         cn = Reklamasyonlar(
             firma_id=kns.firma_id,
             cari_id=kns.cari_id,
@@ -1396,7 +1399,7 @@ def delete_konsinye_satisi(
             return False, [
                 "Bu satışa bağlı fiyat farkı reklamasyonu başka bir belgede mahsup edildiği için silinemez."
             ]
-        cn = session.get(Reklamasyonlar, satis.reklamasyon_id)
+        cn = lock_for_update(session, Reklamasyonlar, satis.reklamasyon_id)
         if cn is not None and cn.durum != "IPTAL":
             if cn.cari_hareket_id is not None:
                 cancel_cari_hareket(session, cn.cari_hareket_id)

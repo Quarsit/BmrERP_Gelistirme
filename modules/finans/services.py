@@ -453,7 +453,8 @@ def cancel_cari_payment(
         )
         session.flush()
     except (ValueError, TypeError) as exc:
-        session.rollback()
+        if commit:
+            session.rollback()
         err_msg = str(exc)
         if hareket.islem_turu == "TAHSILAT" and any(
             kw in err_msg.lower()
@@ -1107,7 +1108,8 @@ def toggle_nakit_plan_gerceklesti(
         return False, ["Bu nakit plan kalemi zaten 'Bekliyor' durumunda."]
 
     if kalem.kasa_hareket_id is not None:
-        hareket = lock_for_update(session, KasaBankaHareketleri, kalem.kasa_hareket_id)
+        # Kilit sırası: KasaBanka -> KasaBankaHareketleri (cancel_cari_payment içinde)
+        hareket = session.get(KasaBankaHareketleri, kalem.kasa_hareket_id)
         if hareket is not None and hareket.aktif:
             ok, errs = cancel_cari_payment(
                 session,

@@ -738,7 +738,7 @@ def fatura_toggle_ek_sure(fatura_id: int):
         for err in errors:
             flash_error(err)
     next_url = (request.form.get("next") or "").strip()
-    if next_url.startswith("/"):
+    if next_url.startswith("/") and not next_url.startswith("//"):
         return redirect(next_url)
     return redirect(url_for("fatura.fatura_detail", fatura_id=fatura.id))
 

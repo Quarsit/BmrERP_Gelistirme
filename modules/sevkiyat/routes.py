@@ -270,7 +270,9 @@ def sevkiyat_create():
             flash_error(err)
         selected_order = None
         if str(form_data.get("siparis_id") or "").isdigit():
-            selected_order = get_order_detail_for_shipment(db, int(form_data["siparis_id"]))
+            cand = get_order_detail_for_shipment(db, int(form_data["siparis_id"]))
+            if cand is not None and (firma_id is None or cand.get("firma_id") == firma_id):
+                selected_order = cand
         return render_template(
             "sevkiyat/sevkiyat_form.html",
             orders=orders,
@@ -465,7 +467,7 @@ def sevkiyat_packing_list(sevkiyat_id: int):
 
 
 @sevkiyat_bp.route("/<int:sevkiyat_id>/eposta", methods=["POST"])
-@require_permission("sevkiyat", "okuma")
+@require_permission("sevkiyat", "yazma")
 def sevkiyat_send_email(sevkiyat_id: int):
     """Packing List PDF ve seçili sevkiyat evraklarını kurumsal e-posta ile müşteri/forwarder'a gönderir."""
     db = get_db()
@@ -577,7 +579,9 @@ def sevkiyat_send_email(sevkiyat_id: int):
         sonraki={"alici": to_joined, "konu": subject, "ekler": attached_names},
         firma_id=svk.firma_id,
     )
-    safe_commit(db)
+    committed, commit_err = safe_commit(db)
+    if not committed:
+        return jsonify({"error": commit_err or "E-posta gönderim kaydı veritabanına işlenemedi."}), 500
     return (
         jsonify(
             {

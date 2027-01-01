@@ -702,11 +702,15 @@ def lotlar_export():
     tas_label = ""
     if filters["tas_cinsi_id"].isdigit():
         tc = db.get(TasCinsleri, int(filters["tas_cinsi_id"]))
-        tas_label = tc.ad if tc else filters["tas_cinsi_id"]
+        tas_label = tc.ad if (tc and verify_record_company(tc)) else filters["tas_cinsi_id"]
     depo_label = ""
     if filters["depo_id"].isdigit():
         dp = db.get(Depolar, int(filters["depo_id"]))
-        depo_label = f"{dp.depo_kodu} - {dp.depo_adi}" if dp else filters["depo_id"]
+        depo_label = (
+            f"{dp.depo_kodu} - {dp.depo_adi}"
+            if (dp and verify_record_company(dp))
+            else filters["depo_id"]
+        )
     fatura_label = (
         "FATURA BEKLİYOR"
         if filters["fatura_durumu"].lower() == "fatura_bekliyor"
@@ -1510,7 +1514,11 @@ def hareketler_export():
     depo_label = ""
     if filters["depo_id"].isdigit():
         dp = db.get(Depolar, int(filters["depo_id"]))
-        depo_label = f"{dp.depo_kodu} - {dp.depo_adi}" if dp else filters["depo_id"]
+        depo_label = (
+            f"{dp.depo_kodu} - {dp.depo_adi}"
+            if (dp and verify_record_company(dp))
+            else filters["depo_id"]
+        )
     filter_summary = build_filter_summary(
         [
             ("Arama", filters["q"]),

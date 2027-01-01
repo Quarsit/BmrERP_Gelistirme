@@ -383,6 +383,10 @@ def update_cek_kocani(
     form: dict[str, Any],
 ) -> tuple[CekKocanlari | None, list[str]]:
     """Mevcut çek koçanının adını, para birimini, teslim tarihini ve açıklamasını günceller."""
+    locked_kocan = lock_for_update(session, CekKocanlari, kocan.id)
+    if locked_kocan is None:
+        return None, ["Çek koçanı bulunamadı."]
+    kocan = locked_kocan
     errors: list[str] = []
     kocan_adi = tr_upper((form.get("kocan_adi") or "").strip())
     if not kocan_adi:
@@ -449,6 +453,10 @@ def mark_kocan_yaprak_zayi(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Koçandaki boş bir çek yaprağını Zayi / İptal olarak işaretler ve numarasını sıradan düşer."""
+    locked_kocan = lock_for_update(session, CekKocanlari, kocan.id)
+    if locked_kocan is None:
+        return False, ["Çek koçanı bulunamadı."]
+    kocan = locked_kocan
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["Zayi / iptal yaprak için en az 5 karakter uzunluğunda gerekçe girmelisiniz."]
@@ -496,6 +504,10 @@ def toggle_cek_kocani_aktif(
     session: Session,
     kocan: CekKocanlari,
 ) -> tuple[bool, str | None]:
+    locked_kocan = lock_for_update(session, CekKocanlari, kocan.id)
+    if locked_kocan is None:
+        return False, "Çek koçanı bulunamadı."
+    kocan = locked_kocan
     kocan.aktif = not bool(kocan.aktif)
     log_audit(
         session,

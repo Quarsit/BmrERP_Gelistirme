@@ -173,7 +173,11 @@ def ceksenet_export():
         cari_label = None
         if cari_id.isdigit():
             c_obj = s.get(Cariler, int(cari_id))
-            cari_label = c_obj.unvan if c_obj else None
+            cari_label = (
+                c_obj.unvan
+                if (c_obj and (firma_id is None or c_obj.firma_id in (None, firma_id)))
+                else None
+            )
 
         columns = [
             ReportColumn("Portföy No", align="left", weight=12, min_excel_width=18),

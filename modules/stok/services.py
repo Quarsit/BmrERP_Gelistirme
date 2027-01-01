@@ -4952,7 +4952,7 @@ def delete_stock_lots(
                     )
 
         cari_effects: list[dict[str, Any]] = []
-        for hareket_id, pay_total in deleted_by_hareket.items():
+        for hareket_id, pay_total in sorted(deleted_by_hareket.items()):
             hareket = lock_for_update(session, CariHareketleri, hareket_id)
             if hareket is None or not hareket.aktif:
                 continue

@@ -501,7 +501,7 @@ def complete_shipment(
 
     container_ref = sevkiyat.konteyner_no or sevkiyat.arac_plaka or "-"
     try:
-        for k in sevkiyat.kalemler:
+        for k in sorted(sevkiyat.kalemler, key=lambda item: item.stok_lot_id):
             update_lot_status_and_record_movement(
                 session,
                 lot_id=k.stok_lot_id,

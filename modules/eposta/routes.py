@@ -480,10 +480,30 @@ def api_send_proforma_email(siparis_id: int):
     if not ok:
         return jsonify({"error": msg}), 400
 
-    # Gönderim başarılı -> Proforma durumunu 'Gönderildi' yap + CRM + Denetim kaydı
-    db.execute(
-        update(sip_tbl).where(sip_tbl.c.id == siparis_id).values(durum="Gönderildi")
+    # Gönderim başarılı -> Yalnızca firma/durum koşulu sağlayan Taslak proformayı kilitleyerek 'Gönderildi' yap
+    new_durum = str(sip.get("durum") or "")
+    locked_sip = (
+        db.execute(
+            select(sip_tbl.c.id, sip_tbl.c.durum, sip_tbl.c.firma_id)
+            .where(sip_tbl.c.id == siparis_id)
+            .with_for_update()
+        )
+        .mappings()
+        .first()
     )
+    if (
+        locked_sip is not None
+        and (firma_id is None or locked_sip.get("firma_id") == firma_id)
+        and str(locked_sip.get("durum") or "").strip().lower() in ("taslak", "")
+    ):
+        db.execute(
+            update(sip_tbl)
+            .where(sip_tbl.c.id == siparis_id)
+            .values(durum="Gönderildi")
+        )
+        new_durum = "Gönderildi"
+    elif locked_sip is not None:
+        new_durum = str(locked_sip.get("durum") or new_durum)
     _log_sent_crm_and_audit(
         db,
         firma_id=firma_id,
@@ -502,7 +522,7 @@ def api_send_proforma_email(siparis_id: int):
             {
                 "ok": True,
                 "message": msg,
-                "durum": "Gönderildi",
+                "durum": new_durum,
                 "hesap_kaynak": account.kaynak,
                 "warnings": warnings,
                 "gonderilmis_kopya": kopya,
@@ -648,8 +668,8 @@ def api_send_fatura_email(fatura_id: int):
 
 @eposta_bp.route("/api/cari/<int:cari_id>/ekstre/eposta", methods=["POST"])
 def api_send_ekstre_email(cari_id: int):
-    if not can_write("master_data"):
-        return jsonify({"error": "Cari hesap ekstre gönderim (yazma) yetkiniz yok."}), 403
+    if not can_write("finans"):
+        return jsonify({"error": "Finans / cari hesap ekstre gönderim (yazma) yetkiniz yok."}), 403
 
     db = get_db()
     firma = get_active_firma()
