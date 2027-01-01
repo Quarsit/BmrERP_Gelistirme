@@ -356,7 +356,7 @@ class TestOrtaklikAtomicityCariTcmbAndRbac:
             assert any("iş ortaklığına bağlı" in b for b in blockers)
 
     def test_6_cari_post_revert_and_delete_protection_409(self, ortaklik_env) -> None:
-        """6) Cariye İşle -> alacak kaydı & bakiye artışı; silme koruması 409; Geri Al -> CariHareketleri silinir."""
+        """6) Cariye İşle -> alacak kaydı & bakiye artışı; silme koruması 409; Geri Al -> CariHareketleri iptal (pasif) edilir."""
         _, TestSession, ids = ortaklik_env
         with TestSession() as s:
             ort, _ = save_ortaklik(
@@ -399,10 +399,11 @@ class TestOrtaklikAtomicityCariTcmbAndRbac:
             ok_del, _, st_del = delete_ortaklik(s, reloaded)
             assert ok_del is False and st_del == 409
 
-            # Geri Al -> CariHareketleri gerçekten silinir ve bakiye sıfırlanır
+            # Geri Al -> CariHareketleri fiziksel silinmez, pasif/İPTAL yapılır ve bakiye sıfırlanır
             ok_rev, _, st_rev = revert_dagitim_from_cari(s, reloaded, dag.id)
             assert ok_rev is True and st_rev == 200
-            assert s.get(CariHareketleri, hrk_id) is None
+            hrk_rev = s.get(CariHareketleri, hrk_id)
+            assert hrk_rev is not None and hrk_rev.aktif is False and hrk_rev.durum == "İPTAL"
             assert dag.cari_hareket_id is None
             s.refresh(bak)
             assert bak.alacak_toplami == Decimal("0.00")

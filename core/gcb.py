@@ -212,6 +212,10 @@ def calculate_invoice_gcb_kur_farki_info(
     """
     pb = (fatura_para_birimi or "USD").strip().upper()
     tutar = _q2(doviz_tutari)
+    if pb != "TRY" and (fatura_kuru is None or Decimal(str(fatura_kuru)) <= Decimal("0")):
+        raise ValueError(
+            f"{pb} faturası için GÇB kur farkı hesaplanamadı: geçerli (sıfırdan büyük) fatura kuru zorunludur."
+        )
     kesim_kuru = Decimal("1.0000") if pb == "TRY" else _q4(fatura_kuru)
     kesim_tl = tutar if pb == "TRY" else _q2(tutar * kesim_kuru)
 

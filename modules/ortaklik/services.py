@@ -525,7 +525,7 @@ def ortaklik_hesap(
             Decimal(s.tutar or Decimal("0.00")),
             s.doviz,
             doviz,
-            Decimal(s.kur or Decimal("1.0000")),
+            s.kur,
         )
         if s.taraf == "biz":
             if s.yon == "koydu":
@@ -575,7 +575,7 @@ def ortaklik_hesap(
             Decimal(d.tutar or Decimal("0.00")),
             d.doviz,
             doviz,
-            Decimal(d.kur or Decimal("1.0000")),
+            d.kur,
         )
         if d.taraf == "biz":
             biz_dagitilan += cevrilen
@@ -1552,7 +1552,7 @@ def delete_dagitim(
     ortaklik: Ortakliklar,
     dagitim_id: int,
 ) -> tuple[bool, str, int]:
-    dag = session.get(OrtaklikDagitimlari, dagitim_id)
+    dag = lock_for_update(session, OrtaklikDagitimlari, dagitim_id)
     if dag is None or dag.ortaklik_id != ortaklik.id:
         return False, "Dağıtım kaydı bulunamadı.", 404
     if dag.cari_hareket_id is not None:

@@ -36,7 +36,9 @@ def _to_try_amount(amount: Decimal | None, para_birimi: str | None, kur: Decimal
     pb = (para_birimi or "TRY").strip().upper()
     if pb == "TRY":
         return val.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP), Decimal("1.0000")
-    rate = Decimal(str(kur)) if kur is not None and Decimal(str(kur)) > Decimal("0") else Decimal("1.0000")
+    if kur is None or Decimal(str(kur)) <= Decimal("0"):
+        raise ValueError(f"{pb} tutarı TRY'ye çevrilemedi: geçerli (sıfırdan büyük) kur zorunludur.")
+    rate = Decimal(str(kur))
     rate_q = rate.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
     return (val * rate_q).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP), rate_q
 
