@@ -482,7 +482,11 @@ def maliyetler_export():
     cari_label = ""
     if filters["tedarikci_cari_id"].isdigit():
         c_obj = db.get(Cariler, int(filters["tedarikci_cari_id"]))
-        cari_label = c_obj.unvan if c_obj else filters["tedarikci_cari_id"]
+        cari_label = (
+            c_obj.unvan
+            if (c_obj and verify_record_company(c_obj))
+            else filters["tedarikci_cari_id"]
+        )
     user_label = ""
     if filters["olusturan_id"].isdigit():
         u_obj = db.get(Kullanicilar, int(filters["olusturan_id"]))
@@ -728,6 +732,16 @@ def lotlar_export():
     )
 
     is_pdf = fmt == "pdf"
+    show_cost = can_view_stock_cost()
+    cost_columns = (
+        [
+            ReportColumn("Birim Fiyat", align="right", num_format="#,##0.00", pdf_decimals=2, weight=8),
+            ReportColumn("Toplam Değer", align="right", num_format="#,##0.00", pdf_decimals=2, weight=9),
+            ReportColumn("Döviz", align="center", weight=5),
+        ]
+        if show_cost
+        else []
+    )
     if is_pdf:
         columns = [
             ReportColumn("Stok Kodu", align="left", weight=11),
@@ -740,9 +754,7 @@ def lotlar_export():
             ReportColumn("Miktar", align="right", num_format="#,##0.000", pdf_decimals=3, weight=8),
             ReportColumn("Birim", align="center", weight=5),
             ReportColumn("Ağırlık (kg)", align="right", num_format="#,##0.00", pdf_decimals=2, weight=8),
-            ReportColumn("Birim Fiyat", align="right", num_format="#,##0.00", pdf_decimals=2, weight=8),
-            ReportColumn("Toplam Değer", align="right", num_format="#,##0.00", pdf_decimals=2, weight=9),
-            ReportColumn("Döviz", align="center", weight=5),
+            *cost_columns,
             ReportColumn("Durum", align="center", weight=8),
         ]
     else:
@@ -780,9 +792,7 @@ def lotlar_export():
             ReportColumn("Miktar", align="right", num_format="#,##0.000", pdf_decimals=3, weight=8),
             ReportColumn("Birim", align="center", weight=5),
             ReportColumn("Ağırlık (kg)", align="right", num_format="#,##0.00", pdf_decimals=2, weight=8),
-            ReportColumn("Birim Fiyat", align="right", num_format="#,##0.00", pdf_decimals=2, weight=8),
-            ReportColumn("Toplam Değer", align="right", num_format="#,##0.00", pdf_decimals=2, weight=9),
-            ReportColumn("Döviz", align="center", weight=5),
+            *cost_columns,
             ReportColumn("Durum", align="center", weight=8),
         ]
 
@@ -880,6 +890,7 @@ def lotlar_export():
             ]
         )
 
+        cost_cells: list[object] = [birim_fiyat, toplam_deger, pb] if show_cost else []
         rows.append(
             [
                 primary_code,
@@ -892,9 +903,7 @@ def lotlar_export():
                 miktar,
                 birim,
                 kg if lot.agirlik_kg is not None else "",
-                birim_fiyat,
-                toplam_deger,
-                pb,
+                *cost_cells,
                 lot.durum,
             ]
         )
@@ -911,7 +920,23 @@ def lotlar_export():
     dim_pad = [""] if is_pdf else ["", "", ""]
     totals_rows: list[list[object]] = []
     currencies = sorted(value_by_currency.keys())
-    if len(currencies) <= 1:
+    if not show_cost:
+        totals_rows.append(
+            [
+                "GENEL TOPLAM",
+                f"{len(lotlar)} Lot",
+                "",
+                f"Miktar Özeti: {unit_summary}",
+                "",
+                *dim_pad,
+                total_adet,
+                total_m2 if total_m2 > 0 else (total_m3 if total_m3 > 0 else total_ton),
+                "m²" if total_m2 > 0 else ("m³" if total_m3 > 0 else ("ton" if total_ton > 0 else "")),
+                total_kg,
+                "",
+            ]
+        )
+    elif len(currencies) <= 1:
         only_pb = currencies[0] if currencies else "TRY"
         only_val = value_by_currency.get(only_pb, Decimal("0.00"))
         totals_rows.append(
@@ -1529,6 +1554,16 @@ def hareketler_export():
         ]
     )
 
+    show_cost = can_view_stock_cost()
+    cost_columns = (
+        [
+            ReportColumn("Birim Fiyat", align="right", num_format="#,##0.00", pdf_decimals=2, weight=8),
+            ReportColumn("Tutar", align="right", num_format="#,##0.00", pdf_decimals=2, weight=9),
+            ReportColumn("Döviz", align="center", weight=5),
+        ]
+        if show_cost
+        else []
+    )
     columns = [
         ReportColumn("Tarih", align="center", weight=8),
         ReportColumn("Sevkiyat / Ref No", align="left", weight=11),
@@ -1539,9 +1574,7 @@ def hareketler_export():
         ReportColumn("Hedef Depo", align="left", weight=11),
         ReportColumn("Miktar", align="right", num_format="#,##0.000", pdf_decimals=3, weight=8),
         ReportColumn("Birim", align="center", weight=5),
-        ReportColumn("Birim Fiyat", align="right", num_format="#,##0.00", pdf_decimals=2, weight=8),
-        ReportColumn("Tutar", align="right", num_format="#,##0.00", pdf_decimals=2, weight=9),
-        ReportColumn("Döviz", align="center", weight=5),
+        *cost_columns,
         ReportColumn("Açıklama", align="left", weight=13),
     ]
 
@@ -1560,6 +1593,7 @@ def hareketler_export():
         val_by_pb[pb] = (val_by_pb.get(pb, Decimal("0.00")) + tutar).quantize(
             MONEY_QUANT, rounding=ROUND_HALF_UP
         )
+        cost_cells: list[object] = [h.birim_fiyat, tutar, pb] if show_cost else []
         rows.append(
             [
                 h.tarih,
@@ -1571,9 +1605,7 @@ def hareketler_export():
                 f"{h.hedef_depo.depo_kodu} - {h.hedef_depo.depo_adi}" if h.hedef_depo else "-",
                 miktar,
                 birim,
-                h.birim_fiyat,
-                tutar,
-                pb,
+                *cost_cells,
                 h.aciklama or "-",
             ]
         )
@@ -1583,7 +1615,22 @@ def hareketler_export():
     )
     totals_rows: list[list[object]] = []
     pbs = sorted(val_by_pb.keys())
-    if len(pbs) <= 1:
+    if not show_cost:
+        totals_rows.append(
+            [
+                "TOPLAM",
+                "",
+                f"{len(hareketler)} Hareket",
+                "",
+                unit_txt,
+                "",
+                "",
+                "",
+                "",
+                "",
+            ]
+        )
+    elif len(pbs) <= 1:
         pb = pbs[0] if pbs else "TRY"
         totals_rows.append(
             [

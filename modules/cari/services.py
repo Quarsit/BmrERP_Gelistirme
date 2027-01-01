@@ -2311,11 +2311,17 @@ def reassign_advance_between_orders(
     cari = session.get(Cariler, cari_id)
     if cari is None:
         return None, None, ["Cari hesap bulunamadı."]
+    if cari.firma_id is not None and cari.firma_id != resolved_firma:
+        return None, None, ["Cari hesap aktif firmaya ait değil."]
 
     eski_sip = get_order_snapshot(session, kaynak_siparis_id)
     yeni_sip = get_order_snapshot(session, hedef_siparis_id)
     if eski_sip is None or yeni_sip is None:
         return None, None, ["Kaynak veya hedef sipariş bulunamadı."]
+    if eski_sip.get("firma_id") is not None and int(eski_sip["firma_id"]) != resolved_firma:
+        return None, None, ["Kaynak sipariş aktif firmaya ait değil."]
+    if yeni_sip.get("firma_id") is not None and int(yeni_sip["firma_id"]) != resolved_firma:
+        return None, None, ["Hedef sipariş aktif firmaya ait değil."]
     if int(eski_sip["id"]) == int(yeni_sip["id"]):
         return None, None, ["Kaynak ve hedef sipariş aynı olamaz."]
     if int(eski_sip["cari_id"]) != cari.id or int(yeni_sip["cari_id"]) != cari.id:
@@ -3117,6 +3123,34 @@ def execute_kur_farki_islem(
     if not selected_set:
         return None, ["Kur farkı işlemek için en az bir satır seçmelisiniz."]
 
+    # Eşzamanlı çift faturalamayı önlemek için calculate_kur_farki öncesinde
+    # kaynak fatura ve CariHareketleri satırlarını artan ID sırasıyla FOR UPDATE kilitle.
+    pb_upper = (para_birimi or "USD").strip().upper()
+    inv_preview = list_sales_invoices_for_kur_farki(
+        session,
+        firma_id=resolved_firma,
+        cari_id=cari.id,
+        para_birimi=pb_upper,
+    )
+    for inv_id in sorted({int(row["id"]) for row in inv_preview if row.get("id")}):
+        get_sales_invoice_snapshot(session, inv_id, for_update=True)
+
+    list(
+        session.scalars(
+            apply_for_update(
+                session,
+                select(CariHareketleri)
+                .where(
+                    CariHareketleri.firma_id == resolved_firma,
+                    CariHareketleri.cari_id == cari.id,
+                    CariHareketleri.para_birimi == pb_upper,
+                    CariHareketleri.aktif.is_(True),
+                )
+                .order_by(CariHareketleri.id.asc()),
+            )
+        ).all()
+    )
+
     calc = calculate_kur_farki(
         session,
         firma_id=resolved_firma,
@@ -3130,6 +3164,7 @@ def execute_kur_farki_islem(
     )
     chosen_rows = [r for r in calc["rows"] if r["row_key"] in selected_set]
     if not chosen_rows:
+        session.rollback()
         return None, [
             "Seçilen satırlar artık kur farkı için uygun değil (daha önce işlenmiş veya muaf olabilir)."
         ]
@@ -3138,6 +3173,7 @@ def execute_kur_farki_islem(
         MONEY_QUANT, rounding=ROUND_HALF_UP
     )
     if net_try == Decimal("0.00"):
+        session.rollback()
         return None, ["Seçilen satırların net kur farkı toplamı 0,00 TRY; fatura kesilemez."]
 
     eff_kdv_orani: Decimal = calc["kdv_orani"]
@@ -3151,6 +3187,7 @@ def execute_kur_farki_islem(
     try:
         assert_kdv_donemi_acik(session, resolved_firma, doc_date)
     except KdvDonemKilitliError as exc:
+        session.rollback()
         return None, [str(exc)]
 
     note = tr_upper_opt(aciklama) or f"{calc['para_birimi']} KUR FARKI ({len(chosen_rows)} SATIR)"
@@ -3213,6 +3250,7 @@ def execute_kur_farki_islem(
             # KARŞI TARAF BİZE KUR FARKI FATURASI KESİYOR (KUR_FARKI_ALACAK)
             clean_karsi_no = code_upper_opt(karsi_fatura_no)
             if not clean_karsi_no:
+                session.rollback()
                 return None, ["Karşı tarafın kestiği kur farkı fatura numarasını girmelisiniz."]
 
             ch = create_cari_hareket(

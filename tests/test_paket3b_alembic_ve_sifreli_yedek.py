@@ -163,8 +163,9 @@ def test_unencrypted_cloud_upload_emits_clear_warning_without_breaking_flow(
     copied_files: list[str] = []
 
     def fake_rclone(cmd, **kwargs):
-        if "copy" in cmd:
-            copied_files.append(Path(cmd[2]).name)
+        pos = [a for a in cmd if a != "--"]
+        if "copy" in pos:
+            copied_files.append(Path(pos[2]).name)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(core_backup, "find_rclone_binary", lambda: "rclone")
@@ -246,14 +247,15 @@ def test_gpg_encryption_hook_encrypts_before_cloud_upload_and_decrypts_on_restor
                 out_path.write_bytes(raw[len(XOR_MAGIC) :])
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
         if "rclone" in exe:
-            if "copy" in cmd:
-                src_file = Path(cmd[2])
+            pos = [a for a in cmd if a != "--"]
+            if "copy" in pos:
+                src_file = Path(pos[2])
                 cloud_storage[src_file.name] = src_file.read_bytes()
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
-            if "copyto" in cmd:
-                remote_src = cmd[2]
+            if "copyto" in pos:
+                remote_src = pos[2]
                 fname = remote_src.rsplit("/", 1)[-1]
-                dst_path = Path(cmd[3])
+                dst_path = Path(pos[3])
                 if fname in cloud_storage:
                     dst_path.write_bytes(cloud_storage[fname])
                     return SimpleNamespace(returncode=0, stdout="", stderr="")

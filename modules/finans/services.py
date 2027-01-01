@@ -35,6 +35,7 @@ from core.models import (
     RATE_QUANT,
     SABIT_GIDER_KATEGORI_KODLARI,
     SATIS_GIDER_TURU_KODLARI,
+    CariHareketleri,
     Cariler,
     KasaBanka,
     KasaBankaHareketleri,
@@ -406,10 +407,14 @@ def cancel_cari_payment(
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
 
-    # Kilit sırası: KasaBanka -> KasaBankaHareketleri -> CariHareketleri -> CariFirmaBakiyeleri
+    # Kanonik kilit sırası: KasaBanka -> CariHareketleri (artan ID) -> KasaBankaHareketleri -> CariFirmaBakiyeleri
     hesap = lock_for_update(session, KasaBanka, hareket.kasa_banka_id)
     if hesap is None:
         return False, ["Bağlı Kasa/Banka hesabı bulunamadı."]
+
+    preview_ch_id = hareket.cari_hareket_id
+    if preview_ch_id is not None:
+        lock_for_update(session, CariHareketleri, preview_ch_id)
 
     locked_hareket = lock_for_update(session, KasaBankaHareketleri, hareket.id)
     if locked_hareket is None:

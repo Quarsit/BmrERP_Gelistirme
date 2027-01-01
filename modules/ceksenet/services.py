@@ -60,7 +60,7 @@ def _convert_amount_between_currencies(
     amount: Decimal,
     src_pb: str,
     dst_pb: str,
-    uygulanan_kur: Decimal,
+    uygulanan_kur: Decimal | None,
 ) -> tuple[Decimal, Decimal]:
     """Çek tutarını seçilen Kasa/Banka hesabı dövizine kesin Decimal ile çevirir."""
     src = (src_pb or "TRY").upper()
@@ -71,7 +71,11 @@ def _convert_amount_between_currencies(
         return amt, Decimal("1.0000")
 
     if src in ("USD", "EUR") and dst == "TRY":
-        rate = uygulanan_kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+        rate = (
+            uygulanan_kur.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+            if uygulanan_kur is not None
+            else Decimal("0.0000")
+        )
         if rate <= Decimal("0.0000") or rate == Decimal("1.0000"):
             rate, _ = get_tcmb_rate_for_date(session, tarih, src)
         return (amt * rate).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP), rate

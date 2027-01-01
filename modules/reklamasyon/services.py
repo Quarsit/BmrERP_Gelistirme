@@ -321,7 +321,7 @@ def create_reklamasyon(
             kaynak_proforma_no = str(ord_snap["siparis_no"])[:60]
 
     if kaynak_fatura_id is not None:
-        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id)
+        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id, for_update=True)
         if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
             errors.append("Seçilen kaynak satış faturası bulunamadı veya aktif firmaya ait değil.")
         elif cari is not None and ftr_snap.get("cari_id") != cari.id:
@@ -334,6 +334,7 @@ def create_reklamasyon(
             kaynak_fatura_no = str(ftr_snap["fatura_no"])[:60]
 
     if errors or cari is None:
+        session.rollback()
         return None, errors
 
     kur = Decimal("1.0000")
@@ -704,12 +705,15 @@ def create_satis_iadesi(
     kaynak_fatura_id = int(raw_ftr_id) if raw_ftr_id.isdigit() else None
     kaynak_fatura_no = (str(form.get("kaynak_fatura_no") or "").strip().upper()[:60]) or None
     if kaynak_fatura_id is not None:
-        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id)
+        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id, for_update=True)
         if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
+            session.rollback()
             return None, ["Seçilen kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]
         if ftr_snap.get("cari_id") != cari.id:
+            session.rollback()
             return None, ["Kaynak satış faturası seçilen cari hesaba ait değil."]
         if ftr_snap.get("durum") != "ONAYLANDI":
+            session.rollback()
             return None, [
                 "Yalnızca ONAYLANDI durumundaki satış faturaları için iade kaydı oluşturulabilir."
             ]
@@ -722,8 +726,10 @@ def create_satis_iadesi(
     if kaynak_sevkiyat_id is not None:
         svk_snap = get_shipment_detail_for_invoice(session, kaynak_sevkiyat_id)
         if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
+            session.rollback()
             return None, ["Seçilen kaynak sevkiyat bulunamadı veya aktif firmaya ait değil."]
         if svk_snap.get("cari_id") != cari.id:
+            session.rollback()
             return None, ["Kaynak sevkiyat seçilen cari hesaba ait değil."]
         if not kaynak_sevkiyat_no and svk_snap.get("sevkiyat_no"):
             kaynak_sevkiyat_no = str(svk_snap["sevkiyat_no"])[:60]
@@ -750,6 +756,7 @@ def create_satis_iadesi(
                 ),
             )
             if miktar > kalan_ftr:
+                session.rollback()
                 return None, [
                     f"İade miktarı ({miktar}) kaynak faturadaki kalan iade edilebilir miktarı ({kalan_ftr}) aşamaz."
                 ]
@@ -768,6 +775,7 @@ def create_satis_iadesi(
                 ),
             )
             if miktar > kalan_svk:
+                session.rollback()
                 return None, [
                     f"İade miktarı ({miktar}) kaynak sevkiyattaki kalan iade edilebilir miktarı ({kalan_svk}) aşamaz."
                 ]
@@ -1049,12 +1057,15 @@ def create_konsinye(
     kaynak_fatura_no = (str(form.get("kaynak_fatura_no") or "").strip().upper()[:60]) or None
     detected_odeme_durumu = "ODENMEDI"
     if kaynak_fatura_id is not None:
-        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id)
+        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id, for_update=True)
         if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
+            session.rollback()
             return None, ["Seçilen kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]
         if ftr_snap.get("cari_id") != cari.id:
+            session.rollback()
             return None, ["Kaynak satış faturası seçilen cari hesaba ait değil."]
         if ftr_snap.get("durum") != "ONAYLANDI":
+            session.rollback()
             return None, [
                 "Yalnızca ONAYLANDI durumundaki satış faturaları için konsinye kaydı oluşturulabilir."
             ]
@@ -1203,7 +1214,7 @@ def settle_konsinye_sale(
 
     # Kaynak fatura bağlıysa mutabakat öncesi firma, cari ve durum doğrulaması yap
     if kns.kaynak_fatura_id is not None:
-        ftr_snap = get_sales_invoice_snapshot(session, kns.kaynak_fatura_id)
+        ftr_snap = get_sales_invoice_snapshot(session, kns.kaynak_fatura_id, for_update=True)
         if ftr_snap is None or ftr_snap.get("firma_id") != kns.firma_id:
             session.rollback()
             return None, ["Bağlı kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]

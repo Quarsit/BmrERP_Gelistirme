@@ -260,6 +260,8 @@ def save_backup_settings(
         return None, "Uzak rclone adresi geçersiz karakter içeriyor."
     if cloud_enabled and not remote_clean:
         return None, "Bulut senkronizasyonu etkinleştirildiğinde rclone uzak adresi (ör. gdrive:MermerERP_Backups) zorunludur."
+    if remote_clean and remote_clean.startswith("-"):
+        return None, "rclone uzak adresi '-' ile başlayamaz."
     if remote_clean and ":" not in remote_clean:
         return None, "rclone uzak adresi 'remote:klasor' biçiminde olmalıdır (ör. gdrive:MermerERP_Backups)."
 
@@ -1207,7 +1209,7 @@ def upload_file_to_cloud(
             for fpath in (enc_file, enc_sidecar):
                 try:
                     res = subprocess.run(
-                        [rclone_bin, "copy", str(fpath), remote_dest],
+                        [rclone_bin, "copy", "--", str(fpath), remote_dest],
                         capture_output=True,
                         text=True,
                         timeout=300,
@@ -1236,7 +1238,7 @@ def upload_file_to_cloud(
         for fpath in files_to_copy:
             try:
                 res = subprocess.run(
-                    [rclone_bin, "copy", str(fpath), remote_dest],
+                    [rclone_bin, "copy", "--", str(fpath), remote_dest],
                     capture_output=True,
                     text=True,
                     timeout=300,
@@ -1315,7 +1317,7 @@ def sync_backups_to_cloud(
 
                 try:
                     res = subprocess.run(
-                        [rclone_bin, "copy", str(stage_sub), remote_sub],
+                        [rclone_bin, "copy", "--", str(stage_sub), remote_sub],
                         capture_output=True,
                         text=True,
                         timeout=600,
@@ -1333,7 +1335,7 @@ def sync_backups_to_cloud(
         else:
             try:
                 res = subprocess.run(
-                    [rclone_bin, "copy", str(local_sub), remote_sub],
+                    [rclone_bin, "copy", "--", str(local_sub), remote_sub],
                     capture_output=True,
                     text=True,
                     timeout=600,
@@ -1374,7 +1376,7 @@ def list_cloud_backups(
     remote_base = status["rclone_remote"].rstrip("/")
     try:
         res = subprocess.run(
-            [rclone_bin, "lsf", "--format", "pst", "--separator", ";", "-R", "--files-only", remote_base],
+            [rclone_bin, "lsf", "--format", "pst", "--separator", ";", "-R", "--files-only", "--", remote_base],
             capture_output=True,
             text=True,
             timeout=60,
@@ -1498,7 +1500,7 @@ def download_cloud_backup(
 
     try:
         res = subprocess.run(
-            [rclone_bin, "copyto", remote_src, str(local_target)],
+            [rclone_bin, "copyto", "--", remote_src, str(local_target)],
             capture_output=True,
             text=True,
             timeout=600,
@@ -1517,7 +1519,7 @@ def download_cloud_backup(
     local_sha = sha256_sidecar_path(local_target)
     try:
         subprocess.run(
-            [rclone_bin, "copyto", f"{remote_src}.sha256", str(local_sha)],
+            [rclone_bin, "copyto", "--", f"{remote_src}.sha256", str(local_sha)],
             capture_output=True,
             text=True,
             timeout=60,

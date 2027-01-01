@@ -93,6 +93,7 @@ def admin_ayarlari():
 
 
 @eposta_bp.route("/api/ayarlar/smtp", methods=["GET"])
+@require_admin
 def api_get_firma_smtp():
     if not can_manage_system():
         return jsonify({"error": "Bu işlem için yönetici yetkisi gereklidir."}), 403
@@ -103,6 +104,7 @@ def api_get_firma_smtp():
 
 
 @eposta_bp.route("/api/ayarlar/smtp", methods=["POST", "PUT"])
+@require_admin
 def api_save_firma_smtp():
     if not can_write("sistem_yonetimi"):
         return jsonify({"error": "Bu işlem için yönetici yazma yetkisi gereklidir."}), 403
@@ -144,6 +146,7 @@ def api_save_firma_smtp():
 
 
 @eposta_bp.route("/api/ayarlar/smtp/test", methods=["POST"])
+@require_admin
 def api_test_firma_smtp():
     if not can_write("sistem_yonetimi"):
         return jsonify({"error": "Bu işlem için yönetici yazma yetkisi gereklidir."}), 403
@@ -212,6 +215,7 @@ def api_test_firma_smtp():
 
 
 @eposta_bp.route("/api/ayarlar/kullanici/<int:user_id>", methods=["GET", "PUT", "POST"])
+@require_admin
 def api_user_smtp(user_id: int):
     current_user = get_current_user()
     is_write = request.method in ("POST", "PUT")
@@ -259,6 +263,7 @@ def api_user_smtp(user_id: int):
 
 
 @eposta_bp.route("/api/ayarlar/kullanici/<int:user_id>/eposta/test", methods=["POST"])
+@require_admin
 def api_test_user_smtp(user_id: int):
     current_user = get_current_user()
     if current_user is None or (current_user.id != user_id and not can_write("sistem_yonetimi")):

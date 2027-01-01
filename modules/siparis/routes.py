@@ -437,7 +437,11 @@ def siparisler_export():
     cari_label = ""
     if cari_id is not None:
         c_obj = db.get(Cariler, cari_id)
-        cari_label = f"{c_obj.cari_kodu} - {c_obj.unvan}" if c_obj else str(cari_id)
+        cari_label = (
+            f"{c_obj.cari_kodu} - {c_obj.unvan}"
+            if (c_obj and verify_record_company(c_obj))
+            else str(cari_id)
+        )
     filter_summary = build_filter_summary(
         [
             ("Arama", q),
@@ -652,7 +656,11 @@ def siparis_detail(siparis_id: int):
     for k in siparis.kalemler:
         for p in k.plakalar:
             lot_ids.add(p.stok_lot_id)
-    lot_map = get_lots_by_ids(db, lot_ids)
+    lot_map = {
+        lid: info
+        for lid, info in get_lots_by_ids(db, lot_ids).items()
+        if info.get("firma_id") == siparis.firma_id
+    }
     revisions = list_siparis_revisions(db, siparis)
     mahsuplar = list_mahsuplar_for_target(db, hedef_tip="PROFORMA", hedef_id=siparis.id)
     reklamasyon_indirim_satirlari_tr = build_mahsup_display_rows(

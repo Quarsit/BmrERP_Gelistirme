@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import Base, safe_commit
+from core.database import Base, lock_for_update, safe_commit
 from core.document_flow import build_document_flow
 from core.inventory import get_lots_by_ids, sync_lot_reservations
 from core.models import (
@@ -863,15 +863,26 @@ def validate_and_save_siparis(
     if errors:
         return None, errors
 
-    # Bağlı stok lotlarının kategorisi kalem kategorisiyle uyumlu olmalı
+    # Bağlı stok lotlarının firma ve kategori uyumu doğrulanmalı
     if seen_lot_ids:
         selected_lots_map = get_lots_by_ids(session, seen_lot_ids)
         for kalem in prepared_kalemler:
-            if kalem.rezerve_lot_id and kalem.rezerve_lot_id in selected_lots_map:
-                lot_kat = (selected_lots_map[kalem.rezerve_lot_id].get("kategori") or "").upper()
+            if kalem.rezerve_lot_id:
+                lot_info = selected_lots_map.get(kalem.rezerve_lot_id)
+                if lot_info is None:
+                    errors.append(
+                        f"Satır {kalem.sira_no}: Seçilen stok lotu (ID: {kalem.rezerve_lot_id}) stokta bulunamadı."
+                    )
+                    continue
+                if lot_info.get("firma_id") != firma_id:
+                    errors.append(
+                        f"Satır {kalem.sira_no}: Seçilen stok lotu ({lot_info['lot_no']}) aktif firmaya ait değil."
+                    )
+                    continue
+                lot_kat = (lot_info.get("kategori") or "").upper()
                 if lot_kat and lot_kat != kalem.kategori:
                     errors.append(
-                        f"Satır {kalem.sira_no}: Seçilen stok lotu ({selected_lots_map[kalem.rezerve_lot_id]['lot_no']}) "
+                        f"Satır {kalem.sira_no}: Seçilen stok lotu ({lot_info['lot_no']}) "
                         f"'{lot_kat}' kategorisinde; '{kalem.kategori}' kalemine bağlanamaz."
                     )
         if errors:
@@ -1314,6 +1325,34 @@ def update_siparis_durum(
     if hedef not in SIPARIS_DURUMLARI:
         return False, [f"Geçersiz sipariş durumu: '{yeni_durum}'."]
 
+    locked_siparis = lock_for_update(session, Siparisler, siparis.id)
+    if locked_siparis is None:
+        return False, ["Sipariş/proforma kaydı bulunamadı."]
+    siparis = locked_siparis
+
+    prev_durum = siparis.durum
+    if prev_durum == "REVİZE EDİLDİ" and hedef != "REVİZE EDİLDİ":
+        return False, [
+            "Revize edilmiş (eski versiyon) bir belgenin durumu değiştirilemez; güncel revizyonu kullanın."
+        ]
+    if prev_durum == "İPTAL" and hedef != "İPTAL":
+        return False, ["İptal edilmiş bir belgenin durumu değiştirilemez."]
+
+    if hedef == "İPTAL":
+        if prev_durum == "İPTAL":
+            return False, ["Bu belge zaten İPTAL durumundadır."]
+        if prev_durum == "SEVK EDİLDİ":
+            return False, ["Sevk edilmiş bir sipariş doğrudan iptal edilemez."]
+
+        from core.inventory import find_ortaklik_link_for_source
+
+        linked_ort = find_ortaklik_link_for_source(session, ("SIPARIS", "PROFORMA"), siparis.id)
+        if linked_ort:
+            return False, [
+                f"Bu belge '{linked_ort}' iş ortaklığına bağlı olduğu için iptal edilemez / silinemez; "
+                f"önce ortaklıktan bağını kaldırınız."
+            ]
+
     linked_lots = {k.rezerve_lot_id for k in siparis.kalemler if k.rezerve_lot_id}
     lot_bundle_map: dict[int, str] = {}
     for k in siparis.kalemler:
@@ -1342,7 +1381,26 @@ def update_siparis_durum(
         session.rollback()
         return False, lot_errors
 
+    if hedef == "İPTAL":
+        release_target_reklamasyon_mahsuplari(
+            session,
+            hedef_tip="PROFORMA",
+            hedef_id=siparis.id,
+        )
+        siparis.reklamasyon_indirim_tutari = Decimal("0.00")
+
     siparis.durum = hedef
+    if hedef == "İPTAL":
+        log_audit(
+            session,
+            modul="SIPARIS",
+            islem_turu="IPTAL",
+            belge_kodu=siparis.siparis_no,
+            gerekce="Durum değişikliği ile iptal edildi",
+            onceki={"durum": prev_durum},
+            sonraki={"durum": "İPTAL"},
+            firma_id=siparis.firma_id,
+        )
     ok, err = safe_commit(session)
     if not ok:
         return False, [err or "Sipariş durumu güncellenemedi."]
@@ -1442,7 +1500,11 @@ def build_packing_list_data(session: Session, siparis: Siparisler) -> dict[str, 
             lot_ids.add(k.rezerve_lot_id)
         for p in k.plakalar:
             lot_ids.add(p.stok_lot_id)
-    lot_map = get_lots_by_ids(session, lot_ids)
+    lot_map = {
+        lid: info
+        for lid, info in get_lots_by_ids(session, lot_ids).items()
+        if info.get("firma_id") == siparis.firma_id
+    }
 
     rows: list[dict[str, Any]] = []
     # Bundle gruplama ara haritası: key -> aggregated dict

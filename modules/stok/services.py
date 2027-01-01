@@ -1884,6 +1884,41 @@ def create_bulk_stock_movements(
             transfer_adet = entry["transfer_adet"]
             birim_fiyat = entry["birim_fiyat"]
 
+            # Faz 2: kilit altında depo_id, adet ve is_single_slab kurallarını yeniden doğrula
+            cur_qty = (lot.mevcut_miktar or Decimal("0.000")).quantize(
+                QTY_QUANT, rounding=ROUND_HALF_UP
+            )
+            is_single_slab = (lot.kategori or "").upper() == "PLAKA" and int(lot.adet or 0) == 1
+            if is_transfer and hedef_depo is not None and lot.depo_id == hedef_depo.id:
+                raise ValueError(
+                    f"({lot.lot_no}): Kaynak depo ile hedef depo aynı olamaz."
+                )
+            if (
+                is_single_slab
+                and hareket_tipi
+                in ("Depolar Arası Transfer", "Fasona Gönderim", "Çıkış / Sevkiyat")
+                and miktar != cur_qty
+            ):
+                raise ValueError(
+                    f"({lot.lot_no}): Tekil plaka kısmi bölünemez; tam miktar ({cur_qty}) taşınmalıdır."
+                )
+            if is_transfer and miktar > cur_qty:
+                raise ValueError(
+                    f"({lot.lot_no}): Transfer miktarı ({miktar}) mevcut lot miktarını ({cur_qty}) aşamaz."
+                )
+            if hareket_tipi == "Çıkış / Sevkiyat" and miktar > cur_qty:
+                raise ValueError(
+                    f"({lot.lot_no}): Çıkış miktarı ({miktar}) mevcut lot miktarını ({cur_qty}) aşamaz."
+                )
+            if hareket_tipi == "Sayım Düzeltme" and (cur_qty + miktar) < Decimal("0.000"):
+                raise ValueError(
+                    f"({lot.lot_no}): Stok lot miktarı sıfırın altına düşemez."
+                )
+            if is_transfer and miktar < cur_qty and transfer_adet > int(lot.adet or 0):
+                raise ValueError(
+                    f"({lot.lot_no}): Transfer adedi ({transfer_adet}) mevcut adedi ({lot.adet}) aşamaz."
+                )
+
             item_kaynak_depo_id: int | None = None
             item_hedef_depo_id: int | None = None
             item_aciklama = base_aciklama
@@ -2783,7 +2818,7 @@ def update_stok_maliyet_kalemi(
     user_id: int | None = None,
 ) -> tuple[StokMaliyetKalemleri | None, list[str]]:
     """Mevcut ek maliyet kalemini ve bağlı tedarikçi cari hareketini tek transaction'da günceller."""
-    item = session.get(StokMaliyetKalemleri, maliyet_id)
+    item = lock_for_update(session, StokMaliyetKalemleri, maliyet_id)
     if item is None or item.stok_lot_id != lot.id:
         return None, ["Maliyet kalemi bulunamadı."]
     if item.maliyet_turu == "ALIS":
@@ -2921,7 +2956,7 @@ def update_stok_maliyet_kalemi(
                 item.cari_hareket_id = None
         else:
             existing_ch = (
-                session.get(CariHareketleri, item.cari_hareket_id)
+                lock_for_update(session, CariHareketleri, item.cari_hareket_id)
                 if item.cari_hareket_id is not None
                 else None
             )
@@ -2974,7 +3009,7 @@ def delete_stok_maliyet_kalemi(
     maliyet_id: int,
 ) -> tuple[bool, str]:
     """Lot üzerindeki ek maliyet kalemini siler ve varsa bağlı cari hareketi atomik iptal eder."""
-    item = session.get(StokMaliyetKalemleri, maliyet_id)
+    item = lock_for_update(session, StokMaliyetKalemleri, maliyet_id)
     if item is None or item.stok_lot_id != lot.id:
         return False, "Maliyet kalemi bulunamadı."
     if item.maliyet_turu == "ALIS":
@@ -3246,6 +3281,14 @@ def update_cost_document(
     doc_items = resolve_cost_document_items(session, anchor_id, firma_id=resolved_firma)
     if not doc_items:
         return [], ["Güncellenecek maliyet belgesi bulunamadı."]
+    locked_doc_items: list[StokMaliyetKalemleri] = []
+    for it_id in sorted({it.id for it in doc_items}):
+        locked_it = lock_for_update(session, StokMaliyetKalemleri, it_id)
+        if locked_it is not None:
+            locked_doc_items.append(locked_it)
+    if not locked_doc_items:
+        return [], ["Güncellenecek maliyet belgesi bulunamadı."]
+    doc_items = locked_doc_items
     if any(it.maliyet_turu == "ALIS" for it in doc_items):
         return [], ["Ana alış maliyeti belgeleri bu ekrandan düzenlenemez."]
 
@@ -3447,6 +3490,14 @@ def delete_cost_document(
     doc_items = resolve_cost_document_items(session, anchor_id, firma_id=resolved_firma)
     if not doc_items:
         return False, "Silinecek maliyet belgesi bulunamadı."
+    locked_doc_items: list[StokMaliyetKalemleri] = []
+    for it_id in sorted({it.id for it in doc_items}):
+        locked_it = lock_for_update(session, StokMaliyetKalemleri, it_id)
+        if locked_it is not None:
+            locked_doc_items.append(locked_it)
+    if not locked_doc_items:
+        return False, "Silinecek maliyet belgesi bulunamadı."
+    doc_items = locked_doc_items
     if any(it.maliyet_turu == "ALIS" for it in doc_items):
         return False, "Ana alış maliyeti belgeleri silinemez."
 
