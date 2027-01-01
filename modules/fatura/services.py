@@ -41,6 +41,8 @@ from core.models import (
     GcbKayitlari,
     KasaBanka,
     KdvOranlari,
+    Reklamasyonlar,
+    SatisIadeleri,
     TasCinsleri,
     YuzeyIslemleri,
 )
@@ -469,7 +471,17 @@ def create_sales_invoice(
             kdv_orani = Decimal("0.00")
 
     siparis_id = int(form["siparis_id"]) if str(form.get("siparis_id") or "").isdigit() else None
+    if siparis_id is not None:
+        ord_snap = get_order_snapshot(session, siparis_id)
+        if ord_snap is None or ord_snap.get("firma_id") != resolved_firma:
+            errors.append("Seçilen sipariş bulunamadı veya aktif firmaya ait değil.")
+            siparis_id = None
     sevkiyat_id = int(form["sevkiyat_id"]) if str(form.get("sevkiyat_id") or "").isdigit() else None
+    if sevkiyat_id is not None:
+        svk_snap = get_shipment_detail_for_invoice(session, sevkiyat_id)
+        if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
+            errors.append("Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil.")
+            sevkiyat_id = None
     gcb_id = gcb.id if gcb is not None else None
 
     parsed_lines: list[dict[str, Any]] = []
@@ -748,7 +760,17 @@ def update_sales_invoice(
             kdv_orani = Decimal("0.00")
 
     siparis_id = int(form["siparis_id"]) if str(form.get("siparis_id") or "").isdigit() else None
+    if siparis_id is not None:
+        ord_snap = get_order_snapshot(session, siparis_id)
+        if ord_snap is None or ord_snap.get("firma_id") != resolved_firma:
+            errors.append("Seçilen sipariş bulunamadı veya aktif firmaya ait değil.")
+            siparis_id = None
     sevkiyat_id = int(form["sevkiyat_id"]) if str(form.get("sevkiyat_id") or "").isdigit() else None
+    if sevkiyat_id is not None:
+        svk_snap = get_shipment_detail_for_invoice(session, sevkiyat_id)
+        if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
+            errors.append("Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil.")
+            sevkiyat_id = None
     gcb_id = gcb.id if gcb is not None else None
 
     parsed_lines: list[dict[str, Any]] = []
@@ -1159,6 +1181,37 @@ def cancel_sales_invoice(
         return False, [
             "Bu satış faturası bir sevkiyata bağlı olduğu için doğrudan iptal edilemez. "
             "Önce ilgili sevkiyatın ve lot çıkışlarının geri alınması gerekmektedir."
+        ]
+
+    active_iade_no = session.scalar(
+        select(SatisIadeleri.iade_no)
+        .where(
+            SatisIadeleri.firma_id == fatura.firma_id,
+            SatisIadeleri.kaynak_fatura_id == fatura.id,
+            SatisIadeleri.durum != "IPTAL",
+        )
+        .limit(1)
+    )
+    if active_iade_no is not None:
+        return False, [
+            f"Bu satış faturasına bağlı aktif satıştan iade ({active_iade_no}) bulunduğu için iptal edilemez. "
+            "Önce bağlı iade kaydını iptal ediniz."
+        ]
+
+    active_rek_no = session.scalar(
+        select(Reklamasyonlar.reklamasyon_no)
+        .where(
+            Reklamasyonlar.firma_id == fatura.firma_id,
+            Reklamasyonlar.kaynak_fatura_id == fatura.id,
+            Reklamasyonlar.uygulama_tipi == "FATURADAN_DUS",
+            Reklamasyonlar.durum != "IPTAL",
+        )
+        .limit(1)
+    )
+    if active_rek_no is not None:
+        return False, [
+            f"Bu satış faturasına bağlı aktif 'Faturadan Düş' reklamasyonu ({active_rek_no}) bulunduğu için iptal edilemez. "
+            "Önce bağlı reklamasyon kaydını iptal ediniz."
         ]
 
     prev_durum = fatura.durum

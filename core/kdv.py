@@ -593,8 +593,13 @@ def calculate_monthly_kdv_summary(
                 src_cols.append(ftr_tbl.c.reklamasyon_indirim_tutari)
             if "kdv_orani" in ftr_tbl.c:
                 src_cols.append(ftr_tbl.c.kdv_orani)
+            src_conds = [ftr_tbl.c.id.in_(src_ftr_ids)]
+            if firma_id is not None:
+                src_conds.append(ftr_tbl.c.firma_id == firma_id)
+            if "durum" in ftr_tbl.c:
+                src_conds.append(ftr_tbl.c.durum == "ONAYLANDI")
             for fr in (
-                session.execute(select(*src_cols).where(ftr_tbl.c.id.in_(src_ftr_ids)))
+                session.execute(select(*src_cols).where(*src_conds))
                 .mappings()
                 .all()
             ):

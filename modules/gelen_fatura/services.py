@@ -17,6 +17,7 @@ from core.attachments import (
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
+from core.inventory import get_order_snapshot, get_shipment_detail_for_invoice
 from core.kdv import (
     KdvDonemKilitliError,
     assert_kdv_donemi_acik,
@@ -458,6 +459,23 @@ def _validate_and_parse_form(
         except ValueError:
             return None
 
+    siparis_id = _opt_int("siparis_id")
+    if siparis_id is not None:
+        ord_snap = get_order_snapshot(session, siparis_id)
+        if ord_snap is None or ord_snap.get("firma_id") != firma_id:
+            errors.append("Seçilen sipariş bulunamadı veya aktif firmaya ait değil.")
+            siparis_id = None
+
+    sevkiyat_id = _opt_int("sevkiyat_id")
+    if sevkiyat_id is not None:
+        svk_snap = get_shipment_detail_for_invoice(session, sevkiyat_id)
+        if svk_snap is None or svk_snap.get("firma_id") != firma_id:
+            errors.append("Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil.")
+            sevkiyat_id = None
+
+    if errors:
+        return None, errors
+
     return {
         "firma_id": firma_id,
         "cari": cari,
@@ -479,8 +497,8 @@ def _validate_and_parse_form(
         "tevkifat_tutari": totals["tevkifat_tutari"],
         "genel_toplam": totals["genel_toplam"],
         "kur_farkina_tabi": kur_farkina_tabi,
-        "siparis_id": _opt_int("siparis_id"),
-        "sevkiyat_id": _opt_int("sevkiyat_id"),
+        "siparis_id": siparis_id,
+        "sevkiyat_id": sevkiyat_id,
         "gider_turu": code_upper_opt(form.get("gider_turu")),
         "aciklama": tr_upper_opt(form.get("aciklama")),
     }, []

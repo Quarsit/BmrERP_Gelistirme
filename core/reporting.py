@@ -111,6 +111,17 @@ def _normalize_totals_rows(
     return out
 
 
+def _safe_excel_text(value: Any) -> Any:
+    """Excel formül enjeksiyonuna karşı tehlikeli önekleri tek tırnakla etkisizleştirir."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def _sanitize_excel_row(row: Sequence[Any]) -> list[Any]:
+    return [_safe_excel_text(v) for v in row]
+
+
 def _sanitize_sheet_name(title: str) -> str:
     invalid = set('[]:*?/\\')
     cleaned = "".join(ch for ch in (title or "Rapor") if ch not in invalid).strip()
@@ -752,17 +763,43 @@ def send_table_export(
             download_name=f"{filename_prefix}_{stamp}.pdf",
         )
 
+    safe_rows = [_sanitize_excel_row(r) for r in rows]
+    safe_totals_row = _sanitize_excel_row(totals_row) if totals_row is not None else None
+    safe_totals_rows = (
+        [_sanitize_excel_row(r) for r in totals_rows] if totals_rows is not None else None
+    )
+    safe_extra_sections = (
+        [
+            ReportSection(
+                title=sec.title,
+                columns=sec.columns,
+                rows=[_sanitize_excel_row(r) for r in sec.rows],
+                totals_row=_sanitize_excel_row(sec.totals_row) if sec.totals_row is not None else None,
+                totals_rows=(
+                    [_sanitize_excel_row(r) for r in sec.totals_rows]
+                    if sec.totals_rows is not None
+                    else None
+                ),
+                sheet_name=sec.sheet_name,
+                filter_summary=sec.filter_summary,
+            )
+            for sec in extra_sections
+        ]
+        if extra_sections
+        else None
+    )
+
     buf = export_table_to_excel(
         title=title,
         columns=columns,
-        rows=rows,
-        totals_row=totals_row,
-        totals_rows=totals_rows,
+        rows=safe_rows,
+        totals_row=safe_totals_row,
+        totals_rows=safe_totals_rows,
         company_name=company_name,
         report_date=report_date,
         filter_summary=filter_summary,
         sheet_name=sheet_name or title,
-        extra_sections=extra_sections,
+        extra_sections=safe_extra_sections,
     )
     return send_file(
         buf,

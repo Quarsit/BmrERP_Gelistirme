@@ -18,7 +18,12 @@ from core.accounting import (
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
-from core.inventory import get_sales_invoice_snapshot, list_open_sales_invoices_for_payment
+from core.inventory import (
+    get_order_snapshot,
+    get_sales_invoice_snapshot,
+    get_shipment_detail_for_invoice,
+    list_open_sales_invoices_for_payment,
+)
 from core.kdv import parse_donem
 from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
@@ -186,7 +191,18 @@ def record_cari_payment(
         return val if val > 0 else None
 
     siparis_id = _opt_int("siparis_id") if islem_turu == "ODEME" else None
+    if siparis_id is not None:
+        ord_snap = get_order_snapshot(session, siparis_id)
+        if ord_snap is None or ord_snap.get("firma_id") != resolved_firma:
+            errors.append("Seçilen sipariş bulunamadı veya aktif firmaya ait değil.")
+            siparis_id = None
+
     sevkiyat_id = _opt_int("sevkiyat_id") if islem_turu == "ODEME" else None
+    if sevkiyat_id is not None:
+        svk_snap = get_shipment_detail_for_invoice(session, sevkiyat_id)
+        if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
+            errors.append("Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil.")
+            sevkiyat_id = None
     raw_gider_turu = code_upper_opt(form.get("gider_turu")) if islem_turu == "ODEME" else None
     gider_turu = raw_gider_turu if raw_gider_turu in SATIS_GIDER_TURU_KODLARI else None
     if raw_gider_turu and gider_turu is None:

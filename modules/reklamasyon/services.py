@@ -14,6 +14,9 @@ from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import safe_commit
 from core.inventory import (
+    get_order_snapshot,
+    get_sales_invoice_snapshot,
+    get_shipment_detail_for_invoice,
     get_source_document_qty_for_return,
     list_company_lots_for_return,
     list_company_proformas_brief,
@@ -292,20 +295,22 @@ def create_reklamasyon(
     if uygulama_tipi == "FATURADAN_DUS" and kaynak_fatura_id is None and not kaynak_fatura_no:
         errors.append("'Faturadan Düş' seçeneği için kaynak satış faturası seçilmelidir.")
 
+    if kaynak_proforma_id is not None:
+        ord_snap = get_order_snapshot(session, kaynak_proforma_id)
+        if ord_snap is None or ord_snap.get("firma_id") != resolved_firma:
+            errors.append("Seçilen kaynak proforma/sipariş bulunamadı veya aktif firmaya ait değil.")
+        elif not kaynak_proforma_no and ord_snap.get("siparis_no"):
+            kaynak_proforma_no = str(ord_snap["siparis_no"])[:60]
+
+    if kaynak_fatura_id is not None:
+        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id)
+        if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
+            errors.append("Seçilen kaynak satış faturası bulunamadı veya aktif firmaya ait değil.")
+        elif not kaynak_fatura_no and ftr_snap.get("fatura_no"):
+            kaynak_fatura_no = str(ftr_snap["fatura_no"])[:60]
+
     if errors or cari is None:
         return None, errors
-
-    # Seçilen proforma/fatura ID'sinden belge numarasını otomatik tamamla
-    if kaynak_proforma_id and not kaynak_proforma_no:
-        for p in list_company_proformas_brief(session, resolved_firma):
-            if int(p["id"]) == kaynak_proforma_id:
-                kaynak_proforma_no = str(p["siparis_no"])[:60]
-                break
-    if kaynak_fatura_id and not kaynak_fatura_no:
-        for f in list_company_sales_invoices_brief(session, resolved_firma):
-            if int(f["id"]) == kaynak_fatura_id:
-                kaynak_fatura_no = str(f["fatura_no"])[:60]
-                break
 
     kur = Decimal("1.0000")
     raw_kur = str(form.get("kur") or "").strip()
@@ -665,20 +670,30 @@ def create_satis_iadesi(
     raw_ftr_id = str(form.get("kaynak_fatura_id") or "").strip()
     kaynak_fatura_id = int(raw_ftr_id) if raw_ftr_id.isdigit() else None
     kaynak_fatura_no = (str(form.get("kaynak_fatura_no") or "").strip().upper()[:60]) or None
-    if kaynak_fatura_id and not kaynak_fatura_no:
-        for f in list_company_sales_invoices_brief(session, resolved_firma):
-            if int(f["id"]) == kaynak_fatura_id:
-                kaynak_fatura_no = str(f["fatura_no"])[:60]
-                break
+    if kaynak_fatura_id is not None:
+        ftr_snap = get_sales_invoice_snapshot(session, kaynak_fatura_id)
+        if ftr_snap is None or ftr_snap.get("firma_id") != resolved_firma:
+            return None, ["Seçilen kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]
+        if ftr_snap.get("cari_id") != cari.id:
+            return None, ["Kaynak satış faturası seçilen cari hesaba ait değil."]
+        if ftr_snap.get("durum") != "ONAYLANDI":
+            return None, [
+                "Yalnızca ONAYLANDI durumundaki satış faturaları için iade kaydı oluşturulabilir."
+            ]
+        if not kaynak_fatura_no and ftr_snap.get("fatura_no"):
+            kaynak_fatura_no = str(ftr_snap["fatura_no"])[:60]
 
     raw_svk_id = str(form.get("kaynak_sevkiyat_id") or "").strip()
     kaynak_sevkiyat_id = int(raw_svk_id) if raw_svk_id.isdigit() else None
     kaynak_sevkiyat_no = (str(form.get("kaynak_sevkiyat_no") or "").strip().upper()[:60]) or None
-    if kaynak_sevkiyat_id and not kaynak_sevkiyat_no:
-        for s in list_company_shipments_brief(session, resolved_firma):
-            if int(s["id"]) == kaynak_sevkiyat_id:
-                kaynak_sevkiyat_no = str(s["sevkiyat_no"])[:60]
-                break
+    if kaynak_sevkiyat_id is not None:
+        svk_snap = get_shipment_detail_for_invoice(session, kaynak_sevkiyat_id)
+        if svk_snap is None or svk_snap.get("firma_id") != resolved_firma:
+            return None, ["Seçilen kaynak sevkiyat bulunamadı veya aktif firmaya ait değil."]
+        if svk_snap.get("cari_id") != cari.id:
+            return None, ["Kaynak sevkiyat seçilen cari hesaba ait değil."]
+        if not kaynak_sevkiyat_no and svk_snap.get("sevkiyat_no"):
+            kaynak_sevkiyat_no = str(svk_snap["sevkiyat_no"])[:60]
 
     if kaynak_fatura_id is not None or kaynak_sevkiyat_id is not None:
         ftr_qty, svk_qty = get_source_document_qty_for_return(
