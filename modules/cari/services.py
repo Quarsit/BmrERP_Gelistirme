@@ -908,6 +908,31 @@ def update_cari_hareket_full(
     if not is_hareket_editable_in_cari(hareket):
         return None, ["Bu hareket iptal edilmiş veya başka bir modül belgesine bağlı olduğu için düzenlenemez."]
 
+    old_kb_hrk: KasaBankaHareketleri | None = (
+        session.get(KasaBankaHareketleri, hareket.kasa_banka_hareket_id)
+        if hareket.kasa_banka_hareket_id
+        else None
+    )
+    if old_kb_hrk is None:
+        old_kb_hrk = session.scalar(
+            select(KasaBankaHareketleri).where(
+                KasaBankaHareketleri.cari_hareket_id == hareket.id,
+                KasaBankaHareketleri.aktif.is_(True),
+            )
+        )
+
+    # Kanonik kilit sırası: KasaBanka (artan ID) -> Faturalar
+    pre_kb_ids: set[int] = set()
+    if old_kb_hrk is not None and old_kb_hrk.aktif:
+        pre_kb_ids.add(int(old_kb_hrk.kasa_banka_id))
+    raw_new_kb = str(form.get("kasa_banka_hesap_id") or form.get("kasa_banka_id") or "").strip()
+    if raw_new_kb.isdigit():
+        pre_kb_ids.add(int(raw_new_kb))
+    locked_kb_map: dict[int, KasaBanka | None] = {
+        kid: lock_for_update(session, KasaBanka, kid)
+        for kid in sorted(pre_kb_ids)
+    }
+
     parsed, errors = _validate_hareket_form(
         session,
         form,
@@ -933,34 +958,12 @@ def update_cari_hareket_full(
 
     new_borc = tutar if yon == "BORC" else Decimal("0.00")
     new_alacak = tutar if yon == "ALACAK" else Decimal("0.00")
-
-    old_kb_hrk: KasaBankaHareketleri | None = (
-        session.get(KasaBankaHareketleri, hareket.kasa_banka_hareket_id)
-        if hareket.kasa_banka_hareket_id
-        else None
-    )
-    if old_kb_hrk is None:
-        old_kb_hrk = session.scalar(
-            select(KasaBankaHareketleri).where(
-                KasaBankaHareketleri.cari_hareket_id == hareket.id,
-                KasaBankaHareketleri.aktif.is_(True),
-            )
-        )
     old_partner = _find_partner_hareket(session, hareket)
 
     try:
-        # 0) Deadlock önleme: KasaBanka satır kilitlerini CariFirmaBakiyeleri öncesinde ve artan ID sırasıyla al
-        kb_lock_ids: set[int] = set()
+        # 0) Deadlock önleme: tüm KasaBanka satırları _validate_hareket_form öncesi artan ID ile kilitlendi
         if tip_meta["kasa_gerekli"] and new_hesap is not None:
-            kb_lock_ids.add(new_hesap.id)
-        if old_kb_hrk is not None and old_kb_hrk.aktif:
-            kb_lock_ids.add(old_kb_hrk.kasa_banka_id)
-        locked_kb_map: dict[int, KasaBanka | None] = {
-            kid: lock_for_update(session, KasaBanka, kid)
-            for kid in sorted(kb_lock_ids)
-        }
-        if tip_meta["kasa_gerekli"] and new_hesap is not None:
-            new_hesap = locked_kb_map.get(new_hesap.id)
+            new_hesap = locked_kb_map.get(new_hesap.id) or new_hesap
             if new_hesap is None:
                 raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
 
@@ -1059,6 +1062,19 @@ def update_cari_hareket_full(
                         and old_kb_hrk.tarih == parsed["tarih"]
                         and old_kb_tutar == new_kb_tutar
                     ):
+                        if (
+                            old_kb_hrk.islem_turu == "TAHSILAT"
+                            and parsed["tarih"] > old_kb_hrk.tarih
+                        ):
+                            # TAHSILAT -> ODEME ileri tarih taşımasında [old_date, new_date - 1] ara gün kontrolü
+                            validate_gecmis_tarihli_cikis(
+                                session,
+                                new_hesap,
+                                tarih=old_kb_hrk.tarih,
+                                tutar=old_kb_tutar,
+                                haric_hareket_id=None,
+                                bugun=parsed["tarih"] - timedelta(days=1),
+                            )
                         validate_gecmis_tarihli_cikis(
                             session,
                             new_hesap,

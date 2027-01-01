@@ -13,6 +13,7 @@ ekler; fetch/XHR istemcileri ``X-Idempotency-Key`` başlığı gönderebilir. An
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -26,9 +27,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.auth import get_active_firma_id, get_current_user
-from core.database import get_db
+from core.database import apply_for_update, get_db
 from core.models import IstekIzi
 from core.utils import flash_warning
+
+logger = logging.getLogger(__name__)
 
 IDEM_FORM_FIELD = "_idem"
 IDEM_HEADER_NAME = "X-Idempotency-Key"
@@ -50,8 +53,10 @@ def extract_idempotency_key() -> str | None:
 
 def _scope_filters(firma_id: int | None, kullanici_id: int | None, anahtar: str, uc_nokta: str):
     return (
-        IstekIzi.firma_id == firma_id,
-        IstekIzi.kullanici_id == kullanici_id,
+        IstekIzi.firma_id.is_(None) if firma_id is None else IstekIzi.firma_id == firma_id,
+        IstekIzi.kullanici_id.is_(None)
+        if kullanici_id is None
+        else IstekIzi.kullanici_id == kullanici_id,
         IstekIzi.anahtar == anahtar,
         IstekIzi.uc_nokta == uc_nokta,
     )
@@ -69,9 +74,12 @@ def claim_request(
     cutoff = datetime.now(UTC) - timedelta(days=IDEM_RETENTION_DAYS)
     session.execute(delete(IstekIzi).where(IstekIzi.olusturma_zamani < cutoff))
 
-    existing = session.scalar(
-        select(IstekIzi.id).where(*_scope_filters(firma_id, kullanici_id, anahtar, uc_nokta))
+    check_stmt = select(IstekIzi.id).where(
+        *_scope_filters(firma_id, kullanici_id, anahtar, uc_nokta)
     )
+    if firma_id is None or kullanici_id is None:
+        check_stmt = apply_for_update(session, check_stmt)
+    existing = session.scalar(check_stmt)
     if existing is not None:
         session.rollback()
         return False
@@ -106,8 +114,14 @@ def finalize_request(
         else:
             session.execute(delete(IstekIzi).where(*filters))
         session.commit()
-    except Exception:  # noqa: BLE001 - izleme hatası iş akışını bozmamalı
+    except Exception as exc:  # noqa: BLE001 - izleme hatası iş akışını bozmamalı
         session.rollback()
+        logger.warning(
+            "Idempotency finalize_request failed (anahtar=%s, uc_nokta=%s): %s",
+            anahtar,
+            uc_nokta,
+            exc,
+        )
 
 
 def _safe_back_url() -> str:

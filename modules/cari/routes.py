@@ -579,12 +579,24 @@ def cari_ekstre(cari_id: int):
         "para_birimi": request.args.get("para_birimi", "").strip().upper(),
         "hareket_tipi": request.args.get("hareket_tipi", "").strip().upper(),
     }
-    statement = get_cari_statement(
-        db,
-        cari_id=cari.id,
-        firma_id=get_active_firma_id(),
-        **filters,
-    )
+    try:
+        statement = get_cari_statement(
+            db,
+            cari_id=cari.id,
+            firma_id=get_active_firma_id(),
+            **filters,
+        )
+    except KurBulunamadiError as exc:
+        flash_error(str(exc))
+        statement = get_cari_statement(
+            db,
+            cari_id=cari.id,
+            firma_id=get_active_firma_id(),
+            baslangic=filters["baslangic"],
+            bitis=filters["bitis"],
+            para_birimi="",
+            hareket_tipi=filters["hareket_tipi"],
+        )
     doc_lang = resolve_doc_lang(cari, request.args.get("lang"))
     return render_template(
         "cari/ekstre.html",
@@ -621,16 +633,29 @@ def cari_ekstre_print(cari_id: int):
     ]
     convert_flag = request.args.get("convert", "1").strip().lower() not in ("0", "false", "no")
 
-    statement = get_cari_statement(
-        db,
-        cari_id=cari.id,
-        firma_id=get_active_firma_id(),
-        baslangic=baslangic,
-        bitis=bitis,
-        para_birimi=selected_pb,
-        hareket_tipleri=selected_types or None,
-        convert_to_currency=convert_flag,
-    )
+    try:
+        statement = get_cari_statement(
+            db,
+            cari_id=cari.id,
+            firma_id=get_active_firma_id(),
+            baslangic=baslangic,
+            bitis=bitis,
+            para_birimi=selected_pb,
+            hareket_tipleri=selected_types or None,
+            convert_to_currency=convert_flag,
+        )
+    except KurBulunamadiError as exc:
+        flash_error(str(exc))
+        statement = get_cari_statement(
+            db,
+            cari_id=cari.id,
+            firma_id=get_active_firma_id(),
+            baslangic=baslangic,
+            bitis=bitis,
+            para_birimi=selected_pb,
+            hareket_tipleri=selected_types or None,
+            convert_to_currency=False,
+        )
     summary = next(
         (s for s in statement["summary_by_pb"] if s["para_birimi"] == selected_pb),
         {
@@ -689,16 +714,20 @@ def cari_ekstre_export(cari_id: int):
         "para_birimi": request.args.get("para_birimi", "").strip().upper(),
         "hareket_tipi": selected_types[0] if len(selected_types) == 1 else "",
     }
-    statement = get_cari_statement(
-        db,
-        cari_id=cari.id,
-        firma_id=get_active_firma_id(),
-        baslangic=filters["baslangic"],
-        bitis=filters["bitis"],
-        para_birimi=filters["para_birimi"],
-        hareket_tipleri=selected_types or None,
-        convert_to_currency=convert_flag,
-    )
+    try:
+        statement = get_cari_statement(
+            db,
+            cari_id=cari.id,
+            firma_id=get_active_firma_id(),
+            baslangic=filters["baslangic"],
+            bitis=filters["bitis"],
+            para_birimi=filters["para_birimi"],
+            hareket_tipleri=selected_types or None,
+            convert_to_currency=convert_flag,
+        )
+    except KurBulunamadiError as exc:
+        flash_error(str(exc))
+        return redirect(url_for("cari.cari_ekstre", cari_id=cari.id))
 
     def _dir_label(yon: str) -> str:
         if not is_en:
@@ -1054,17 +1083,21 @@ def _render_kur_farki_page(fixed_cari_id: int | None = None):
 
     calc = None
     if selected_cari is not None:
-        calc = services.calculate_kur_farki(
-            db,
-            firma_id=firma_id,
-            cari=selected_cari,
-            para_birimi=para_birimi,
-            yontem=yontem,
-            degerleme_tarihi=val_date,
-            manuel_kur=manuel_kur,
-            kdv_orani=kdv_orani,
-            kdv_modu=kdv_modu,
-        )
+        try:
+            calc = services.calculate_kur_farki(
+                db,
+                firma_id=firma_id,
+                cari=selected_cari,
+                para_birimi=para_birimi,
+                yontem=yontem,
+                degerleme_tarihi=val_date,
+                manuel_kur=manuel_kur,
+                kdv_orani=kdv_orani,
+                kdv_modu=kdv_modu,
+            )
+        except KurBulunamadiError as exc:
+            flash_error(str(exc))
+            calc = None
 
     return render_template(
         "cari/kur_farki.html",

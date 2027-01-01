@@ -19,7 +19,7 @@ from core.accounting import create_cari_hareket
 from core.database import Base, apply_for_update
 from core.kdv import assert_kdv_donemi_acik
 from core.models import Firmalar, Urunler
-from core.tcmb import convert_amount_to_usd, get_usd_conversion_rate
+from core.tcmb import KurBulunamadiError, convert_amount_to_usd, get_usd_conversion_rate
 from core.utils import format_tr_number, generate_next_code, resolve_stock_display_code, tr_upper
 
 
@@ -566,8 +566,11 @@ def get_lot_landed_cost_usd(session: Session, lot_id: int) -> Decimal:
                 or lot_row.get("fatura_tarihi")
                 or (lot_row["created_at"].date() if lot_row.get("created_at") else date.today())
             )
-            kur_val, _ = get_usd_conversion_rate(session, tx_date, pb)
-            alis_usd = convert_amount_to_usd(raw_total, pb, kur_val)
+            try:
+                kur_val, _ = get_usd_conversion_rate(session, tx_date, pb)
+                alis_usd = convert_amount_to_usd(raw_total, pb, kur_val)
+            except KurBulunamadiError:
+                alis_usd = Decimal("0.00")
         else:
             alis_usd = Decimal("0.00")
 
@@ -2762,11 +2765,16 @@ def list_profitability_rows(
                 pb = str(ftr_row["para_birimi"] or pb).upper()
 
         tx_date = sh["sevkiyat_tarihi"] or date.today()
+        kur_uyarisi: str | None = None
         if pb == "USD":
             net_satis_usd = net_satis_orig
         else:
-            usd_rate, _ = get_usd_conversion_rate(session, tx_date, pb)
-            net_satis_usd = convert_amount_to_usd(net_satis_orig, pb, usd_rate)
+            try:
+                usd_rate, _ = get_usd_conversion_rate(session, tx_date, pb)
+                net_satis_usd = convert_amount_to_usd(net_satis_orig, pb, usd_rate)
+            except KurBulunamadiError as exc:
+                net_satis_usd = Decimal("0.00")
+                kur_uyarisi = str(exc)
 
         # Sevk edilen tüm plakaların giydirilmiş USD maliyeti (Alış + Nakliye + Gümrük + Fason Net USD)
         maliyet_usd = sum(
@@ -2817,6 +2825,7 @@ def list_profitability_rows(
                 "maliyet_usd": maliyet_usd,
                 "brut_kar_usd": brut_kar_usd,
                 "kar_marji_yuzde": marj,
+                "kur_uyarisi": kur_uyarisi,
             }
         )
 

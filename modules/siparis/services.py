@@ -1135,6 +1135,30 @@ def list_siparis_revisions(session: Session, siparis: Siparisler) -> list[Sipari
     )
 
 
+def _find_active_shipment_or_invoice_for_siparis(
+    session: Session,
+    siparis_id: int,
+) -> tuple[str | None, str | None]:
+    """Siparişe bağlı iptal edilmemiş sevkiyat veya fatura belgesinin numarasını döndürür."""
+    active_svk: str | None = None
+    active_ftr: str | None = None
+    svk_tbl = Base.metadata.tables.get("sevkiyatlar")
+    if svk_tbl is not None and "siparis_id" in svk_tbl.c:
+        active_svk = session.scalar(
+            select(svk_tbl.c.sevkiyat_no)
+            .where(svk_tbl.c.siparis_id == siparis_id, svk_tbl.c.durum != "İPTAL")
+            .limit(1)
+        )
+    ftr_tbl = Base.metadata.tables.get("faturalar")
+    if ftr_tbl is not None and "siparis_id" in ftr_tbl.c:
+        active_ftr = session.scalar(
+            select(ftr_tbl.c.fatura_no)
+            .where(ftr_tbl.c.siparis_id == siparis_id, ftr_tbl.c.durum != "IPTAL")
+            .limit(1)
+        )
+    return (str(active_svk) if active_svk else None), (str(active_ftr) if active_ftr else None)
+
+
 def create_siparis_revision(
     session: Session,
     siparis: Siparisler,
@@ -1156,9 +1180,21 @@ def create_siparis_revision(
         return None, ["Sipariş/proforma kaydı bulunamadı."]
     siparis = locked_siparis
 
-    if siparis.durum in ("İPTAL", "REVİZE EDİLDİ", "SEVK EDİLDİ"):
+    if siparis.durum in ("İPTAL", "REVİZE EDİLDİ", "SEVK EDİLDİ", "KISMİ SEVK", "TAMAMLANDI"):
         session.rollback()
         return None, [f"'{siparis.durum}' durumundaki belge için yeni revizyon oluşturulamaz."]
+
+    active_svk, active_ftr = _find_active_shipment_or_invoice_for_siparis(session, siparis.id)
+    if active_svk:
+        session.rollback()
+        return None, [
+            f"Bu siparişe bağlı aktif sevkiyat ('{active_svk}') bulunduğu için revizyon oluşturulamaz."
+        ]
+    if active_ftr:
+        session.rollback()
+        return None, [
+            f"Bu siparişe bağlı aktif fatura ('{active_ftr}') bulunduğu için revizyon oluşturulamaz."
+        ]
 
     root_id = siparis.ana_siparis_id or siparis.id
     root_record = locked_map.get(int(root_id)) or session.get(Siparisler, root_id) or siparis
@@ -1321,10 +1357,23 @@ def cancel_siparis_with_reason(
 
     if siparis.durum == "İPTAL":
         return False, ["Bu belge zaten İPTAL durumundadır."]
-    if siparis.durum == "SEVK EDİLDİ":
-        return False, ["Sevk edilmiş bir sipariş doğrudan iptal edilemez."]
+    if siparis.durum in ("SEVK EDİLDİ", "KISMİ SEVK", "TAMAMLANDI"):
+        session.rollback()
+        return False, [f"'{siparis.durum}' durumundaki bir sipariş doğrudan iptal edilemez."]
     if siparis.durum == "REVİZE EDİLDİ":
         return False, ["Revize edilmiş (eski versiyon) bir belge iptal edilemez; güncel revizyonu kullanın."]
+
+    active_svk, active_ftr = _find_active_shipment_or_invoice_for_siparis(session, siparis.id)
+    if active_svk:
+        session.rollback()
+        return False, [
+            f"Bu siparişe bağlı aktif sevkiyat ('{active_svk}') bulunduğu için iptal edilemez."
+        ]
+    if active_ftr:
+        session.rollback()
+        return False, [
+            f"Bu siparişe bağlı aktif fatura ('{active_ftr}') bulunduğu için iptal edilemez."
+        ]
 
     from core.inventory import find_ortaklik_link_for_source
 
@@ -1404,8 +1453,21 @@ def update_siparis_durum(
     if hedef == "İPTAL":
         if prev_durum == "İPTAL":
             return False, ["Bu belge zaten İPTAL durumundadır."]
-        if prev_durum == "SEVK EDİLDİ":
-            return False, ["Sevk edilmiş bir sipariş doğrudan iptal edilemez."]
+        if prev_durum in ("SEVK EDİLDİ", "KISMİ SEVK", "TAMAMLANDI"):
+            session.rollback()
+            return False, [f"'{prev_durum}' durumundaki bir sipariş doğrudan iptal edilemez."]
+
+        active_svk, active_ftr = _find_active_shipment_or_invoice_for_siparis(session, siparis.id)
+        if active_svk:
+            session.rollback()
+            return False, [
+                f"Bu siparişe bağlı aktif sevkiyat ('{active_svk}') bulunduğu için iptal edilemez."
+            ]
+        if active_ftr:
+            session.rollback()
+            return False, [
+                f"Bu siparişe bağlı aktif fatura ('{active_ftr}') bulunduğu için iptal edilemez."
+            ]
 
         from core.inventory import find_ortaklik_link_for_source
 

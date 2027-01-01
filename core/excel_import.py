@@ -16,6 +16,11 @@ from typing import Any
 
 from openpyxl import load_workbook
 
+try:
+    from defusedxml import ElementTree as DefusedET
+except ImportError:
+    DefusedET = None
+
 from core.utils import format_tr_number, parse_decimal
 
 DIM_QUANT = Decimal("0.01")
@@ -23,6 +28,9 @@ QTY_QUANT = Decimal("0.001")
 MONEY_QUANT = Decimal("0.01")
 
 OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+MAX_EXCEL_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_EXCEL_ROWS = 10_000
+_UNSAFE_XML_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
 # Kategori bazlı eşleştirme alan tanımları
 EXCEL_FIELD_DEFS: dict[str, list[dict[str, Any]]] = {
@@ -410,8 +418,13 @@ class _SimpleHTMLTableParser(HTMLParser):
 
 
 def _read_spreadsheetml_xml(file_bytes: bytes) -> dict[str, list[list[Any]]]:
-    """Excel 2003 XML (SpreadsheetML `.xls`) dosyalarını ayrıştırır."""
-    root = ET.fromstring(file_bytes)
+    """Excel 2003 XML (SpreadsheetML `.xls`) dosyalarını XXE korumalı olarak ayrıştırır."""
+    if _UNSAFE_XML_RE.search(file_bytes):
+        raise ValueError("Güvenlik nedeniyle DTD/ENTITY içeren XML Excel dosyaları reddedildi.")
+    if DefusedET is not None:
+        root = DefusedET.fromstring(file_bytes)
+    else:
+        root = ET.fromstring(file_bytes)
     sheets: dict[str, list[list[Any]]] = {}
     for elem in root.iter():
         if elem.tag.endswith("Worksheet"):
@@ -424,6 +437,10 @@ def _read_spreadsheetml_xml(file_bytes: bytes) -> dict[str, list[list[Any]]]:
             rows: list[list[Any]] = []
             for row_el in elem.iter():
                 if row_el.tag.endswith("Row"):
+                    if len(rows) >= MAX_EXCEL_ROWS:
+                        raise ValueError(
+                            f"Excel sayfası izin verilen maksimum satır sınırını ({MAX_EXCEL_ROWS}) aşıyor."
+                        )
                     row_vals: list[Any] = []
                     for cell_el in row_el:
                         if cell_el.tag.endswith("Cell"):
@@ -450,6 +467,8 @@ def _load_raw_sheets(file_bytes: bytes, filename: str) -> dict[str, list[list[An
     """`.xlsx` (ve HTML/XML tabanlı `.xls`) çalışma kitabının tüm sayfalarını satır listesi olarak yükler."""
     if not file_bytes:
         raise ValueError("Yüklenen dosya boş.")
+    if len(file_bytes) > MAX_EXCEL_BYTES:
+        raise ValueError("Excel dosyası izin verilen maksimum boyut sınırını (10 MB) aşıyor.")
 
     lower_name = (filename or "").strip().lower()
     if lower_name and not (
@@ -483,6 +502,21 @@ def _load_raw_sheets(file_bytes: bytes, filename: str) -> dict[str, list[list[An
         raise ValueError("Geçerli bir Excel (.xlsx) dosyası okunamadı. Lütfen dosyanın bozuk olmadığını kontrol ediniz.")
 
     try:
+        wb_ro = load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=True)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"Excel dosyası açılamadı: {exc}") from exc
+
+    try:
+        for name in wb_ro.sheetnames:
+            ws_ro = wb_ro[name]
+            if ws_ro.max_row is not None and ws_ro.max_row > MAX_EXCEL_ROWS:
+                raise ValueError(
+                    f"'{name}' sayfası izin verilen maksimum satır sınırını ({MAX_EXCEL_ROWS}) aşıyor."
+                )
+    finally:
+        wb_ro.close()
+
+    try:
         wb = load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=False)
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"Excel dosyası açılamadı: {exc}") from exc
@@ -491,7 +525,13 @@ def _load_raw_sheets(file_bytes: bytes, filename: str) -> dict[str, list[list[An
     try:
         for name in wb.sheetnames:
             ws = wb[name]
-            rows: list[list[Any]] = [list(row) for row in ws.iter_rows(values_only=True)]
+            rows: list[list[Any]] = []
+            for row in ws.iter_rows(values_only=True):
+                if len(rows) >= MAX_EXCEL_ROWS:
+                    raise ValueError(
+                        f"'{name}' sayfası izin verilen maksimum satır sınırını ({MAX_EXCEL_ROWS}) aşıyor."
+                    )
+                rows.append(list(row))
             _propagate_merged_cells(ws, rows)
             sheets[name] = rows
     finally:

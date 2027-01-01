@@ -268,12 +268,12 @@ def kontrol_fatura_baglanti(session: Session, firma_id: int | None) -> list[Sagl
             lot_by_fatura.setdefault(int(fid), set()).add(int(lid))
     cikis: set[tuple[str, int]] = set()
     if shr is not None:
-        cikis = {
-            (str(b), int(lot))
-            for b, lot in session.execute(
-                select(shr.c.belge_no, shr.c.lot_id).where(shr.c.hareket_tipi == "SATIS_FATURASI_CIKIS")
-            ).all()
-        }
+        cikis_stmt = select(shr.c.belge_no, shr.c.lot_id).where(
+            shr.c.hareket_tipi == "SATIS_FATURASI_CIKIS"
+        )
+        if firma_id is not None and "firma_id" in shr.c:
+            cikis_stmt = cikis_stmt.where(shr.c.firma_id == firma_id)
+        cikis = {(str(b), int(lot)) for b, lot in session.execute(cikis_stmt).all()}
 
     out: list[SaglikBulgusu] = []
     for f in faturalar:

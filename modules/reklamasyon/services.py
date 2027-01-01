@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from core.accounting import cancel_cari_hareket, create_cari_hareket
+from core.accounting import cancel_cari_hareket, create_cari_hareket, get_invoice_paid_amount
 from core.audit import log_audit
 from core.auth import get_active_firma_id
 from core.database import lock_for_update, safe_commit
@@ -330,8 +330,35 @@ def create_reklamasyon(
             errors.append(
                 "Yalnızca ONAYLANDI durumundaki satış faturaları için reklamasyon kaydı oluşturulabilir."
             )
-        elif not kaynak_fatura_no and ftr_snap.get("fatura_no"):
-            kaynak_fatura_no = str(ftr_snap["fatura_no"])[:60]
+        else:
+            if not kaynak_fatura_no and ftr_snap.get("fatura_no"):
+                kaynak_fatura_no = str(ftr_snap["fatura_no"])[:60]
+            if uygulama_tipi == "FATURADAN_DUS":
+                ftr_pb = code_upper(ftr_snap.get("para_birimi") or "")
+                if ftr_pb and para_birimi != ftr_pb:
+                    errors.append(
+                        f"'Faturadan Düş' işleminde reklamasyon para birimi ({para_birimi}) "
+                        f"kaynak fatura para birimiyle ({ftr_pb}) eşleşmelidir."
+                    )
+                elif tutar > Decimal("0.00"):
+                    ftr_toplam = _q2(ftr_snap.get("genel_toplam"))
+                    odenen = _q2(get_invoice_paid_amount(session, kaynak_fatura_id))
+                    existing_cn_deduct = _q2(
+                        session.scalar(
+                            select(func.coalesce(func.sum(Reklamasyonlar.tutar), Decimal("0.00"))).where(
+                                Reklamasyonlar.firma_id == resolved_firma,
+                                Reklamasyonlar.kaynak_fatura_id == kaynak_fatura_id,
+                                Reklamasyonlar.uygulama_tipi == "FATURADAN_DUS",
+                                Reklamasyonlar.durum.in_(("ONAY_BEKLIYOR", "ONAYLANDI")),
+                            )
+                        )
+                    )
+                    ftr_kalan = max(Decimal("0.00"), _q2(ftr_toplam - odenen - existing_cn_deduct))
+                    if tutar > ftr_kalan:
+                        errors.append(
+                            f"Reklamasyon tutarı ({tutar:.2f} {ftr_pb}), kaynak faturanın kalan tutarını "
+                            f"({ftr_kalan:.2f} {ftr_pb}) aşamaz."
+                        )
 
     if errors or cari is None:
         session.rollback()

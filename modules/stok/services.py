@@ -2270,6 +2270,7 @@ def calculate_lot_landed_cost(session: Session, lot: StokLotlari) -> dict[str, A
     alis_kalemleri = [k for k in kalemler if k.maliyet_turu == "ALIS"]
     ek_kalemleri = [k for k in kalemler if k.maliyet_turu != "ALIS"]
 
+    kur_uyarisi: str | None = None
     if alis_kalemleri:
         alis_usd = sum(
             (Decimal(k.usd_karsiligi or Decimal("0.00")) for k in alis_kalemleri),
@@ -2282,8 +2283,12 @@ def calculate_lot_landed_cost(session: Session, lot: StokLotlari) -> dict[str, A
                 lot.effective_alis_fatura_tarihi
                 or (lot.created_at.date() if lot.created_at else date.today())
             )
-            kur_val, _ = get_usd_conversion_rate(session, tx_date, lot.para_birimi)
-            alis_usd = convert_amount_to_usd(raw_total, lot.para_birimi, kur_val)
+            try:
+                kur_val, _ = get_usd_conversion_rate(session, tx_date, lot.para_birimi)
+                alis_usd = convert_amount_to_usd(raw_total, lot.para_birimi, kur_val)
+            except KurBulunamadiError as exc:
+                alis_usd = Decimal("0.00")
+                kur_uyarisi = str(exc)
         else:
             alis_usd = Decimal("0.00")
 
@@ -2323,6 +2328,7 @@ def calculate_lot_landed_cost(session: Session, lot: StokLotlari) -> dict[str, A
         "giydirilmis_birim_usd": giydirilmis_birim_usd,
         "miktar": miktar,
         "birim": birim,
+        "kur_uyarisi": kur_uyarisi,
     }
 
 
@@ -5173,6 +5179,10 @@ def deduct_stock_fire(
     if locked_lot is None:
         return None, ["Stok/lot kaydı bulunamadı."]
     lot = locked_lot
+
+    if lot.durum in ("Rezerve", "Kesimde", "Fason Kesimde", "Sevk Edildi", "Tükendi (Kesildi)"):
+        session.rollback()
+        return None, [f"'{lot.durum}' durumundaki stok lotundan fire düşülemez."]
 
     mevcut_onceki = (
         lot.mevcut_miktar if lot.mevcut_miktar is not None else Decimal("0.000")

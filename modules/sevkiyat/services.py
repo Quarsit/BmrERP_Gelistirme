@@ -490,6 +490,11 @@ def complete_shipment(
     if not sevkiyat.kalemler:
         return False, ["Kalemi olmayan bir sevkiyat onaylanamaz."]
 
+    # Kanonik kilit sırası: Sevkiyatlar -> Siparisler -> stok_lotlari
+    order_info = get_order_detail_for_shipment(
+        session, sevkiyat.siparis_id, for_update=True
+    )
+
     lot_ids = {k.stok_lot_id for k in sevkiyat.kalemler}
     lot_map = get_lots_by_ids(session, lot_ids)
     for k in sevkiyat.kalemler:
@@ -519,9 +524,6 @@ def complete_shipment(
         session.flush()
 
         # Siparişin tüm bağlı lotları sevk edildiyse TAMAMLANDI, aksi halde KISMİ SEVK
-        order_info = get_order_detail_for_shipment(
-            session, sevkiyat.siparis_id, for_update=True
-        )
         new_order_status = "TAMAMLANDI"
         if order_info is not None:
             all_order_lot_ids = {int(it["stok_lot_id"]) for it in order_info.get("shippable_items", [])}
