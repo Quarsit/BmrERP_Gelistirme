@@ -38,6 +38,7 @@ from core.models import (
 from core.utils import format_tr_date
 
 EXCEL_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_EXPORT_ROWS = 10000
 
 FMT_MONEY = "#,##0.00"
 FMT_RATE = "0.0000"
@@ -93,6 +94,16 @@ def _to_try(amount: Any, para_birimi: str | None, kur: Any) -> Decimal:
     return (amt * rate).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
+def _safe_excel_text(value: Any) -> str:
+    """Kullanıcı kaynaklı metin hücrelerini Excel formül enjeksiyonuna karşı korur."""
+    if value is None:
+        return ""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@"):
+        return f"'{text}"
+    return text
+
+
 def _auto_fit_columns(ws: Any, *, min_width: int = 10, max_width: int = 44) -> None:
     for col_idx in range(1, ws.max_column + 1):
         col_letter = get_column_letter(col_idx)
@@ -133,7 +144,10 @@ def _write_table_sheet(
     ws.row_dimensions[1].height = 22
     ws.freeze_panes = "A2"
 
-    for r_offset, row_vals in enumerate(rows, start=2):
+    truncated = len(rows) > MAX_EXPORT_ROWS
+    visible_rows = rows[:MAX_EXPORT_ROWS] if truncated else rows
+
+    for r_offset, row_vals in enumerate(visible_rows, start=2):
         zebra = r_offset % 2 == 1
         for col_idx, val in enumerate(row_vals, start=1):
             cell = ws.cell(row=r_offset, column=col_idx, value=val)
@@ -146,6 +160,21 @@ def _write_table_sheet(
                 cell.alignment = Alignment(horizontal="right", vertical="center")
             else:
                 cell.alignment = Alignment(horizontal="left", vertical="center")
+
+    if truncated:
+        warn_row = len(visible_rows) + 2
+        warn_cell = ws.cell(
+            row=warn_row,
+            column=1,
+            value=(
+                f"UYARI: Satır üst sınırı ({MAX_EXPORT_ROWS}) aşıldı; "
+                "kalan kayıtlar bu dışa aktarımda yer almamaktadır."
+            ),
+        )
+        warn_cell.font = _BOLD_FONT
+        warn_cell.fill = _SECTION_FILL
+        warn_cell.border = _DATA_BORDER
+        warn_cell.alignment = Alignment(horizontal="left", vertical="center")
 
     _auto_fit_columns(ws)
 
@@ -193,7 +222,7 @@ def _build_ozet_kdv_sheet(
     )
 
     entries: list[tuple[str, Any, str, str | None, bool]] = [
-        ("Firma", firma_unvan, f"ID: {firma_id}" if firma_id is not None else "", None, False),
+        ("Firma", _safe_excel_text(firma_unvan), f"ID: {firma_id}" if firma_id is not None else "", None, False),
         ("Dönem", donem, f"{ay:02d}/{yil:04d}", None, False),
         ("Başlangıç Tarihi", format_tr_date(start_d), "", None, False),
         ("Bitiş Tarihi", format_tr_date(end_d), "", None, False),
@@ -246,7 +275,7 @@ def _fetch_satis_faturalari_rows(
         return []
 
     conds = [
-        ftr_tbl.c.durum != "IPTAL",
+        ftr_tbl.c.durum.in_(("ONAYLANDI", "KISMI_ODENDI", "ODENDI")),
         ftr_tbl.c.fatura_tarihi >= start_d,
         ftr_tbl.c.fatura_tarihi <= end_d,
     ]
@@ -276,6 +305,7 @@ def _fetch_satis_faturalari_rows(
             .select_from(join_from)
             .where(*conds)
             .order_by(ftr_tbl.c.fatura_tarihi.asc(), ftr_tbl.c.id.asc())
+            .limit(MAX_EXPORT_ROWS + 1)
         )
         .mappings()
         .all()
@@ -293,11 +323,11 @@ def _fetch_satis_faturalari_rows(
         try_karsilik = _to_try(genel, pb, kur)
         out.append(
             [
-                r["fatura_no"] or "",
+                _safe_excel_text(r["fatura_no"]),
                 format_tr_date(r["fatura_tarihi"]) if r["fatura_tarihi"] else "",
-                r.get("cari_unvan") or "",
-                r.get("cari_vkn") or "",
-                r["fatura_tipi"] or "",
+                _safe_excel_text(r.get("cari_unvan")),
+                _safe_excel_text(r.get("cari_vkn")),
+                _safe_excel_text(r["fatura_tipi"]),
                 pb,
                 kur,
                 ara_toplam,
@@ -306,7 +336,7 @@ def _fetch_satis_faturalari_rows(
                 kdv,
                 genel,
                 try_karsilik,
-                r["durum"] or "",
+                _safe_excel_text(r["durum"]),
             ]
         )
     return out
@@ -350,6 +380,7 @@ def _fetch_gelen_faturalar_rows(
             .select_from(join_from)
             .where(*conds)
             .order_by(gf_tbl.c.fatura_tarihi.asc(), gf_tbl.c.id.asc())
+            .limit(MAX_EXPORT_ROWS + 1)
         )
         .mappings()
         .all()
@@ -425,9 +456,9 @@ def _fetch_gelen_faturalar_rows(
         kalan = max(Decimal("0.00"), _q2(genel - odenen))
         out.append(
             [
-                r["fatura_no"] or "",
+                _safe_excel_text(r["fatura_no"]),
                 format_tr_date(r["fatura_tarihi"]) if r["fatura_tarihi"] else "",
-                r.get("tedarikci_unvan") or "",
+                _safe_excel_text(r.get("tedarikci_unvan")),
                 pb,
                 kur,
                 matrah,
@@ -435,7 +466,7 @@ def _fetch_gelen_faturalar_rows(
                 genel,
                 odenen,
                 kalan,
-                durum,
+                _safe_excel_text(durum),
             ]
         )
     return out
@@ -457,6 +488,7 @@ def _fetch_kasa_banka_rows(
     if firma_id is not None:
         stmt = stmt.where(KasaBankaHareketleri.firma_id == int(firma_id))
 
+    stmt = stmt.limit(MAX_EXPORT_ROWS + 1)
     items = session.scalars(stmt).all()
     out: list[list[Any]] = []
     for h in items:
@@ -465,11 +497,11 @@ def _fetch_kasa_banka_rows(
         out.append(
             [
                 format_tr_date(h.tarih) if h.tarih else "",
-                hesap_ad,
-                tip_yon,
+                _safe_excel_text(hesap_ad),
+                _safe_excel_text(tip_yon),
                 _q2(h.tutar),
                 (h.para_birimi or "TRY").upper(),
-                h.aciklama or "",
+                _safe_excel_text(h.aciklama),
             ]
         )
     return out
@@ -502,6 +534,7 @@ def _fetch_satis_iadeleri_rows(
             )
             .where(*conds)
             .order_by(iade_tbl.c.iade_tarihi.asc(), iade_tbl.c.id.asc())
+            .limit(MAX_EXPORT_ROWS + 1)
         )
         .mappings()
         .all()
@@ -549,7 +582,7 @@ def _fetch_satis_iadeleri_rows(
                 _q2(r["miktar"]),
                 _q2(r["tutar"]),
                 (r["para_birimi"] or "TRY").upper(),
-                kdv_notu,
+                _safe_excel_text(kdv_notu),
             ]
         )
     return out

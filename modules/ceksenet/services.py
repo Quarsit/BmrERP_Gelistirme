@@ -1203,6 +1203,26 @@ def settle_cek_senet(
     return True, []
 
 
+def _require_cek_kur(cek: CekSenetler) -> tuple[Decimal | None, str | None]:
+    """TRY evrak için 1.0000 döndürür; yabancı para çek/senette geçerli kur yoksa hata döndürür."""
+    pb = (cek.para_birimi or "TRY").strip().upper()
+    if pb == "TRY":
+        return Decimal("1.0000"), None
+    raw_kur = cek.uygulanan_kur
+    if raw_kur is None:
+        return None, (
+            f"{pb} evrak için geçerli bir kur tanımlı değil. "
+            "İşlemden önce evrak kurunu giriniz veya TCMB kurunu güncelleyiniz."
+        )
+    kur_q = Decimal(raw_kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+    if kur_q <= Decimal("0.0000"):
+        return None, (
+            f"{pb} evrak için geçerli bir kur tanımlı değil (sıfır veya negatif). "
+            "İşlemden önce evrak kurunu giriniz veya TCMB kurunu güncelleyiniz."
+        )
+    return kur_q, None
+
+
 def endorse_cek_senet(
     session: Session,
     cek: CekSenetler,
@@ -1231,6 +1251,10 @@ def endorse_cek_senet(
         except ValueError:
             return False, ["Geçersiz ciro tarihi."]
 
+    kur_q, kur_err = _require_cek_kur(cek)
+    if kur_err or kur_q is None:
+        return False, [kur_err or "Evrak kuru geçersiz."]
+
     prev = cek.durum
     tur_lbl = "Çek" if cek.evrak_turu == "CEK" else "Senet"
     banka_ek = f" - {cek.banka_adi}" if cek.banka_adi else ""
@@ -1250,7 +1274,7 @@ def endorse_cek_senet(
             para_birimi=cek.para_birimi,
             borc=Decimal(cek.tutar).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
             alacak=Decimal("0.00"),
-            kur_degeri=Decimal(cek.uygulanan_kur or Decimal("1.0000")),
+            kur_degeri=kur_q,
             vade_tarihi=cek.vade_tarihi,
             kaynak_modul="ceksenet",
             kaynak_id=cek.id,
@@ -1331,7 +1355,9 @@ def mark_cek_senet_bounced(
     banka_part = cek.banka_adi or cek.portfoy_no
     musteri_desc = f"Karşılıksız {tur_lbl}: {cek.belge_no} - {banka_part} ({clean_reason})"[:300]
     tutar_q = Decimal(cek.tutar).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-    kur_q = Decimal(cek.uygulanan_kur or Decimal("1.0000")).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+    kur_q, kur_err = _require_cek_kur(cek)
+    if kur_err or kur_q is None:
+        return False, [kur_err or "Evrak kuru geçersiz."]
 
     ciro_cari_obj: Cariler | None = None
     if prev == "CIRO_EDILDI" and cek.ciro_cari_id:

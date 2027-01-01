@@ -290,6 +290,19 @@ def parse_mahsup_selections_from_form(form: Any) -> list[tuple[int, Decimal]]:
     return list(merged.items())
 
 
+def _get_reklamasyon_for_sync(session: Session, cn_id: int) -> Reklamasyonlar | None:
+    """Eşzamanlı çift mahsup kullanımını önlemek için PostgreSQL'de satır kilidi (`FOR UPDATE`) alır."""
+    stmt = (
+        select(Reklamasyonlar)
+        .where(Reklamasyonlar.id == int(cn_id))
+        .execution_options(populate_existing=True)
+    )
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    return session.execute(stmt).scalar_one_or_none()
+
+
 def sync_target_reklamasyon_mahsuplari(
     session: Session,
     *,
@@ -324,11 +337,12 @@ def sync_target_reklamasyon_mahsuplari(
     total_applied = Decimal("0.00")
     staged: list[tuple[Reklamasyonlar, Decimal]] = []
 
-    for cn_id, raw_amt in selections:
+    # Deadlock riskini azaltmak için reklamasyon kayıtlarını ID sırasına göre kilitle
+    for cn_id, raw_amt in sorted(selections, key=lambda item: int(item[0])):
         amt = _q2(raw_amt)
         if amt <= Decimal("0.00"):
             continue
-        cn = session.get(Reklamasyonlar, int(cn_id))
+        cn = _get_reklamasyon_for_sync(session, int(cn_id))
         if cn is None or cn.firma_id != firma_id:
             errors.append(f"Seçilen reklamasyon kaydı (ID: {cn_id}) bulunamadı.")
             continue
