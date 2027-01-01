@@ -614,8 +614,8 @@ def complete_cutting_order(
     effective_fason_cari_id = form_fason_cari if form_fason_cari is not None else emir.fason_cari_id
     if effective_fason_cari_id is not None:
         fc = session.get(Cariler, effective_fason_cari_id)
-        if fc is None:
-            errors.append("Seçilen fason carisi bulunamadı.")
+        if fc is None or (fc.firma_id is not None and fc.firma_id != emir.firma_id):
+            errors.append("Seçilen fason carisi bulunamadı veya aktif firmaya ait değil.")
 
     # Plaka başlangıç numarası (0 destekli) ve hariç tutulacak (kırık/fire) plaka numaraları
     default_start = emir.baslangic_plaka_no if emir.baslangic_plaka_no is not None else 1

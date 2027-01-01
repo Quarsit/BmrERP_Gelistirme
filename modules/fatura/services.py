@@ -1442,11 +1442,20 @@ def get_fatura_detail(session: Session, fatura_id: int) -> dict[str, Any] | None
         hedef_tip="FATURA",
         hedef_id=fatura.id,
     )
+    fatura_pb = (fatura.para_birimi or "TRY").strip().upper()
+    raw_fatura_kur = fatura.kur
+    fatura_kur_val = Decimal(raw_fatura_kur) if raw_fatura_kur is not None else Decimal("0.0000")
+    if fatura_pb != "TRY" and fatura_kur_val <= Decimal("0.0000"):
+        raise ValueError(
+            f"Fatura {fatura.fatura_no} ({fatura_pb}) için geçerli döviz kuru bulunamadı."
+        )
+    if fatura_pb == "TRY" and fatura_kur_val <= Decimal("0.0000"):
+        fatura_kur_val = Decimal("1.0000")
     gcb_kur_farki = (
         calculate_invoice_gcb_kur_farki_info(
             doviz_tutari=Decimal(fatura.ara_toplam or Decimal("0.00")),
             fatura_para_birimi=fatura.para_birimi,
-            fatura_kuru=Decimal(fatura.kur or Decimal("1.0000")),
+            fatura_kuru=fatura_kur_val,
             gcb_doviz=fatura.gcb.doviz,
             gcb_kapanis_kuru=fatura.gcb.kapanis_kuru,
         )

@@ -10,6 +10,7 @@ from flask import Blueprint, abort, jsonify, redirect, render_template, request,
 
 from core.accounting import list_active_bank_accounts
 from core.attachments import get_attachment, resolve_attachment_abs_path
+from core.audit import log_audit
 from core.auth import (
     get_active_firma_id,
     get_current_user,
@@ -22,8 +23,10 @@ from core.i18n_docs import get_active_countries, resolve_doc_lang
 from core.inventory import (
     build_sellable_stock_facets,
     get_lots_by_ids,
+    get_shipment_detail_for_invoice,
     list_reservable_lots_for_company,
 )
+from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
     MONEY_QUANT,
     PARA_BIRIMLERI,
@@ -748,6 +751,14 @@ def siparis_gider_ekle(siparis_id: int):
 
     raw_svk = (request.form.get("sevkiyat_id") or "").strip()
     sevkiyat_id = int(raw_svk) if raw_svk.isdigit() and int(raw_svk) > 0 else None
+    if raw_svk and sevkiyat_id is None:
+        flash_error("Geçersiz sevkiyat seçimi.")
+        return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
+    if sevkiyat_id is not None:
+        svk_snap = get_shipment_detail_for_invoice(db, sevkiyat_id)
+        if svk_snap is None or svk_snap.get("firma_id") != siparis.firma_id:
+            flash_error("Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil.")
+            return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
     belge_no = tr_upper_opt(request.form.get("belge_no"))
     aciklama = tr_upper_opt(request.form.get("aciklama")) or f"{siparis.siparis_no} {gider_turu} GİDERİ"
 
@@ -755,6 +766,7 @@ def siparis_gider_ekle(siparis_id: int):
         hesap = lock_for_update(db, KasaBanka, hesap.id)
         if hesap is None or not hesap.aktif:
             raise ValueError("Seçilen Kasa / Banka hesabı bulunamadı veya aktif değil.")
+        validate_gecmis_tarihli_cikis(db, hesap, tarih=islem_tarihi, tutar=tutar)
         hesap.apply_balance_change(-tutar)
     except ValueError as exc:
         db.rollback()
@@ -782,6 +794,25 @@ def siparis_gider_ekle(siparis_id: int):
         olusturan_id=user.id if user else None,
     )
     db.add(hareket)
+    db.flush()
+    log_audit(
+        db,
+        modul="SIPARIS",
+        islem_turu="GIDER",
+        belge_kodu=siparis.siparis_no,
+        gerekce=f"Satış dosyası gideri eklendi ({gider_turu} • {format_tr_number(tutar, 2)} {para_birimi})",
+        sonraki={
+            "hareket_id": hareket.id,
+            "kasa_banka_id": hesap.id,
+            "sevkiyat_id": sevkiyat_id,
+            "gider_turu": gider_turu,
+            "tarih": islem_tarihi.isoformat(),
+            "tutar": tutar,
+            "para_birimi": para_birimi,
+            "kur_degeri": kur_degeri,
+        },
+        firma_id=siparis.firma_id,
+    )
     ok, err = safe_commit(db)
     if not ok:
         flash_error(err or "Satış gideri kaydedilemedi.")

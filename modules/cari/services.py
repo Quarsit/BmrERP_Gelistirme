@@ -2718,9 +2718,15 @@ def calculate_kur_farki(
                 if not inv.get("kur_farkina_tabi", True):
                     continue
                 iid = int(inv["id"])
-                inv_rate = Decimal(inv["kur"] or Decimal("1.0000")).quantize(
-                    RATE_QUANT, rounding=ROUND_HALF_UP
-                )
+                raw_inv_kur = inv.get("kur")
+                inv_rate = Decimal(raw_inv_kur) if raw_inv_kur is not None else Decimal("0.0000")
+                if pb != "TRY" and inv_rate <= Decimal("0.0000"):
+                    raise ValueError(
+                        f"Fatura {inv.get('fatura_no')} ({pb}) için geçerli döviz kuru bulunamadı."
+                    )
+                if pb == "TRY" and inv_rate <= Decimal("0.0000"):
+                    inv_rate = Decimal("1.0000")
+                inv_rate = inv_rate.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
                 matched_amt = min(pay_amt, inv_remaining.get(iid, pay_amt))
                 if matched_amt <= Decimal("0.00"):
                     matched_amt = pay_amt
@@ -2760,9 +2766,15 @@ def calculate_kur_farki(
                         MONEY_QUANT, rounding=ROUND_HALF_UP
                     )
                     rem = (rem - matched_amt).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-                    inv_rate = Decimal(inv["kur"] or Decimal("1.0000")).quantize(
-                        RATE_QUANT, rounding=ROUND_HALF_UP
-                    )
+                    raw_inv_kur = inv.get("kur")
+                    inv_rate = Decimal(raw_inv_kur) if raw_inv_kur is not None else Decimal("0.0000")
+                    if pb != "TRY" and inv_rate <= Decimal("0.0000"):
+                        raise ValueError(
+                            f"Fatura {inv.get('fatura_no')} ({pb}) için geçerli döviz kuru bulunamadı."
+                        )
+                    if pb == "TRY" and inv_rate <= Decimal("0.0000"):
+                        inv_rate = Decimal("1.0000")
+                    inv_rate = inv_rate.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
                     fark_try = ((pay_rate - inv_rate) * matched_amt).quantize(
                         MONEY_QUANT, rounding=ROUND_HALF_UP
                     )
@@ -2910,9 +2922,15 @@ def calculate_kur_farki(
             kalan = max(Decimal("0.00"), (toplam - odenen).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP))
             if kalan <= Decimal("0.00"):
                 continue
-            inv_rate = Decimal(inv["kur"] or Decimal("1.0000")).quantize(
-                RATE_QUANT, rounding=ROUND_HALF_UP
-            )
+            raw_inv_kur = inv.get("kur")
+            inv_rate = Decimal(raw_inv_kur) if raw_inv_kur is not None else Decimal("0.0000")
+            if pb != "TRY" and inv_rate <= Decimal("0.0000"):
+                raise ValueError(
+                    f"Fatura {inv.get('fatura_no')} ({pb}) için geçerli döviz kuru bulunamadı."
+                )
+            if pb == "TRY" and inv_rate <= Decimal("0.0000"):
+                inv_rate = Decimal("1.0000")
+            inv_rate = inv_rate.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
             fark_try = ((eff_val_rate - inv_rate) * kalan).quantize(
                 MONEY_QUANT, rounding=ROUND_HALF_UP
             )

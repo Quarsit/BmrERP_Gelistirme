@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import and_, desc, func, select
 from sqlalchemy.orm import Session, joinedload
 
-from core.accounting import apply_cari_firma_bakiye_delta, reverse_cari_firma_bakiye_delta
+from core.accounting import apply_cari_firma_bakiye_delta, cancel_cari_hareket
 from core.audit import log_audit
 from core.database import Base, lock_for_update, safe_commit
 from core.inventory import get_lot_landed_cost_usd
@@ -141,9 +141,9 @@ def convert_with_stored_rate(
     dst = code_upper(target_doviz)
     if src == dst:
         return _q2(tutar)
+    if kur is None or kur <= Decimal("0"):
+        raise ValueError(f"{src}/{dst} döviz çevrimi için geçerli (sıfırdan büyük) kur zorunludur.")
     if src == "TRY" and dst in ("USD", "EUR"):
-        if kur <= Decimal("0"):
-            return Decimal("0.00")
         return _q2(tutar / kur)
     return _q2(tutar * kur)
 
@@ -183,7 +183,9 @@ def _convert_amount_best_effort(
             return _q2(tutar * (usd_a / eur_a))
     if fallback_rate is not None and fallback_rate > Decimal("0"):
         return convert_with_stored_rate(tutar, src, dst, fallback_rate)
-    return _q2(tutar)
+    raise ValueError(
+        f"{tx_date.strftime('%d.%m.%Y')} tarihi için {src}/{dst} geçerli döviz kuru bulunamadı."
+    )
 
 
 # ============================================================================
@@ -744,8 +746,9 @@ def save_ortaklik(
     ortak_cari_id: int | None = int(raw_cari_id) if raw_cari_id.isdigit() else None
     ortak_ad = (str(data.get("ortak_ad") or "")).strip() or None
     if ortak_cari_id is not None:
-        if session.get(Cariler, ortak_cari_id) is None:
-            errors.append("Seçilen ortak cari kartı bulunamadı.")
+        cari_obj = session.get(Cariler, ortak_cari_id)
+        if cari_obj is None or (cari_obj.firma_id is not None and cari_obj.firma_id != firma_id):
+            errors.append("Seçilen ortak cari kartı bulunamadı veya aktif firmaya ait değil.")
         ortak_ad = None
     elif not ortak_ad:
         errors.append("Ortak cari kartı seçiniz veya serbest ortak adı giriniz.")
@@ -1524,17 +1527,9 @@ def revert_dagitim_from_cari(
         return False, "Bu dağıtım cariye işlenmemiş.", 400
 
     hrk_id = dag.cari_hareket_id
-    cari_hrk = session.get(CariHareketleri, hrk_id)
+    cari_hrk = lock_for_update(session, CariHareketleri, hrk_id)
     if cari_hrk is not None:
-        reverse_cari_firma_bakiye_delta(
-            session,
-            firma_id=ortaklik.firma_id,
-            cari_id=cari_hrk.cari_id,
-            para_birimi=cari_hrk.para_birimi,
-            borc=_q2(Decimal(cari_hrk.borc or Decimal("0.00"))),
-            alacak=_q2(Decimal(cari_hrk.alacak or Decimal("0.00"))),
-        )
-        session.delete(cari_hrk)
+        cancel_cari_hareket(session, cari_hrk.id)
 
     dag.cari_hareket_id = None
     log_audit(
@@ -1542,14 +1537,14 @@ def revert_dagitim_from_cari(
         modul="ORTAKLIK",
         islem_turu="IPTAL",
         belge_kodu=f"ORT-{ortaklik.id}-D{dag.id}",
-        gerekce=f"Dağıtımın cari hareketi (#{hrk_id}) geri alındı ve silindi",
+        gerekce=f"Dağıtımın cari hareketi (#{hrk_id}) geri alındı ve iptal edildi",
         onceki={"dagitim_id": dag.id, "cari_hareket_id": hrk_id},
         firma_id=ortaklik.firma_id,
     )
     ok, err = safe_commit(session)
     if not ok:
         return False, err or "Cari kaydı geri alınamadı.", 400
-    return True, "Cari hareketi geri alındı ve silindi.", 200
+    return True, "Cari hareketi geri alındı ve iptal edildi.", 200
 
 
 def delete_dagitim(

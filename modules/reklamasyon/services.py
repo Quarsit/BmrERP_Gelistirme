@@ -892,6 +892,10 @@ def cancel_satis_iadesi(
     clean_reason = (gerekce or "").strip()
     if len(clean_reason) < 5:
         return False, ["İptal gerekçesi en az 5 karakter olmalıdır."]
+    locked_iade = lock_for_update(session, SatisIadeleri, iade.id)
+    if locked_iade is None:
+        return False, ["Satıştan iade kaydı bulunamadı."]
+    iade = locked_iade
     if iade.durum == "IPTAL":
         return False, ["Bu iade kaydı zaten İPTAL durumundadır."]
 
@@ -1135,6 +1139,10 @@ def settle_konsinye_sale(
     user_id: int | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """Konsinye Satış / Mutabakat Gir: satılan miktar & gerçekleşen fiyatla kesin alacağa dönüştürür."""
+    locked_kns = lock_for_update(session, KonsinyeKayitlari, kns.id)
+    if locked_kns is None:
+        return None, ["Konsinye kaydı bulunamadı."]
+    kns = locked_kns
     if kns.durum == "KAPALI" or _q3(kns.kalan_miktar) <= Decimal("0.000"):
         return None, ["Bu konsinye kaydı zaten tamamen kapatılmış."]
 
@@ -1356,7 +1364,11 @@ def delete_konsinye_satisi(
     gerekce: str = "",
 ) -> tuple[bool, list[str]]:
     """Parçalı konsinye satış kaydını güvenli şekilde siler ve üst konsinye kalan miktar/durumunu geri yükler."""
-    satis = session.get(KonsinyeSatislari, satis_id)
+    locked_kns = lock_for_update(session, KonsinyeKayitlari, kns.id)
+    if locked_kns is None:
+        return False, ["Konsinye kaydı bulunamadı."]
+    kns = locked_kns
+    satis = lock_for_update(session, KonsinyeSatislari, satis_id)
     if satis is None or satis.konsinye_id != kns.id:
         return False, ["Silinecek konsinye satış kaydı bulunamadı."]
 
