@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -348,7 +349,49 @@ class DesteklenmeyenParaBirimiError(KurBulunamadiError):
     """TCMB kur bülteninde bulunmayan / desteklenmeyen para birimi kodu."""
 
 
+_DIGER_KUR_ONBELLEK_MAX_SIZE = 512
+_DIGER_KUR_ONBELLEK_TTL_SECONDS = 6 * 3600.0
+_diger_kur_onbellek_lock = threading.Lock()
 _diger_kur_onbellek: dict[tuple[date, str], tuple[Decimal, Decimal]] = {}
+_diger_kur_onbellek_ts: dict[tuple[date, str], float] = {}
+
+
+def _get_cached_diger_kur(key: tuple[date, str]) -> tuple[Decimal, Decimal] | None:
+    now = time.monotonic()
+    with _diger_kur_onbellek_lock:
+        rates = _diger_kur_onbellek.get(key)
+        if rates is None:
+            _diger_kur_onbellek_ts.pop(key, None)
+            return None
+        ts = _diger_kur_onbellek_ts.get(key)
+        if ts is not None and (now - ts) > _DIGER_KUR_ONBELLEK_TTL_SECONDS:
+            _diger_kur_onbellek.pop(key, None)
+            _diger_kur_onbellek_ts.pop(key, None)
+            return None
+        return rates
+
+
+def _set_cached_diger_kur(key: tuple[date, str], rates: tuple[Decimal, Decimal]) -> None:
+    now = time.monotonic()
+    with _diger_kur_onbellek_lock:
+        if len(_diger_kur_onbellek) >= _DIGER_KUR_ONBELLEK_MAX_SIZE and key not in _diger_kur_onbellek:
+            expired = [
+                k
+                for k, ts in _diger_kur_onbellek_ts.items()
+                if (now - ts) > _DIGER_KUR_ONBELLEK_TTL_SECONDS
+            ]
+            for k in expired:
+                _diger_kur_onbellek.pop(k, None)
+                _diger_kur_onbellek_ts.pop(k, None)
+            if len(_diger_kur_onbellek) >= _DIGER_KUR_ONBELLEK_MAX_SIZE:
+                oldest_key = min(
+                    _diger_kur_onbellek.keys(),
+                    key=lambda k: _diger_kur_onbellek_ts.get(k, 0.0),
+                )
+                _diger_kur_onbellek.pop(oldest_key, None)
+                _diger_kur_onbellek_ts.pop(oldest_key, None)
+        _diger_kur_onbellek[key] = rates
+        _diger_kur_onbellek_ts[key] = now
 
 
 def normalize_kur_turu(kur_turu: str | None) -> str:
@@ -411,7 +454,7 @@ def _fetch_other_currency_rate(
     for offset in range(KUR_ARAMA_GUN_SINIRI + 1):
         day = target_date - timedelta(days=offset)
         if use_cache:
-            cached = _diger_kur_onbellek.get((day, code))
+            cached = _get_cached_diger_kur((day, code))
             if cached is not None:
                 return cached[0], cached[1], day
         if day.weekday() >= 5 or day < TCMB_START_DATE:
@@ -428,7 +471,7 @@ def _fetch_other_currency_rate(
             rates = None
         if rates is not None:
             if use_cache:
-                _diger_kur_onbellek[(day, code)] = rates
+                _set_cached_diger_kur((day, code), rates)
             return rates[0], rates[1], day
     raise KurBulunamadiError(f"{KUR_BULUNAMADI_MESAJI} ({code}, {target_date.strftime('%d.%m.%Y')})")
 

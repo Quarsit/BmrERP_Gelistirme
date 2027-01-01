@@ -384,7 +384,15 @@ def cancel_cari_payment(
         session.flush()
     except (ValueError, TypeError) as exc:
         session.rollback()
-        return False, [str(exc)]
+        err_msg = str(exc)
+        if hareket.islem_turu == "TAHSILAT" and any(
+            kw in err_msg.lower()
+            for kw in ("bakiye", "limit", "kmh", "eksi", "sıfırın altına", "yetersiz")
+        ):
+            return False, [
+                "İptal için hesapta yeterli bakiye yok; önce iade/giriş hareketi girin."
+            ]
+        return False, [err_msg]
 
     ok, err = safe_commit(session)
     if not ok:

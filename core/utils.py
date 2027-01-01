@@ -8,7 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from flask import Flask, flash, g, has_request_context, session
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 CURRENCY_SYMBOLS: dict[str, str] = {
@@ -219,13 +219,23 @@ def generate_next_code(
     col = getattr(model, column_name)
     pattern = re.compile(rf"^{re.escape(clean_prefix)}-(\d+)$", re.IGNORECASE)
 
-    stmt = select(col).where(col.ilike(f"{clean_prefix}-%"))
+    resolved_firma = firma_id
     if hasattr(model, "firma_id"):
-        resolved_firma = firma_id
         if resolved_firma is None and has_request_context():
             resolved_firma = getattr(g, "active_firma_id", None)
-        if resolved_firma is not None:
-            stmt = stmt.where(model.firma_id == resolved_firma)
+
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        # Aynı önek/firma için eşzamanlı kod üretimini transaction boyunca serileştir.
+        lock_key = f"seq:{model.__tablename__}:{column_name}:{resolved_firma or 0}:{clean_prefix}"
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": lock_key},
+        )
+
+    stmt = select(col).where(col.ilike(f"{clean_prefix}-%"))
+    if hasattr(model, "firma_id") and resolved_firma is not None:
+        stmt = stmt.where(model.firma_id == resolved_firma)
 
     existing_codes = session.scalars(stmt).all()
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -38,6 +39,7 @@ from modules.ceksenet.models import (
     CekSenetler,
 )
 
+logger = logging.getLogger(__name__)
 OPEN_CEK_DURUMLARI: tuple[str, ...] = ("PORTFOYDE", "TAHSILDE_BANKADA")
 
 
@@ -1039,13 +1041,39 @@ def settle_cek_senet(
     )
 
     try:
+        src_pb = (cek.para_birimi or "TRY").upper()
+        dst_pb = (kb.para_birimi or "TRY").upper()
+        raw_cek_kur = cek.uygulanan_kur
+        cek_kur_q = (
+            Decimal(raw_cek_kur).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+            if raw_cek_kur is not None
+            else Decimal("0.0000")
+        )
+        kur_kaynagi = "AYNI_DOVIZ" if src_pb == dst_pb else "CEK_KUR"
+        kur_uyarisi: str | None = None
+        if src_pb in ("USD", "EUR") and dst_pb == "TRY":
+            if raw_cek_kur is None or cek_kur_q <= Decimal("0.0000"):
+                kur_kaynagi = "TCMB_FALLBACK"
+                kur_uyarisi = (
+                    f"{src_pb} evrakta uygulanan_kur tanımlı olmadığı için {tarih.strftime('%d.%m.%Y')} "
+                    "tarihli TCMB kuru kullanıldı."
+                )
+                logger.warning("settle_cek_senet [%s]: %s", cek.portfoy_no, kur_uyarisi)
+            elif cek_kur_q == Decimal("1.0000"):
+                kur_kaynagi = "TCMB_FALLBACK_KUR_1"
+                kur_uyarisi = (
+                    f"{src_pb} evrakta uygulanan_kur=1,0000 kayıtlı (kur girilmemiş varsayıldı); "
+                    f"1,0000 yerine {tarih.strftime('%d.%m.%Y')} tarihli TCMB kuru kullanıldı."
+                )
+                logger.warning("settle_cek_senet [%s]: %s", cek.portfoy_no, kur_uyarisi)
+
         kb_tutar, used_rate = _convert_amount_between_currencies(
             session,
             tarih=tarih,
             amount=Decimal(cek.tutar),
-            src_pb=cek.para_birimi,
-            dst_pb=kb.para_birimi,
-            uygulanan_kur=Decimal(cek.uygulanan_kur or Decimal("1.0000")),
+            src_pb=src_pb,
+            dst_pb=dst_pb,
+            uygulanan_kur=cek_kur_q if cek_kur_q > Decimal("0.0000") else Decimal("1.0000"),
         )
         if is_alinan:
             kb.apply_balance_change(kb_tutar)
@@ -1104,6 +1132,9 @@ def settle_cek_senet(
                 "kasa_banka": kb.hesap_adi,
                 "kb_tutar": kb_tutar,
                 "kb_para_birimi": kb.para_birimi,
+                "used_rate": used_rate,
+                "kur_kaynagi": kur_kaynagi,
+                **({"kur_uyarisi": kur_uyarisi} if kur_uyarisi else {}),
             },
             firma_id=cek.firma_id,
         )

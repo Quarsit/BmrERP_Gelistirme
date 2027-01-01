@@ -7,7 +7,7 @@ from datetime import date
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from core.accounting import (
@@ -366,7 +366,13 @@ def list_lotlar(
 
 
 def _reserve_next_lot_number(session: Session) -> int:
-    """LOT-XXXX dizisi için mevcut en yüksek sıra numarasını döndürür."""
+    """LOT-XXXX dizisi için mevcut en yüksek sıra numarasını (PostgreSQL'de transaction kilidiyle) döndürür."""
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": "seq:stok_lotlari:lot_no:LOT"},
+        )
     pattern = re.compile(r"^LOT-(\d+)$", re.IGNORECASE)
     existing = session.scalars(select(StokLotlari.lot_no).where(StokLotlari.lot_no.ilike("LOT-%"))).all()
     max_num = 0

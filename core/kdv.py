@@ -543,6 +543,82 @@ def calculate_monthly_kdv_summary(
             if ftip == "SATIS_IHRACAT":
                 ihracat_matrah = _q2(ihracat_matrah + m_try)
 
+    satis_iade_sayisi = 0
+    satis_iade_matrah = Decimal("0.00")
+    satis_iade_kdv = Decimal("0.00")
+
+    iade_tbl = Base.metadata.tables.get("satis_iadeleri")
+    if iade_tbl is not None:
+        iade_conds = [
+            iade_tbl.c.durum != "IPTAL",
+            iade_tbl.c.iade_tarihi >= start_d,
+            iade_tbl.c.iade_tarihi <= end_d,
+        ]
+        if firma_id is not None:
+            iade_conds.append(iade_tbl.c.firma_id == firma_id)
+
+        iade_rows = (
+            session.execute(
+                select(
+                    iade_tbl.c.kaynak_fatura_id,
+                    iade_tbl.c.para_birimi,
+                    iade_tbl.c.kur,
+                    iade_tbl.c.tutar,
+                ).where(*iade_conds)
+            )
+            .mappings()
+            .all()
+        )
+        src_ftr_map: dict[int, Any] = {}
+        src_ftr_ids = {
+            int(ir["kaynak_fatura_id"])
+            for ir in iade_rows
+            if ir["kaynak_fatura_id"] is not None
+        }
+        if src_ftr_ids and ftr_tbl is not None:
+            src_cols = [
+                ftr_tbl.c.id,
+                ftr_tbl.c.fatura_tipi,
+                ftr_tbl.c.ara_toplam,
+                ftr_tbl.c.kdv_tutari,
+            ]
+            if "kdv_orani" in ftr_tbl.c:
+                src_cols.append(ftr_tbl.c.kdv_orani)
+            for fr in (
+                session.execute(select(*src_cols).where(ftr_tbl.c.id.in_(src_ftr_ids)))
+                .mappings()
+                .all()
+            ):
+                src_ftr_map[int(fr["id"])] = fr
+
+        for ir in iade_rows:
+            src_id = int(ir["kaynak_fatura_id"]) if ir["kaynak_fatura_id"] is not None else None
+            src_ftr = src_ftr_map.get(src_id) if src_id is not None else None
+            if src_ftr is None:
+                continue
+            src_tip = (src_ftr["fatura_tipi"] or "").upper()
+            if src_tip in ("SATIS_IHRACAT", "SATIS_IHRAC_KAYITLI"):
+                # İhracat (%0 KDV) ve ihraç kayıtlı (tecil-terkin) iadeler hesaplanan KDV'yi değiştirmez.
+                continue
+
+            f_ara = _q2(src_ftr["ara_toplam"])
+            f_kdv = _q2(src_ftr["kdv_tutari"])
+            f_oran = Decimal(str(src_ftr.get("kdv_orani") or 0))
+            if f_kdv <= Decimal("0.00") and f_oran <= Decimal("0"):
+                continue
+
+            iade_matrah_try = _to_try(ir["tutar"], ir["para_birimi"], ir["kur"])
+            if f_ara > Decimal("0.00") and f_kdv > Decimal("0.00"):
+                iade_kdv_try = _q2(iade_matrah_try * (f_kdv / f_ara))
+            else:
+                iade_kdv_try = _q2(iade_matrah_try * f_oran / Decimal("100"))
+
+            satis_iade_sayisi += 1
+            satis_iade_matrah = _q2(satis_iade_matrah + iade_matrah_try)
+            satis_iade_kdv = _q2(satis_iade_kdv + iade_kdv_try)
+            satis_matrah = _q2(satis_matrah - iade_matrah_try)
+            hesaplanan_kdv = _q2(hesaplanan_kdv - iade_kdv_try)
+
     indirilecek_kdv = Decimal("0.00")
     tevkifat_kdv = Decimal("0.00")
     alis_matrah = Decimal("0.00")
@@ -636,6 +712,9 @@ def calculate_monthly_kdv_summary(
         "odenecek_kdv": odenecek_kdv,
         "devreden_iade_kdv": devreden_iade_kdv,
         "satis_matrah": satis_matrah,
+        "satis_iade_sayisi": satis_iade_sayisi,
+        "satis_iade_matrah": satis_iade_matrah,
+        "satis_iade_kdv": satis_iade_kdv,
         "ihracat_matrah": ihracat_matrah,
         "alis_matrah": alis_matrah,
         "satis_fatura_sayisi": satis_fatura_sayisi,
