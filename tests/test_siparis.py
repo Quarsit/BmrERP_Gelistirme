@@ -79,6 +79,7 @@ def siparis_env(monkeypatch):
 
         # Müşteri ve yalnızca Tedarikçi cariler
         musteri = Cariler(
+            firma_id=f1.id,
             cari_kodu="CRI-MUS1",
             unvan="GLOBAL STONE IMPORTS LLC",
             cari_tipi="MÜŞTERİ",
@@ -88,6 +89,7 @@ def siparis_env(monkeypatch):
             aktif=True,
         )
         tedarikci = Cariler(
+            firma_id=f1.id,
             cari_kodu="CRI-TED1",
             unvan="TOROS OCAK MADENCİLİK A.Ş.",
             cari_tipi="TEDARİKÇİ",
@@ -132,6 +134,7 @@ def siparis_env(monkeypatch):
         assert tas is not None and yuzey is not None
 
         urun = Urunler(
+            firma_id=f1.id,
             urun_kodu="URN-TRV-01",
             urun_adi="TRAVERTEN PLAKA",
             kategori="PLAKA",

@@ -354,20 +354,20 @@ def test_sales_invoice_from_shipment_debits_customer_cari_and_cancel_reverses(fa
         )
         assert bakiye is not None and bakiye.borc_toplami == Decimal("300.00")
 
-    # Faturayı iptal et -> cari hareketi iptal ve bakiye 0,00 olmalı
+    # Sevkiyata bağlı fatura doğrudan iptal edilemez (Paket 1 / K2 koruması)
     resp_cancel = client.post(
         f"/fatura/{ftr_id}/iptal",
         data={"gerekce": "Müşteri fatura tutar revizyonu talebi"},
         follow_redirects=True,
     )
     assert resp_cancel.status_code == 200
-    assert "iptal edildi" in resp_cancel.get_data(as_text=True)
+    assert "sevkiyata bağlı olduğu için doğrudan iptal edilemez" in resp_cancel.get_data(as_text=True)
 
     with Session() as s:
         ftr = s.get(Faturalar, ftr_id)
-        assert ftr is not None and ftr.durum == "İPTAL"
+        assert ftr is not None and ftr.durum == "ONAYLANDI"
         ch = s.get(CariHareketleri, ftr.cari_hareket_id)
-        assert ch is not None and not ch.aktif and ch.durum == "İPTAL"
+        assert ch is not None and ch.aktif
         bakiye = s.scalar(
             select(CariFirmaBakiyeleri).where(
                 CariFirmaBakiyeleri.firma_id == faz4a_env["firma_id"],
@@ -375,7 +375,7 @@ def test_sales_invoice_from_shipment_debits_customer_cari_and_cancel_reverses(fa
                 CariFirmaBakiyeleri.para_birimi == "USD",
             )
         )
-        assert bakiye is not None and bakiye.borc_toplami == Decimal("0.00")
+        assert bakiye is not None and bakiye.borc_toplami == Decimal("300.00")
 
 
 def test_domestic_invoice_kdv_and_ui_routes_prints_exports(faz4a_env):

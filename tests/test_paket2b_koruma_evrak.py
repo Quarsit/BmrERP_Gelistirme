@@ -415,7 +415,14 @@ def test_commercial_invoice_baska_firma_erisemez(p2b_env) -> None:
 
 
 def _lot(s, ids):
-    urun = Urunler(urun_kodu="URN-P2B", urun_adi="Classic Traverten Plaka 2 cm", kategori="Plaka", birim="m2", aktif=True)
+    urun = Urunler(
+        firma_id=ids["firma_id"],
+        urun_kodu="URN-P2B",
+        urun_adi="Classic Traverten Plaka 2 cm",
+        kategori="Plaka",
+        birim="m2",
+        aktif=True,
+    )
     depo = Depolar(firma_id=ids["firma_id"], depo_kodu="DP-P2B", depo_adi="ANA DEPO", depo_tipi="Depo", aktif=True)
     s.add_all([urun, depo])
     s.flush()

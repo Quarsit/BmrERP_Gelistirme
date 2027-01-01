@@ -123,20 +123,26 @@ def p0_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         s.add(f2)
         s.flush()
 
+        today = date.today()
+        open_d10 = today.replace(day=10)
+        open_d20 = today.replace(day=20)
         for dt_val, usd_a, usd_s in (
             (date(2026, 11, 10), Decimal("38.0000"), Decimal("38.2000")),
             (date(2026, 11, 20), Decimal("39.0000"), Decimal("39.2500")),
             (date(2026, 12, 15), Decimal("39.4000"), Decimal("39.5000")),
+            (open_d10, Decimal("38.0000"), Decimal("38.2000")),
+            (open_d20, Decimal("39.0000"), Decimal("39.2500")),
         ):
-            s.add(
-                DovizKurlari(
-                    tarih=dt_val,
-                    usd_alis=usd_a,
-                    usd_satis=usd_s,
-                    eur_alis=Decimal("41.0000"),
-                    eur_satis=Decimal("41.2000"),
+            if s.scalar(select(DovizKurlari).where(DovizKurlari.tarih == dt_val)) is None:
+                s.add(
+                    DovizKurlari(
+                        tarih=dt_val,
+                        usd_alis=usd_a,
+                        usd_satis=usd_s,
+                        eur_alis=Decimal("41.0000"),
+                        eur_satis=Decimal("41.2000"),
+                    )
                 )
-            )
 
         cari_a = Cariler(
             firma_id=f1.id,
@@ -639,10 +645,9 @@ def test_p0_2_composite_unique_constraints_and_strict_company_isolation(p0_env) 
     assert client_b.get(f"/cari/{ids['cari_a_id']}/ekstre").status_code == 404
     assert client_b.get(f"/cari/api/cari-belgeler/{ids['cari_a_id']}").status_code == 404
 
-    # Sistem yöneticisi olmayan Firma B yöneticisi firma_id=NULL global sistem denetim logunu görmemeli
+    # Sistem yöneticisi olmayan Firma B yöneticisi denetim kayıtlarına erişememeli (403)
     r_audit_b = client_b.get("/sistem/denetim-kayitlari")
-    assert r_audit_b.status_code == 200
-    assert "GLOBAL-SISTEM-YEDEGI.SQL" not in r_audit_b.text
+    assert r_audit_b.status_code == 403
 
 
 # ============================================================================
@@ -658,14 +663,30 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
     cid = ids["cari_a_id"]
     did = ids["depo_a_id"]
 
+    today = date.today()
+    open_year, open_month = today.year, today.month
+    open_donem = f"{open_year:04d}-{open_month:02d}"
+    d10 = date(open_year, open_month, 10)
+    d12 = date(open_year, open_month, 12)
+    d14 = date(open_year, open_month, 14)
+    d15 = date(open_year, open_month, 15)
+    d16 = date(open_year, open_month, 16)
+    d17 = date(open_year, open_month, 17)
+    d18 = date(open_year, open_month, 18)
+    d20 = date(open_year, open_month, 20)
+    d22 = date(open_year, open_month, 22)
+    d23 = date(open_year, open_month, 23)
+    d24 = date(open_year, open_month, 24)
+    d25 = date(open_year, open_month, 25)
+
     with TestSession() as s:
-        # Kasım 2026 açıkken kur farkı doğuracak USD satış faturası + tahsilat ve bir iade/reklamasyon/yüklenilen KDV hazırla
+        # Açık dönem (date.today() ayı) içindeyken kur farkı doğuracak USD satış faturası + tahsilat ve bir iade/reklamasyon/yüklenilen KDV hazırla
         ftr_nov, ftr_errs = create_sales_invoice(
             s,
             {
                 "fatura_tipi": "SATIS_YURTICI",
                 "cari_id": str(cid),
-                "fatura_tarihi": "2026-11-10",
+                "fatura_tarihi": d10.isoformat(),
                 "para_birimi": "USD",
                 "kur": "38,2000",
                 "kdv_orani": "20",
@@ -685,12 +706,12 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
         ok_app, _ = approve_sales_invoice(s, ftr_nov, user_id=ids["admin_id"])
         assert ok_app
 
-        # 20.11.2026 tarihinde daha yüksek kurla tahsilat -> pozitif kur farkı doğurur
+        # 20. günde daha yüksek kurla tahsilat -> pozitif kur farkı doğurur
         create_cari_hareket(
             s,
             firma_id=fid,
             cari_id=cid,
-            tarih=date(2026, 11, 20),
+            tarih=d20,
             hareket_tipi="TAHSILAT",
             islem_alt_tipi="TAHSILAT",
             yon="ALACAK",
@@ -703,13 +724,13 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             bagli_fatura_id=ftr_nov.id,
         )
 
-        # Kasım 2026 içinde açık iade, bekleyen reklamasyon, onaylı reklamasyon, konsinye satış ve yüklenilen KDV oluştur
+        # Açık dönem içinde iade, bekleyen reklamasyon, onaylı reklamasyon, konsinye satış ve yüklenilen KDV oluştur
         iade_nov, iade_errs = create_satis_iadesi(
             s,
             {
                 "cari_id": str(cid),
                 "depo_id": str(did),
-                "iade_tarihi": "2026-11-15",
+                "iade_tarihi": d15.isoformat(),
                 "para_birimi": "USD",
                 "miktar": "5,000",
                 "birim": "M2",
@@ -725,7 +746,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             s,
             {
                 "cari_id": str(cid),
-                "tarih": "2026-11-16",
+                "tarih": d16.isoformat(),
                 "para_birimi": "USD",
                 "tutar": "80,00",
                 "gerekce": "CATLAK",
@@ -739,7 +760,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             s,
             {
                 "cari_id": str(cid),
-                "tarih": "2026-11-17",
+                "tarih": d17.isoformat(),
                 "para_birimi": "USD",
                 "tutar": "90,00",
                 "gerekce": "TON_FARKI",
@@ -755,7 +776,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             s,
             {
                 "cari_id": str(cid),
-                "tarih": "2026-11-12",
+                "tarih": d12.isoformat(),
                 "para_birimi": "USD",
                 "miktar": "20,000",
                 "birim_fiyat": "50,00",
@@ -768,7 +789,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             s,
             kns_nov,
             {
-                "tarih": "2026-11-18",
+                "tarih": d18.isoformat(),
                 "satilan_miktar": "5,000",
                 "gerceklesen_birim_fiyat": "45,00",
                 "fark_reklamasyon_olustur": "1",
@@ -782,7 +803,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             {
                 "cari_id": str(cid),
                 "fatura_no": "GF-NOV-2026-01",
-                "fatura_tarihi": "2026-11-14",
+                "fatura_tarihi": d14.isoformat(),
                 "gider_tipi": "NAKLIYE",
                 "para_birimi": "TRY",
                 "matrah": "10000,00",
@@ -798,7 +819,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
         ykdv_nov, ykdv_errs = create_yuklenilen_kdv_kalemi(
             s,
             {
-                "donem": "2026-11",
+                "donem": open_donem,
                 "gelen_fatura_id": str(gf_nov.id),
                 "yuklenilen_kdv_tutari": "500,00",
             },
@@ -807,15 +828,15 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
         )
         assert not ykdv_errs and ykdv_nov is not None
 
-        # ŞİMDİ KASIM 2026 KDV DÖNEMİNİ KİLİTLE!
+        # ŞİMDİ AÇIK DÖNEMİ KİLİTLE!
         lock_rec, lock_errs = set_kdv_donem_kilidi(
             s,
             firma_id=fid,
-            yil=2026,
-            ay=11,
+            yil=open_year,
+            ay=open_month,
             kilitli=True,
             kullanici_id=ids["admin_id"],
-            aciklama="Kasım 2026 KDV Beyannamesi verildi",
+            aciklama=f"{open_donem} KDV Beyannamesi verildi",
         )
         assert not lock_errs and lock_rec is not None and lock_rec.kilitli is True
 
@@ -825,7 +846,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
                 s,
                 firma_id=fid,
                 cari_id=cid,
-                fatura_tarihi=date(2026, 11, 25),
+                fatura_tarihi=d25,
                 ara_toplam_try=Decimal("1000.00"),
                 kdv_orani=Decimal("20.00"),
                 kdv_tutari_try=Decimal("200.00"),
@@ -842,7 +863,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             cari=s.get(Cariler, cid),
             para_birimi="USD",
             yontem="KAPANAN",
-            degerleme_tarihi=date(2026, 11, 25),
+            degerleme_tarihi=d25,
         )
         row_keys = [r["row_key"] for r in calc["rows"]]
         assert len(row_keys) >= 1
@@ -853,8 +874,8 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             para_birimi="USD",
             yontem="KAPANAN",
             selected_row_keys=row_keys,
-            degerleme_tarihi=date(2026, 11, 25),
-            fatura_tarihi=date(2026, 11, 25),
+            degerleme_tarihi=d25,
+            fatura_tarihi=d25,
         )
         assert krf_res is None and any("Kilitli döneme" in e for e in krf_errs)
 
@@ -864,7 +885,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             {
                 "cari_id": str(cid),
                 "depo_id": str(did),
-                "iade_tarihi": "2026-11-22",
+                "iade_tarihi": d22.isoformat(),
                 "para_birimi": "USD",
                 "miktar": "2,000",
                 "birim": "M2",
@@ -884,7 +905,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             s,
             {
                 "cari_id": str(cid),
-                "tarih": "2026-11-23",
+                "tarih": d23.isoformat(),
                 "para_birimi": "USD",
                 "tutar": "60,00",
                 "gerekce": "KIRIK",
@@ -906,7 +927,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
             s,
             kns_nov,
             {
-                "tarih": "2026-11-24",
+                "tarih": d24.isoformat(),
                 "satilan_miktar": "2,000",
                 "gerceklesen_birim_fiyat": "45,00",
             },
@@ -922,7 +943,7 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
         ykdv_locked, ykdv_locked_errs = create_yuklenilen_kdv_kalemi(
             s,
             {
-                "donem": "2026-11",
+                "donem": open_donem,
                 "gelen_fatura_id": str(gf_nov.id),
                 "yuklenilen_kdv_tutari": "250,00",
             },
@@ -937,8 +958,8 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
         short_unlock, short_errs = set_kdv_donem_kilidi(
             s,
             firma_id=fid,
-            yil=2026,
-            ay=11,
+            yil=open_year,
+            ay=open_month,
             kilitli=False,
             aciklama="kısa",
         )
@@ -947,8 +968,8 @@ def test_p0_3_vat_period_lock_blocks_fx_returns_claims_consignment_and_allocated
         unlocked, un_errs = set_kdv_donem_kilidi(
             s,
             firma_id=fid,
-            yil=2026,
-            ay=11,
+            yil=open_year,
+            ay=open_month,
             kilitli=False,
             kullanici_id=ids["admin_id"],
             aciklama="Düzeltme beyannamesi için muhasebe müdürü onayıyla açıldı",

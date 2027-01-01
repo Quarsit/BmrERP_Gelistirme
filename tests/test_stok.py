@@ -9,7 +9,7 @@ from sqlalchemy import Numeric, create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.database import Base
-from core.models import Cariler, Urunler
+from core.models import Cariler, Firmalar, Urunler
 from modules.stok.models import StokHareketleri, StokLotlari
 from modules.stok.services import (
     create_stok_hareketi,
@@ -36,7 +36,17 @@ def stok_db() -> Session:
 @pytest.fixture()
 def seed_data(stok_db: Session) -> dict:
     """Temel cari, ürün (Blok, Plaka, Ebatlı) ve depo (Merkez, Fason) verilerini oluşturur."""
+    firma = Firmalar(
+        kod="FRM-001",
+        unvan="TEST MERMER A.Ş.",
+        varsayilan_para_birimi="TRY",
+        aktif=True,
+    )
+    stok_db.add(firma)
+    stok_db.flush()
+
     fason_cari = Cariler(
+        firma_id=firma.id,
         cari_kodu="CRI-0001",
         unvan="Denizli Katrak Fason A.Ş.",
         cari_tipi="Fason Atölye",
@@ -45,6 +55,7 @@ def seed_data(stok_db: Session) -> dict:
         aktif=True,
     )
     urun_blok = Urunler(
+        firma_id=firma.id,
         urun_kodu="URN-0001",
         urun_adi="Denizli Traverten Blok",
         kategori="Blok",
@@ -53,6 +64,7 @@ def seed_data(stok_db: Session) -> dict:
         aktif=True,
     )
     urun_plaka = Urunler(
+        firma_id=firma.id,
         urun_kodu="URN-0002",
         urun_adi="Classic Traverten Plaka 2 cm",
         kategori="Plaka",
@@ -62,6 +74,7 @@ def seed_data(stok_db: Session) -> dict:
         aktif=True,
     )
     urun_ebatli = Urunler(
+        firma_id=firma.id,
         urun_kodu="URN-0003",
         urun_adi="Silver Traverten 30x60x2",
         kategori="Ebatlı",

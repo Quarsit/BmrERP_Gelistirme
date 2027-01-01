@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.database import Base, seed_default_definitions
-from core.models import DovizBosGunler, DovizKurlari, KasaBanka, TasCinsleri, YuzeyIslemleri
+from core.models import DovizBosGunler, DovizKurlari, Firmalar, KasaBanka, TasCinsleri, YuzeyIslemleri
 from core.registry import module_registry
 from core.tcmb import TcmbFetchError, TcmbNotFoundError, parse_tcmb_xml, sync_tcmb_rates
 from core.utils import normalize_form_uppercase, tr_upper
@@ -62,6 +62,14 @@ def db() -> Session:
     SessionTesting = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     session = SessionTesting()
     seed_default_definitions(session)
+    session.add(
+        Firmalar(
+            kod="FRM-001",
+            unvan="TEST MERMER A.Ş.",
+            varsayilan_para_birimi="TRY",
+            aktif=True,
+        )
+    )
     session.add(
         DovizKurlari(
             tarih=date.today(),
