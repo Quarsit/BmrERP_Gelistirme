@@ -16,7 +16,7 @@ from core.attachments import (
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import lock_for_update, safe_commit
 from core.inventory import get_order_snapshot, get_shipment_detail_for_invoice
 from core.kdv import (
     KdvDonemKilitliError,
@@ -819,6 +819,11 @@ def mark_gelen_fatura_paid(
     ``odenen_tutar`` verilmezse kalan bakiyenin tamamı ödenir ve durum ``ODENDI`` olur.
     Kısmi ödeme yapıldığında durum ``KISMI_ODENDI`` olarak güncellenir.
     """
+    locked_fatura = lock_for_update(session, GelenFaturalar, fatura.id)
+    if locked_fatura is None:
+        return False, ["Gelen fatura kaydı bulunamadı."]
+    fatura = locked_fatura
+
     if fatura.durum not in ("ONAYLANDI", "KISMI_ODENDI"):
         return False, [
             f"Yalnızca 'ONAYLANDI' veya 'KISMI_ODENDI' durumundaki faturalar ödenebilir (Mevcut: {fatura.durum_etiketi})."
@@ -859,7 +864,7 @@ def mark_gelen_fatura_paid(
     if kasa_banka_id is None:
         return False, ["Ödeme için geçerli bir kasa/banka hesabı seçilmelidir."]
 
-    hesap = session.get(KasaBanka, kasa_banka_id)
+    hesap = lock_for_update(session, KasaBanka, kasa_banka_id)
     if hesap is None or not hesap.aktif:
         return False, ["Seçilen kasa/banka hesabı bulunamadı veya pasif durumda."]
     if hesap.firma_id is not None and fatura.firma_id is not None and hesap.firma_id != fatura.firma_id:

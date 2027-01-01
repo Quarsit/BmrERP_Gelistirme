@@ -17,7 +17,7 @@ from core.accounting import (
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import Base, apply_for_update, lock_for_update, safe_commit
 from core.inventory import (
     get_order_snapshot,
     get_sales_invoice_snapshot,
@@ -139,7 +139,7 @@ def record_cari_payment(
         errors.append("Geçerli bir cari hesap seçiniz.")
 
     raw_kb = str(form.get("kasa_banka_id") or "").strip()
-    hesap = session.get(KasaBanka, int(raw_kb)) if raw_kb.isdigit() else None
+    hesap = lock_for_update(session, KasaBanka, int(raw_kb)) if raw_kb.isdigit() else None
     if hesap is None or not hesap.aktif:
         errors.append("Geçerli ve aktif bir Kasa veya Banka hesabı seçiniz.")
     elif hesap.firma_id is not None and hesap.firma_id != resolved_firma:
@@ -165,6 +165,14 @@ def record_cari_payment(
     fatura_snap: dict[str, Any] | None = None
     raw_fatura = str(form.get("fatura_id") or "").strip()
     if raw_fatura.isdigit():
+        ftr_tbl = Base.metadata.tables.get("faturalar")
+        if ftr_tbl is not None:
+            session.execute(
+                apply_for_update(
+                    session,
+                    select(ftr_tbl.c.id).where(ftr_tbl.c.id == int(raw_fatura)),
+                )
+            ).scalar_one_or_none()
         fatura_snap = get_sales_invoice_snapshot(session, int(raw_fatura))
         if fatura_snap is None or fatura_snap.get("firma_id") != resolved_firma:
             errors.append("İlişkilendirilen satış faturası bulunamadı veya aktif firmaya ait değil.")
@@ -989,7 +997,7 @@ def gerceklestir_nakit_plan_kalemi(
         ]
 
     raw_kb = str(form.get("kasa_banka_id") or "").strip()
-    hesap = session.get(KasaBanka, int(raw_kb)) if raw_kb.isdigit() else None
+    hesap = lock_for_update(session, KasaBanka, int(raw_kb)) if raw_kb.isdigit() else None
     if hesap is None:
         return False, ["Gerçekleştirmek için bir Kasa/Banka hesabı seçiniz."]
     if (

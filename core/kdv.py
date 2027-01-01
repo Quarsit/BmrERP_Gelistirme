@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from core.audit import log_audit
 from core.config import Config
-from core.database import Base, get_db, safe_commit
+from core.database import Base, apply_for_update, get_db, safe_commit
 from core.gcb import (
     calculate_invoice_gcb_kur_farki_info,
     compute_ihrac_kayitli_sure_bilgisi,
@@ -1022,11 +1022,23 @@ def _fetch_company_gelen_fatura_row(
     session: Session,
     gelen_fatura_id: int,
     firma_id: int,
+    *,
+    for_update: bool = False,
 ) -> dict[str, Any] | None:
     gf_tbl = Base.metadata.tables.get("gelen_faturalar")
     cari_tbl = Base.metadata.tables.get("cariler")
     if gf_tbl is None:
         return None
+    if for_update:
+        lock_stmt = apply_for_update(
+            session,
+            select(gf_tbl.c.id).where(
+                gf_tbl.c.id == int(gelen_fatura_id),
+                gf_tbl.c.firma_id == int(firma_id),
+            ),
+        )
+        if session.execute(lock_stmt).scalar_one_or_none() is None:
+            return None
     cols = [
         gf_tbl.c.id,
         gf_tbl.c.firma_id,
@@ -1342,7 +1354,12 @@ def create_yuklenilen_kdv_kalemi(
     if not raw_gf_id or not raw_gf_id.isdigit():
         errors.append("Geçerli bir gelen (alış/hizmet) faturası seçiniz.")
     else:
-        gf_row = _fetch_company_gelen_fatura_row(session, int(raw_gf_id), resolved_firma)
+        gf_row = _fetch_company_gelen_fatura_row(
+            session,
+            int(raw_gf_id),
+            resolved_firma,
+            for_update=True,
+        )
         if gf_row is None:
             errors.append("Seçilen gelen fatura bulunamadı veya aktif firmaya ait değil.")
         elif str(gf_row.get("durum") or "").upper() == "IPTAL":

@@ -43,6 +43,8 @@ def _ensure_postgres_client_runtime() -> None:
 
 _ensure_postgres_client_runtime()
 
+from typing import Any
+
 from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -146,6 +148,23 @@ def get_db() -> Session:
     if "db" not in g:
         g.db = SessionLocal()
     return g.db
+
+
+def apply_for_update(session: Session, stmt: Any) -> Any:
+    """PostgreSQL'de sorguya `FOR UPDATE` satır kilidi ekler; SQLite'ta güvenli no-op."""
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        return stmt.with_for_update()
+    return stmt
+
+
+def lock_for_update(session: Session, model: type[Any], obj_id: int) -> Any:
+    """PostgreSQL'de `SELECT ... FOR UPDATE` satır kilidi alır (`populate_existing=True`).
+
+    SQLite gibi satır kilidini desteklemeyen veritabanlarında güvenli no-op olarak çalışır.
+    """
+    stmt = apply_for_update(session, select(model).where(model.id == int(obj_id)))
+    return session.execute(stmt.execution_options(populate_existing=True)).scalar_one_or_none()
 
 
 def close_db(exc: BaseException | None = None) -> None:

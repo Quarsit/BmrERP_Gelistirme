@@ -412,6 +412,60 @@ def _collect_open_cek_senetler(
     return items
 
 
+def _resolve_try_rate(
+    session: Session,
+    *,
+    para_birimi: str,
+    ref_date: date,
+    explicit_kur: Any = None,
+) -> Decimal | None:
+    """Para biriminin TRY karşılığı kurunu döndürür; kur bulunamazsa sessiz fallback yerine None döner."""
+    pb = (para_birimi or "TRY").strip().upper()
+    if pb == "TRY":
+        return Decimal("1.0000")
+    if explicit_kur is not None and str(explicit_kur).strip() != "":
+        try:
+            k_dec = Decimal(str(explicit_kur)).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+            if k_dec > Decimal("0.0000"):
+                return k_dec
+        except Exception:
+            pass
+    try:
+        rate, _ = get_tcmb_rate_for_date(session, ref_date, pb, "satis")
+        if rate is not None and rate > Decimal("0.0000"):
+            return rate.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+    except KurBulunamadiError:
+        return None
+    return None
+
+
+def _convert_amount_to_currency(
+    session: Session,
+    *,
+    amount: Decimal,
+    source_pb: str,
+    target_pb: str,
+    ref_date: date,
+    source_kur: Any = None,
+    target_kur: Any = None,
+) -> Decimal | None:
+    """Tutarı mevcut kur dönüşüm mantığıyla hedef para birimine çevirir; kur eksikse None döndürür."""
+    amt = _q2(amount)
+    if amt == Decimal("0.00"):
+        return Decimal("0.00")
+    src = (source_pb or "TRY").strip().upper()
+    dst = (target_pb or "TRY").strip().upper()
+    if src == dst:
+        return amt
+
+    src_try = _resolve_try_rate(session, para_birimi=src, ref_date=ref_date, explicit_kur=source_kur)
+    dst_try = _resolve_try_rate(session, para_birimi=dst, ref_date=ref_date, explicit_kur=target_kur)
+    if src_try is None or dst_try is None or dst_try <= Decimal("0.0000"):
+        return None
+    try_amt = amt * src_try
+    return (try_amt / dst_try).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+
 def _collect_confirmed_orders(
     session: Session,
     *,
@@ -420,7 +474,8 @@ def _collect_confirmed_orders(
     """Kesinleşmiş açık sipariş/proforma beklenen kalan bakiyelerini (opsiyonel giriş) toplar.
 
     Çifte sayımı önlemek için siparişe bağlı onaylı satış faturaları ve bağlı cari avans
-    tahsilatları sipariş toplamından düşülür.
+    tahsilatları siparişin `para_birimi` cinsine çevrilerek sipariş toplamından düşülür.
+    Kur eksikse sessizce `0` veya `1.0000` kullanılmaz; uyarı notu eklenir.
     """
     sip_tbl = Base.metadata.tables.get("siparisler")
     cari_tbl = Base.metadata.tables.get("cariler")
@@ -445,6 +500,8 @@ def _collect_confirmed_orders(
         sip_tbl.c.genel_toplam,
         sip_tbl.c.cari_borc_tutari,
     ]
+    if "kur" in sip_tbl.c:
+        cols.append(sip_tbl.c.kur)
     j = sip_tbl
     if cari_tbl is not None:
         j = j.outerjoin(cari_tbl, sip_tbl.c.cari_id == cari_tbl.c.id)
@@ -455,43 +512,110 @@ def _collect_confirmed_orders(
         return []
 
     sip_ids = [int(r["id"]) for r in rows]
+    sip_meta: dict[int, dict[str, Any]] = {
+        int(r["id"]): {
+            "pb": (r["para_birimi"] or "USD").upper(),
+            "kur": r.get("kur"),
+            "tarih": r["siparis_tarihi"] or r["tahmini_sevk_tarihi"] or date.today(),
+        }
+        for r in rows
+    }
 
-    # Bağlı onaylı fatura toplamları (çifte sayımı önle)
+    # Bağlı onaylı fatura toplamları (çifte sayımı önle, sipariş dövizine çevir)
     invoiced_map: dict[int, Decimal] = {}
+    kur_uyarilari: dict[int, list[str]] = defaultdict(list)
     if ftr_tbl is not None:
-        inv_rows = session.execute(
-            select(
-                ftr_tbl.c.siparis_id,
-                func.coalesce(func.sum(ftr_tbl.c.genel_toplam), Decimal("0.00")),
+        inv_cols = [
+            ftr_tbl.c.siparis_id,
+            ftr_tbl.c.genel_toplam,
+            ftr_tbl.c.para_birimi,
+            ftr_tbl.c.fatura_tarihi,
+        ]
+        if "kur" in ftr_tbl.c:
+            inv_cols.append(ftr_tbl.c.kur)
+        inv_rows = (
+            session.execute(
+                select(*inv_cols).where(
+                    ftr_tbl.c.siparis_id.in_(sip_ids),
+                    ftr_tbl.c.durum == "ONAYLANDI",
+                )
             )
-            .where(
-                ftr_tbl.c.siparis_id.in_(sip_ids),
-                ftr_tbl.c.durum == "ONAYLANDI",
+            .mappings()
+            .all()
+        )
+        for ir in inv_rows:
+            sid_raw = ir["siparis_id"]
+            if sid_raw is None:
+                continue
+            sid = int(sid_raw)
+            meta = sip_meta.get(sid)
+            if meta is None:
+                continue
+            f_amt = _q2(ir["genel_toplam"])
+            f_pb = (ir["para_birimi"] or meta["pb"]).upper()
+            f_date = ir["fatura_tarihi"] or meta["tarih"]
+            converted = _convert_amount_to_currency(
+                session,
+                amount=f_amt,
+                source_pb=f_pb,
+                target_pb=meta["pb"],
+                ref_date=f_date,
+                source_kur=ir.get("kur"),
+                target_kur=meta["kur"],
             )
-            .group_by(ftr_tbl.c.siparis_id)
-        ).all()
-        for sid, total in inv_rows:
-            if sid is not None:
-                invoiced_map[int(sid)] = _q2(total)
+            if converted is None:
+                kur_uyarilari[sid].append(
+                    f"Eksik kur: {f_amt} {f_pb} fatura {meta['pb']} cinsine çevrilemedi"
+                )
+                continue
+            invoiced_map[sid] = _q2(invoiced_map.get(sid, Decimal("0.00")) + converted)
 
-    # Siparişe bağlı avans / ön tahsilat toplamları (faturaya bağlı olmayanlar)
+    # Siparişe bağlı avans / ön tahsilat toplamları (faturaya bağlı olmayanlar, sipariş dövizine çevir)
     advance_map: dict[int, Decimal] = {}
     adv_rows = session.execute(
         select(
             CariHareketleri.bagli_siparis_id,
-            func.coalesce(func.sum(CariHareketleri.alacak), Decimal("0.00")),
-        )
-        .where(
+            CariHareketleri.alacak,
+            CariHareketleri.para_birimi,
+            CariHareketleri.uygulanan_kur,
+            CariHareketleri.kur_degeri,
+            CariHareketleri.tarih,
+        ).where(
             CariHareketleri.bagli_siparis_id.in_(sip_ids),
             CariHareketleri.bagli_fatura_id.is_(None),
             CariHareketleri.aktif.is_(True),
             CariHareketleri.alacak > Decimal("0.00"),
         )
-        .group_by(CariHareketleri.bagli_siparis_id)
     ).all()
-    for sid, total in adv_rows:
-        if sid is not None:
-            advance_map[int(sid)] = _q2(total)
+    for sid_raw, alacak_val, ch_pb_val, uyg_kur, kur_deg, ch_tarih in adv_rows:
+        if sid_raw is None:
+            continue
+        sid = int(sid_raw)
+        meta = sip_meta.get(sid)
+        if meta is None:
+            continue
+        a_amt = _q2(alacak_val)
+        a_pb = (ch_pb_val or meta["pb"]).upper()
+        a_date = ch_tarih or meta["tarih"]
+        src_kur = uyg_kur if uyg_kur is not None and Decimal(uyg_kur) > Decimal("0.0000") else None
+        if src_kur is None and kur_deg is not None and Decimal(kur_deg) > Decimal("0.0000"):
+            if a_pb != "TRY" and a_pb != meta["pb"]:
+                src_kur = kur_deg
+        converted = _convert_amount_to_currency(
+            session,
+            amount=a_amt,
+            source_pb=a_pb,
+            target_pb=meta["pb"],
+            ref_date=a_date,
+            source_kur=src_kur,
+            target_kur=meta["kur"],
+        )
+        if converted is None:
+            kur_uyarilari[sid].append(
+                f"Eksik kur: {a_amt} {a_pb} avans {meta['pb']} cinsine çevrilemedi"
+            )
+            continue
+        advance_map[sid] = _q2(advance_map.get(sid, Decimal("0.00")) + converted)
 
     items: list[CashflowItem] = []
     for r in rows:
@@ -508,6 +632,9 @@ def _collect_confirmed_orders(
             continue
         pb = (r["para_birimi"] or "USD").upper()
         belge_tipi = str(r.get("belge_tipi") or "SİPARİŞ")
+        aciklama = f"{belge_tipi} • Kalan beklenen bakiye"
+        if kur_uyarilari.get(sid):
+            aciklama += " • UYARI: " + "; ".join(kur_uyarilari[sid])
         items.append(
             CashflowItem(
                 vade_tarihi=vade,
@@ -522,7 +649,7 @@ def _collect_confirmed_orders(
                 tutar=kalan,
                 detay_url=f"/siparis/{sid}",
                 durum=str(r.get("durum") or "ONAYLANDI"),
-                aciklama=f"{belge_tipi} • Kalan beklenen bakiye",
+                aciklama=aciklama,
             )
         )
     return items

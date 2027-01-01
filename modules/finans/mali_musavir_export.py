@@ -23,7 +23,7 @@ from typing import Any
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from core.database import Base
@@ -73,15 +73,17 @@ def _q2(val: Any) -> Decimal:
     return Decimal(str(val)).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
-def _q4(val: Any) -> Decimal:
-    if val is None or val == "":
-        return Decimal("1.0000")
+def _q4(val: Any) -> Decimal | None:
+    if val is None or str(val).strip() == "":
+        return None
     if isinstance(val, Decimal):
-        return val.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
-    return Decimal(str(val)).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+        rate = val.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+    else:
+        rate = Decimal(str(val)).quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
+    return rate if rate > Decimal("0.0000") else None
 
 
-def _to_try(amount: Any, para_birimi: str | None, kur: Any) -> Decimal:
+def _to_try(amount: Any, para_birimi: str | None, kur: Any) -> Decimal | None:
     amt = _q2(amount)
     if amt == Decimal("0.00"):
         return Decimal("0.00")
@@ -89,8 +91,8 @@ def _to_try(amount: Any, para_birimi: str | None, kur: Any) -> Decimal:
     if pb == "TRY":
         return amt
     rate = _q4(kur)
-    if rate <= Decimal("0.0000"):
-        return amt
+    if rate is None:
+        return None
     return (amt * rate).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
@@ -329,13 +331,13 @@ def _fetch_satis_faturalari_rows(
                 _safe_excel_text(r.get("cari_vkn")),
                 _safe_excel_text(r["fatura_tipi"]),
                 pb,
-                kur,
+                kur if kur is not None else "Kur eksik",
                 ara_toplam,
                 indirim,
                 matrah,
                 kdv,
                 genel,
-                try_karsilik,
+                try_karsilik if try_karsilik is not None else "Kur eksik",
                 _safe_excel_text(r["durum"]),
             ]
         )
@@ -411,35 +413,41 @@ def _fetch_gelen_faturalar_rows(
 
     kb_paid_map: dict[int, Decimal] = {}
     kb_tbl = Base.metadata.tables.get("kasa_banka_hareketleri")
-    if kb_tbl is not None:
-        kb_conds = [
-            kb_tbl.c.aktif.is_(True),
-            kb_tbl.c.islem_turu == "ODEME",
-            kb_tbl.c.aciklama.like("%(GF#%"),
-        ]
-        if firma_id is not None:
-            kb_conds.append(kb_tbl.c.firma_id == int(firma_id))
-        kb_rows = session.execute(
-            select(
-                kb_tbl.c.aciklama,
-                func.coalesce(kb_tbl.c.cari_tutar, kb_tbl.c.tutar),
-            ).where(*kb_conds)
-        ).all()
-        for aciklama_val, tutar_val in kb_rows:
-            text = str(aciklama_val or "")
-            idx = text.find("(GF#")
-            if idx == -1:
-                continue
-            rest = text[idx + 4 :]
-            end_idx = rest.find(")")
-            if end_idx == -1:
-                continue
-            id_str = rest[:end_idx].strip()
-            if not id_str.isdigit():
-                continue
-            fid_val = int(id_str)
-            if fid_val in fatura_id_set:
-                kb_paid_map[fid_val] = _q2(kb_paid_map.get(fid_val, Decimal("0.00")) + _q2(tutar_val))
+    if kb_tbl is not None and fatura_ids:
+        kb_chunk_size = 200
+        for i in range(0, len(fatura_ids), kb_chunk_size):
+            chunk_ids = fatura_ids[i : i + kb_chunk_size]
+            id_conds = [kb_tbl.c.aciklama.like(f"%(GF#{fid})%") for fid in chunk_ids]
+            kb_conds = [
+                kb_tbl.c.aktif.is_(True),
+                kb_tbl.c.islem_turu == "ODEME",
+                or_(*id_conds),
+            ]
+            if firma_id is not None:
+                kb_conds.append(kb_tbl.c.firma_id == int(firma_id))
+            kb_rows = session.execute(
+                select(
+                    kb_tbl.c.aciklama,
+                    func.coalesce(kb_tbl.c.cari_tutar, kb_tbl.c.tutar),
+                ).where(*kb_conds)
+            ).all()
+            for aciklama_val, tutar_val in kb_rows:
+                text = str(aciklama_val or "")
+                idx = text.find("(GF#")
+                if idx == -1:
+                    continue
+                rest = text[idx + 4 :]
+                end_idx = rest.find(")")
+                if end_idx == -1:
+                    continue
+                id_str = rest[:end_idx].strip()
+                if not id_str.isdigit():
+                    continue
+                fid_val = int(id_str)
+                if fid_val in fatura_id_set:
+                    kb_paid_map[fid_val] = _q2(
+                        kb_paid_map.get(fid_val, Decimal("0.00")) + _q2(tutar_val)
+                    )
 
     out: list[list[Any]] = []
     for r in rows:
@@ -454,8 +462,9 @@ def _fetch_gelen_faturalar_rows(
             _q2(ch_paid_map.get(fid, Decimal("0.00"))),
             _q2(kb_paid_map.get(fid, Decimal("0.00"))),
         )
+        odeme_notu = ""
         if durum == "ODENDI" and odenen == Decimal("0.00"):
-            odenen = genel
+            odeme_notu = "Ödeme kaydı bulunamadı"
         kalan = max(Decimal("0.00"), _q2(genel - odenen))
         out.append(
             [
@@ -463,13 +472,14 @@ def _fetch_gelen_faturalar_rows(
                 format_tr_date(r["fatura_tarihi"]) if r["fatura_tarihi"] else "",
                 _safe_excel_text(r.get("tedarikci_unvan")),
                 pb,
-                kur,
+                kur if kur is not None else "Kur eksik",
                 matrah,
                 kdv,
                 genel,
                 odenen,
                 kalan,
                 _safe_excel_text(durum),
+                odeme_notu,
             ]
         )
     return out
@@ -674,6 +684,7 @@ def build_mali_musavir_paketi_xlsx(
             "Ödenen Tutar",
             "Kalan Bakiye",
             "Durum",
+            "Not",
         ],
         _fetch_gelen_faturalar_rows(session, firma_id=firma_id, start_d=start_d, end_d=end_d),
         num_formats={

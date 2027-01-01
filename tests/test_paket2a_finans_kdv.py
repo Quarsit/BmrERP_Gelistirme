@@ -788,6 +788,8 @@ def test_mali_musavir_paketi_xlsx_and_endpoint(p2a_env) -> None:
         "Satis_Iadeleri",
     ]
     assert wb["Gelen_Faturalar"]["A2"].value == "MM-GLN-001"
-    assert wb["Gelen_Faturalar"]["I2"].value == 600
+    assert wb["Gelen_Faturalar"]["I2"].value == 0
+    assert wb["Gelen_Faturalar"]["J2"].value == 600
+    assert wb["Gelen_Faturalar"]["L2"].value == "Ödeme kaydı bulunamadı"
     assert wb["Kasa_Banka_Tahsilat"]["D2"].value == 250
 

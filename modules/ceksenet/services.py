@@ -19,7 +19,7 @@ from core.accounting import (
 )
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import lock_for_update, safe_commit
 from core.inventory import get_order_snapshot, get_sales_invoice_snapshot
 from core.kmh_gecmis import validate_gecmis_tarihli_cikis
 from core.models import (
@@ -1094,10 +1094,15 @@ def settle_cek_senet(
     user_id: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Vadesinde Tahsil Et (ALINAN -> TAHSIL_EDILDI) veya Öde (VERILEN -> ODENDI); Kasa/Bankaya işler, cari bakiye değişmez."""
+    locked_cek = lock_for_update(session, CekSenetler, cek.id)
+    if locked_cek is None:
+        return False, ["Çek/senet kaydı bulunamadı."]
+    cek = locked_cek
+
     if cek.durum not in OPEN_CEK_DURUMLARI:
         return False, [f"'{cek.durum_etiketi}' durumundaki evrak tahsil edilemez / ödenemez."]
 
-    kb = session.get(KasaBanka, kasa_banka_hesap_id)
+    kb = lock_for_update(session, KasaBanka, kasa_banka_hesap_id)
     if kb is None or not kb.aktif:
         return False, ["Geçerli ve aktif bir Kasa veya Banka hesabı seçiniz."]
     if kb.firma_id is not None and kb.firma_id != cek.firma_id:
