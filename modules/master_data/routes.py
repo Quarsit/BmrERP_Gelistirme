@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 
 from core.accounting import get_cari_bakiyeler_map_for_firma
 from core.auth import can_write, get_active_firma_id, require_permission, verify_record_company
-from core.database import get_db
+from core.database import get_db, lock_for_update
 from core.i18n_docs import get_active_countries, normalize_country_iso
 from core.models import (
     CARI_ROLLERI,
@@ -918,6 +918,9 @@ def kasabanka_edit(hesap_id: int):
         abort(404)
 
     if request.method == "POST":
+        hesap = lock_for_update(db, KasaBanka, hesap_id)
+        if hesap is None or not verify_record_company(hesap):
+            abort(404)
         form_data = request.form.to_dict()
         updated, errors = services.validate_and_save_kasabanka(db, form_data, instance=hesap)
         if not errors and updated is not None:

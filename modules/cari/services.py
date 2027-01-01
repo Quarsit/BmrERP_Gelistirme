@@ -682,6 +682,12 @@ def create_cari_hareket_full(
     kaynak_id = parsed["alis_kapama_id"]
 
     try:
+        # 0) Deadlock önleme: KasaBanka satır kilidini CariFirmaBakiyeleri öncesinde al
+        if tip_meta["kasa_gerekli"] and hesap is not None:
+            hesap = lock_for_update(session, KasaBanka, hesap.id)
+            if hesap is None:
+                raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
+
         # 1) Ana Cari Hareketi oluştur ve bakiyeye işle
         hareket = CariHareketleri(
             firma_id=resolved_firma,
@@ -726,9 +732,6 @@ def create_cari_hareket_full(
 
         # 2) Kasa/Banka gerektiren işlemlerde atomik Kasa/Banka hareketi & KMH/eksi bakiye kontrolü
         if tip_meta["kasa_gerekli"] and hesap is not None:
-            hesap = lock_for_update(session, KasaBanka, hesap.id)
-            if hesap is None:
-                raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
             kb_pb = (hesap.para_birimi or "TRY").upper()
             kb_tutar, kb_rate = _convert_cari_to_kb_amount(
                 session,
@@ -923,6 +926,21 @@ def update_cari_hareket_full(
     old_partner = _find_partner_hareket(session, hareket)
 
     try:
+        # 0) Deadlock önleme: KasaBanka satır kilitlerini CariFirmaBakiyeleri öncesinde ve artan ID sırasıyla al
+        kb_lock_ids: set[int] = set()
+        if tip_meta["kasa_gerekli"] and new_hesap is not None:
+            kb_lock_ids.add(new_hesap.id)
+        if old_kb_hrk is not None and old_kb_hrk.aktif:
+            kb_lock_ids.add(old_kb_hrk.kasa_banka_id)
+        locked_kb_map: dict[int, KasaBanka | None] = {
+            kid: lock_for_update(session, KasaBanka, kid)
+            for kid in sorted(kb_lock_ids)
+        }
+        if tip_meta["kasa_gerekli"] and new_hesap is not None:
+            new_hesap = locked_kb_map.get(new_hesap.id)
+            if new_hesap is None:
+                raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
+
         # 1) Eski ana cari bakiye etkisini geri al
         reverse_cari_firma_bakiye_delta(
             session,
@@ -956,15 +974,7 @@ def update_cari_hareket_full(
             new_signed_delta = new_kb_tutar if new_kb_turu == "TAHSILAT" else -new_kb_tutar
 
             if old_kb_hrk is not None and old_kb_hrk.aktif:
-                lock_ids = sorted({old_kb_hrk.kasa_banka_id, new_hesap.id})
-                locked_map = {
-                    kid: lock_for_update(session, KasaBanka, kid)
-                    for kid in lock_ids
-                }
-                old_hesap = locked_map.get(old_kb_hrk.kasa_banka_id)
-                new_hesap = locked_map.get(new_hesap.id)
-                if new_hesap is None:
-                    raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
+                old_hesap = locked_kb_map.get(old_kb_hrk.kasa_banka_id)
                 old_kb_tutar = Decimal(old_kb_hrk.tutar or Decimal("0.00")).quantize(
                     MONEY_QUANT, rounding=ROUND_HALF_UP
                 )
@@ -1020,9 +1030,6 @@ def update_cari_hareket_full(
                 new_kb_hrk_id = old_kb_hrk.id
                 new_kb_hesap_id = new_hesap.id
             else:
-                new_hesap = lock_for_update(session, KasaBanka, new_hesap.id)
-                if new_hesap is None:
-                    raise ValueError("Seçilen Kasa/Banka hesabı bulunamadı.")
                 if new_kb_turu == "TAHSILAT":
                     new_hesap.apply_balance_change(new_kb_tutar)
                 else:
@@ -1055,7 +1062,7 @@ def update_cari_hareket_full(
                 new_kb_hesap_id = new_hesap.id
         elif old_kb_hrk is not None and old_kb_hrk.aktif:
             # Artık kasa/banka gerektirmeyen tipe çevrildi -> eski kasa/banka hareketini geri al
-            old_hesap = lock_for_update(session, KasaBanka, old_kb_hrk.kasa_banka_id)
+            old_hesap = locked_kb_map.get(old_kb_hrk.kasa_banka_id)
             old_kb_tutar = Decimal(old_kb_hrk.tutar or Decimal("0.00")).quantize(
                 MONEY_QUANT, rounding=ROUND_HALF_UP
             )

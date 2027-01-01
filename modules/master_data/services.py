@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from core.audit import log_audit
 from core.auth import get_active_firma_id
-from core.database import safe_commit
+from core.database import lock_for_update, safe_commit
 from core.i18n_docs import get_country_info, normalize_country_iso
 from core.models import (
     CARI_ROLLERI,
@@ -800,6 +800,11 @@ def validate_and_save_kasabanka(
         if resolved_firma is not None:
             instance.firma_id = resolved_firma
         session.add(instance)
+    elif instance.id is not None:
+        locked_instance = lock_for_update(session, KasaBanka, instance.id)
+        if locked_instance is None:
+            return None, ["Güncellenecek Kasa/Banka hesabı bulunamadı."]
+        instance = locked_instance
 
     instance.hesap_kodu = hesap_kodu
     instance.hesap_adi = hesap_adi
