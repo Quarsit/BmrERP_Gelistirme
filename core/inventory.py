@@ -830,6 +830,7 @@ def update_lot_status_and_record_movement(
     aciklama: str,
     kaynak_depo_id: int | None = None,
     hedef_depo_id: int | None = None,
+    disallow_statuses: tuple[str, ...] = (),
 ) -> None:
     """Stok lot durumunu günceller ve stok_hareketleri yaşam döngüsü kaydını atomik oturumda yazar."""
     lot_tbl = Base.metadata.tables.get("stok_lotlari")
@@ -844,6 +845,13 @@ def update_lot_status_and_record_movement(
     )
     if lot_row is None:
         return
+
+    current_status = lot_row.get("durum")
+    if disallow_statuses and current_status in disallow_statuses:
+        lot_code = lot_row.get("lot_kodu") or lot_row.get("blok_no") or f"ID: {lot_id}"
+        raise ValueError(
+            f"Stok lotu ({lot_code}) zaten '{current_status}' durumunda; tekrar satılamaz."
+        )
 
     session.execute(update(lot_tbl).where(lot_tbl.c.id == lot_id).values(durum=new_status))
 

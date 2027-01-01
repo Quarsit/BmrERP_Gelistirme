@@ -516,16 +516,21 @@ def _validate_hareket_form(
             alis_hrk is None
             or not alis_hrk.aktif
             or (alis_hrk.firma_id is not None and alis_hrk.firma_id != firma_id)
+            or (cari is not None and alis_hrk.cari_id != cari.id)
         ):
-            errors.append("Bağlanan alış / maliyet kaydı bulunamadı.")
+            errors.append("Bağlanan alış / maliyet kaydı bulunamadı veya seçili cariye ait değil.")
             alis_kapama_id = None
 
     bagli_siparis_id: int | None = None
     raw_sip = str(form.get("bagli_siparis_id") or "").strip()
     if raw_sip.isdigit():
         sip_snap = get_order_snapshot(session, int(raw_sip))
-        if sip_snap is None or sip_snap.get("firma_id") != firma_id:
-            errors.append("Bağlanan sipariş bulunamadı veya aktif firmaya ait değil.")
+        if (
+            sip_snap is None
+            or sip_snap.get("firma_id") != firma_id
+            or (cari is not None and sip_snap.get("cari_id") != cari.id)
+        ):
+            errors.append("Bağlanan sipariş bulunamadı, aktif firmaya veya seçili cariye ait değil.")
         else:
             bagli_siparis_id = int(sip_snap["id"])
 

@@ -425,7 +425,10 @@ def admin_yedekleme_bulut_esitle():
         gerekce=f"Yerel yedekler rclone ile buluta eşitlendi ({', '.join(res['synced_dirs'])})",
         sonraki=res,
     )
-    safe_commit(db)
+    ok, commit_err = safe_commit(db)
+    if not ok:
+        flash_error(commit_err or "Bulut eşitleme denetim kaydı kaydedilemedi.")
+        return redirect(url_for("sistem.admin_yedekleme", tab="bulut"))
     flash_success(f"Yerel yedekler bulutla başarıyla eşitlendi: {res['remote']}.")
     if res.get("warning"):
         flash_warning(str(res["warning"]))
@@ -462,7 +465,10 @@ def admin_yedekleme_ayarlar():
         onceki=old_settings,
         sonraki=saved,
     )
-    safe_commit(db)
+    ok, commit_err = safe_commit(db)
+    if not ok:
+        flash_error(commit_err or "Yedekleme ayarları denetim kaydı kaydedilemedi.")
+        return redirect(url_for("sistem.admin_yedekleme"))
     flash_success("Yedekleme ve bulut ayarları kaydedildi.")
     return redirect(url_for("sistem.admin_yedekleme"))
 
@@ -485,7 +491,10 @@ def admin_yedekleme_temizle():
         gerekce=f"Saklama süresi temizliği: {res['deleted_count']} eski yedek silindi ({res['freed_label']})",
         sonraki=res,
     )
-    safe_commit(db)
+    ok, commit_err = safe_commit(db)
+    if not ok:
+        flash_error(commit_err or "Saklama temizliği denetim kaydı kaydedilemedi.")
+        return redirect(url_for("sistem.admin_yedekleme"))
     flash_success(
         f"Saklama temizliği tamamlandı: {res['deleted_count']} eski yedek silindi ({res['freed_label']})."
     )

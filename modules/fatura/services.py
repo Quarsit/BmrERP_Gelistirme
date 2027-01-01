@@ -1150,7 +1150,7 @@ def approve_sales_invoice(
                 olusturan_id=user_id,
             )
 
-        # Sevkiyat bağlantısı olmadan doğrudan stoktan kesilen fatura -> bağlı lotları Sevk Edildi yap + StokHareketi yaz
+        # Sevkiyat bağlantısı olmadan doğrudan stoktan kesilen fatura -> bağlı lotları kilit altında kontrol edip Sevk Edildi yap + StokHareketi yaz
         for lid in direct_lot_ids:
             update_lot_status_and_record_movement(
                 session,
@@ -1160,6 +1160,7 @@ def approve_sales_invoice(
                 tarih=fatura.fatura_tarihi,
                 belge_no=fatura.fatura_no,
                 aciklama=f"SATIŞ FATURASI ÇIKIŞI ({fatura.fatura_no}) — {cari_unvan}"[:300],
+                disallow_statuses=("Sevk Edildi", "Tükendi (Kesildi)"),
             )
 
         log_audit(

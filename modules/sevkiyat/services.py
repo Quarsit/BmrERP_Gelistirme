@@ -583,10 +583,11 @@ def cancel_shipment(
             .limit(1)
         ).first()
         if linked_invoice is not None:
-            raise ValueError(
+            session.rollback()
+            return False, [
                 f"'{sevkiyat.sevkiyat_no}' sevkiyatına bağlı aktif fatura "
                 f"({linked_invoice.fatura_no}, durum: {linked_invoice.durum}) bulunduğundan iptal edilemez."
-            )
+            ]
 
     stk_tbl = Base.metadata.tables.get("stok_hareketleri")
     if stk_tbl is not None:
@@ -600,10 +601,11 @@ def cancel_shipment(
             select(stk_tbl.c.id, stk_tbl.c.belge_no).where(*conds).limit(1)
         ).first()
         if shipped_move is not None:
-            raise ValueError(
+            session.rollback()
+            return False, [
                 f"'{sevkiyat.sevkiyat_no}' sevkiyatına ait sevk edilmiş stok hareketi "
                 f"(ID: {shipped_move.id}) bulunduğundan iptal edilemez."
-            )
+            ]
 
     sevkiyat.durum = "İPTAL"
     note = f"İPTAL GEREKÇESİ: {tr_upper(clean_reason)}"

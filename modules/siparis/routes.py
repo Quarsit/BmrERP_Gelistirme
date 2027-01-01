@@ -756,8 +756,13 @@ def siparis_gider_ekle(siparis_id: int):
         return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
     if sevkiyat_id is not None:
         svk_snap = get_shipment_detail_for_invoice(db, sevkiyat_id)
-        if svk_snap is None or svk_snap.get("firma_id") != siparis.firma_id:
-            flash_error("Seçilen sevkiyat bulunamadı veya aktif firmaya ait değil.")
+        if (
+            svk_snap is None
+            or svk_snap.get("firma_id") != siparis.firma_id
+            or svk_snap.get("siparis_id") != siparis.id
+            or svk_snap.get("cari_id") != siparis.cari_id
+        ):
+            flash_error("Seçilen sevkiyat bulunamadı veya bu sipariş/cari/firma ile eşleşmiyor.")
             return redirect(url_for("siparis.siparis_detail", siparis_id=siparis.id))
     belge_no = tr_upper_opt(request.form.get("belge_no"))
     aciklama = tr_upper_opt(request.form.get("aciklama")) or f"{siparis.siparis_no} {gider_turu} GİDERİ"

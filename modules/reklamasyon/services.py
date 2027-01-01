@@ -1190,7 +1190,31 @@ def settle_konsinye_sale(
             errors.append(str(exc))
 
     if errors:
+        session.rollback()
         return None, errors
+
+    kur = Decimal("1.0000")
+    if kns.para_birimi != "TRY":
+        try:
+            kur, _ = get_tcmb_rate_for_date(session, mutabakat_tarihi, kns.para_birimi)
+        except KurBulunamadiError as exc:
+            session.rollback()
+            return None, [str(exc)]
+
+    # Kaynak fatura bağlıysa mutabakat öncesi firma, cari ve durum doğrulaması yap
+    if kns.kaynak_fatura_id is not None:
+        ftr_snap = get_sales_invoice_snapshot(session, kns.kaynak_fatura_id)
+        if ftr_snap is None or ftr_snap.get("firma_id") != kns.firma_id:
+            session.rollback()
+            return None, ["Bağlı kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]
+        if ftr_snap.get("cari_id") != kns.cari_id:
+            session.rollback()
+            return None, ["Bağlı kaynak satış faturası bu konsinyenin carisine ait değil."]
+        if ftr_snap.get("durum") != "ONAYLANDI":
+            session.rollback()
+            return None, [
+                "Yalnızca ONAYLANDI durumundaki satış faturalarına bağlı konsinyeler için mutabakat yapılabilir."
+            ]
 
     orijinal_satilan_tutar = (satilan_miktar * Decimal(kns.birim_fiyat)).quantize(
         MONEY_QUANT, rounding=ROUND_HALF_UP
@@ -1214,25 +1238,6 @@ def settle_konsinye_sale(
     kns.kalan_tutar = yeni_kalan_tutar
     kns.satilan_tutar = _q2(_q2(kns.satilan_tutar) + gerceklesen_tutar)
     kns.durum = "KAPALI" if yeni_kalan_miktar <= Decimal("0.000") else "KISMI_SATILDI"
-
-    kur = Decimal("1.0000")
-    if kns.para_birimi != "TRY":
-        try:
-            kur, _ = get_tcmb_rate_for_date(session, mutabakat_tarihi, kns.para_birimi)
-        except KurBulunamadiError as exc:
-            return None, [str(exc)]
-
-    # Kaynak fatura bağlıysa mutabakat öncesi firma, cari ve durum doğrulaması yap
-    if kns.kaynak_fatura_id is not None:
-        ftr_snap = get_sales_invoice_snapshot(session, kns.kaynak_fatura_id)
-        if ftr_snap is None or ftr_snap.get("firma_id") != kns.firma_id:
-            return None, ["Bağlı kaynak satış faturası bulunamadı veya aktif firmaya ait değil."]
-        if ftr_snap.get("cari_id") != kns.cari_id:
-            return None, ["Bağlı kaynak satış faturası bu konsinyenin carisine ait değil."]
-        if ftr_snap.get("durum") != "ONAYLANDI":
-            return None, [
-                "Yalnızca ONAYLANDI durumundaki satış faturalarına bağlı konsinyeler için mutabakat yapılabilir."
-            ]
 
     created_ch_id: int | None = None
     # Kaynak fatura yoksa satılan tutarı kesin cari borç (alacak) olarak işle
